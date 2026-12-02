@@ -11,3 +11,5 @@ Exception: if the built-in browser lacks the login session needed for the task, 
 Use `node engineering/automation/vibe-coding/bootstrap.mjs skills check` to validate generated skill projections and `node engineering/automation/vibe-coding/bootstrap.mjs worktree status` to inspect managed worktrees.
 
 For ordinary frontend additions or changes, load `frontend-layering-boundaries`; for backend additions or changes, load `backend-layering`. Each guides a reuse-first search and preserves the project's ownership and boundary rules.
+
+When the user asks for Apple前端 / 液态玻璃 / Liquid Glass React UI (or when a project uses `glisse`), load `glisse`.
