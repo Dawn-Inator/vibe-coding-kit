@@ -141,6 +141,47 @@ test('re-split after the Decomposition table still reaches blocker and stale che
   assert.deepEqual(rulesFor(repeatedOwner, 'cannot-split-stale'), [], 'the trailing verdict remains visible to stale-split checks');
 });
 
+test('cannot-split-stale names the stale verdict itself when other rows(...) entries precede it', () => {
+  // Regression: the label was taken from group.split(';') at the stale verdict's index among the
+  // cannot-split verdicts only, so a preceding continuing:/split->dispatched entry shifted it onto
+  // another row (the observed ledger reported I2234 when r6 was the stale entry).
+  const wakeFor = (minute, rows, v2) => ({
+    heading: `## 2026-01-01T10:${minute}Z wake (10-row ledger)`,
+    line: 1,
+    rows: [{ num: 1, state: '(1a) done -- `goal checked`; (1b) done -- `backlog checked`' }],
+    sectionLines: [...(v2 ? ['contract: heartbeat/v2'] : []), `re-split: rows(${rows(minute).join('; ')})`],
+  });
+  const cases = [
+    {
+      name: 'v2: continuing and fresh cannot-split entries precede the stale entry',
+      v2: true,
+      rows: (minute) => [
+        'CF42: continuing: active `.workspace/task/cf42/report.md`',
+        `P10FWD: cannot-split: same-file conflict: \`src/forward-${minute}.mjs\``,
+        `I2234: cannot-split: same-file conflict: \`src/item-${minute}.mjs\``,
+        'C105: continuing: tracking `I2234`',
+        'r6: cannot-split: same-file conflict: `src/stale.mjs`',
+        `r10: cannot-split: same-file conflict: \`src/matrix-${minute}.mjs\``,
+      ],
+      stale: 'r6',
+    },
+    {
+      name: 'legacy: a split->dispatched entry precedes the stale Item entry',
+      v2: false,
+      rows: (minute) => [`r3: split->dispatched worker-${minute}`, 'I-7: cannot-split: same-file conflict: `src/stale.mjs`'],
+      stale: 'I-7',
+    },
+  ];
+  for (const { name, v2, rows, stale } of cases) {
+    const wakes = ['00', '20', '40'].map((minute) => wakeFor(minute, rows, v2));
+    const messages = checkV2Guards({ items: [], wakes, latestWake: wakes[2] })
+      .filter((finding) => finding.rule === 'cannot-split-stale')
+      .map((finding) => finding.message);
+    assert.equal(messages.length, 1, `${name}: only the entry with unchanged evidence is stale`);
+    assert.ok(messages[0].includes(`rows(${stale}: cannot-split`), `${name}: the finding names the stale entry's own ID as written: ${messages[0]}`);
+  }
+});
+
 test('standing authorization covers an owner-gated Item referenced by the trailing rows(...) group', () => {
   const auth = item({
     id: 'I-3',

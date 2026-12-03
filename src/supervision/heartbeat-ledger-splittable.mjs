@@ -71,7 +71,12 @@ function groupOf(line, name) {
   return null;
 }
 
-/** Entries of a `rows(...)` group: [{id, verdict: 'dispatched'|'cannot-split'|'continuing'|'invalid', detail, proof}]. */
+/**
+ * Entries of a `rows(...)` group: [{id, label, verdict: 'dispatched'|'cannot-split'|'continuing'|'invalid', detail, proof}].
+ * `id` is normalized for matching; `label` is the ID exactly as the entry wrote it, for messages. Name a
+ * verdict by its own `label`/`id`, never by re-splitting the group: a filtered verdict's position is not
+ * its entry's position.
+ */
 export function parseRowVerdicts(group, { allowContinuing = false, allowGenericIds = false } = {}) {
   return String(group ?? '')
     .split(';')
@@ -79,34 +84,35 @@ export function parseRowVerdicts(group, { allowContinuing = false, allowGenericI
     .filter(Boolean)
     .map((part) => {
       const entry = part.match(allowGenericIds ? V2_ENTRY_RE : LEGACY_ENTRY_RE);
-      if (!entry) return { id: null, verdict: 'invalid', detail: part, proof: null };
+      if (!entry) return { id: null, label: null, verdict: 'invalid', detail: part, proof: null };
       const body = entry[2].trim();
       const id = normalizeResplitId(entry[1], { allowGenericIds });
+      const label = entry[1];
       const split = body.match(SPLIT_RE);
       if (split) {
         const detail = split[1].trim();
         const unitReference = detail.match(/^(unitItemID|dispatchref)\s*[:=]\s*(\S+)$/i);
         const unitIdentity = unitReference ? `${unitReference[1].toLowerCase()}:${unitReference[2]}` : detail;
-        return { id, verdict: 'dispatched', detail: body, unitIdentity, unitReference: unitReference ? { kind: unitReference[1].toLowerCase(), value: unitReference[2] } : null, proof: null };
+        return { id, label, verdict: 'dispatched', detail: body, unitIdentity, unitReference: unitReference ? { kind: unitReference[1].toLowerCase(), value: unitReference[2] } : null, proof: null };
       }
       const continuing = body.match(CONTINUING_RE);
       if (allowContinuing && continuing) {
         const evidenceKind = continuing[1].toLowerCase();
         const evidenceRef = continuing[2].trim();
         if (!CONTINUING_PLACEHOLDER_RE.test(evidenceRef) && !ACCEPTANCE_ONLY_RE.test(evidenceRef)) {
-          return { id, verdict: 'continuing', detail: body, evidenceKind, evidenceRef, proof: null };
+          return { id, label, verdict: 'continuing', detail: body, evidenceKind, evidenceRef, proof: null };
         }
       }
       const cannot = body.match(CANNOT_RE);
       if (cannot) {
         const audit = allowGenericIds ? cannot[1].match(/^audit-evidence-unrecoverable\s+(\S.*)$/i) : null;
         if (audit && audit[1].trim()) {
-          return { id, verdict: 'cannot-split', detail: body, proof: 'audit-evidence-unrecoverable', proofRef: audit[1].trim() };
+          return { id, label, verdict: 'cannot-split', detail: body, proof: 'audit-evidence-unrecoverable', proofRef: audit[1].trim() };
         }
         const proof = findBlockedProofTag(cannot[1]);
-        return { id, verdict: proof ? 'cannot-split' : 'invalid', detail: body, proof };
+        return { id, label, verdict: proof ? 'cannot-split' : 'invalid', detail: body, proof };
       }
-      return { id, verdict: 'invalid', detail: body, proof: null };
+      return { id, label, verdict: 'invalid', detail: body, proof: null };
     });
 }
 

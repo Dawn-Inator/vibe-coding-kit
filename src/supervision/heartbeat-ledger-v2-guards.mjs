@@ -31,13 +31,13 @@ function rowVerdicts(wake) {
   return parseRowVerdicts(line.slice(groupStart, end), { allowGenericIds });
 }
 
+// Each verdict carries its own label from the same parse; never re-split the group and index it by the
+// filtered position (a preceding continuing/split entry would shift it onto another row's ID).
 function splitVerdicts(wake) {
-  const line = wake.sectionLines.find((entry) => /^\s*re-split:/i.test(entry)) ?? '';
-  const group = line.match(/rows\s*\((.*)\)\s*$/i)?.[1] ?? '';
   const allowGenericIds = isV2Wake(wake);
-  return rowVerdicts(wake).filter((v) => v.verdict === 'cannot-split' && v.id).map((v, index) => ({
+  return rowVerdicts(wake).filter((v) => v.verdict === 'cannot-split' && v.id).map((v) => ({
     id: normId(v.id, allowGenericIds), allowGenericIds, detail: v.detail, key: reasonKey(v.detail), spans: spans(v.detail), proof: v.proof,
-    label: group.split(';')[index]?.trim().split(/[:=\s]/)[0] ?? v.id,
+    label: v.label ?? v.id,
   }));
 }
 
