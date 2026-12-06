@@ -245,7 +245,8 @@ test('fresh noninteractive install defaults secret storage off without creating 
   assert.equal(config.secrets, undefined);
   assert.equal(config.optional.aliyun, false);
   assert.equal(config.optional.lark, false);
-  assert.equal(config.optional['non-code'], false);
+  assert.equal(config.optional['app-store-compliance'], false);
+  assert.equal(config.optional['non-code'], undefined);
   assert.equal(config.optional['task-progress'], undefined);
   assert.equal(existsSync(join(fixture.project, '.gitmodules')), true);
 });

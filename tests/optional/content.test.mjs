@@ -8,13 +8,6 @@ import { inspectOptionalComponent, installOptionalComponent } from '../../src/op
 const root = resolve(import.meta.dirname, '../..');
 const optionalRoot = join(root, 'optional');
 const catalog = JSON.parse(readFileSync(join(optionalRoot, 'catalog.json'), 'utf8'));
-const hyperframesSkills = [
-  'embedded-captions', 'faceless-explainer', 'figma', 'general-video', 'hyperframes',
-  'hyperframes-animation', 'hyperframes-audio', 'hyperframes-cli', 'hyperframes-core',
-  'hyperframes-creative', 'hyperframes-keyframes', 'hyperframes-registry', 'hyperframes-studio',
-  'media-use', 'motion-graphics', 'music-to-video', 'pr-to-video', 'product-launch-video',
-  'remotion-to-hyperframes', 'slideshow', 'talking-head-recut',
-];
 const larkSkills = [
   'lark', 'lark-approval', 'lark-apps', 'lark-attendance', 'lark-base', 'lark-calendar',
   'lark-cli-install', 'lark-contact', 'lark-doc', 'lark-drive', 'lark-event', 'lark-im',
@@ -43,15 +36,14 @@ function treeHash(dir) {
   return hash.digest('hex');
 }
 
-test('optional catalog exposes the five opted-in components and frozen group questions', () => {
+test('optional catalog exposes the three opted-in components and frozen group questions', () => {
   assert.equal(catalog.schemaVersion, 1);
   assert.deepEqual(Object.keys(catalog.components).sort(), [
-    'aliyun-skill-discovery', 'app-store-compliance', 'hyperframes', 'lark', 'presentations',
+    'aliyun-skill-discovery', 'app-store-compliance', 'lark',
   ]);
   assert.deepEqual(catalog.groups, {
     aliyun: { question: '是否使用阿里云？', components: ['aliyun-skill-discovery'] },
     lark: { question: '是否使用飞书？', components: ['lark'] },
-    'non-code': { question: '是否需要非代码能力，例如演示文稿、视频制作？', components: ['hyperframes', 'presentations'] },
     'app-store-compliance': { question: '是否需要 App Store / Google Play 提交审核技能？', components: ['app-store-compliance'] },
   });
 });
@@ -61,8 +53,6 @@ test('catalog memberships point at complete staged content and retain factual pr
     'aliyun-skill-discovery': ['alibabacloud-find-skills'],
     'app-store-compliance': ['app-store-compliance'],
     lark: larkSkills,
-    hyperframes: hyperframesSkills,
-    presentations: ['animated-presentations'],
   };
   for (const [id, skills] of Object.entries(expected)) {
     const component = catalog.components[id];
@@ -74,17 +64,14 @@ test('catalog memberships point at complete staged content and retain factual pr
   assert.equal(catalog.components.lark.requirements[0].command, 'lark-cli --version');
   assert.deepEqual(catalog.components.lark.provenance.externalReferenceUrls, ['https://github.com/larksuite/cli/blob/v1.0.98/events/im/message_receive.go']);
   assert.equal(catalog.components['aliyun-skill-discovery'].requirements[0].command, 'curl --version');
-  assert.equal(catalog.components.hyperframes.provenance.license, 'Apache-2.0');
-  assert.equal(catalog.components.hyperframes.provenance.sourceRevision, 'bf881bf79d68cc78b52624f6431644ac152b2723');
   assert.match(catalog.components['aliyun-skill-discovery'].provenance.upstreamSkillSha256, /^[a-f0-9]{64}$/);
   assert.equal(catalog.components['aliyun-skill-discovery'].provenance.license, 'not-stated-in-imported-files');
   assert.equal(catalog.components.lark.provenance.license, 'not-stated-in-imported-files');
-  assert.equal(catalog.components.presentations.provenance.license, 'MIT');
   assert.equal(catalog.components['app-store-compliance'].provenance.license, 'MIT');
   assert.equal(catalog.components['app-store-compliance'].provenance.upstreamLicense, 'LicenseRef-OpenRoots-ORA-2.3');
   assert.equal(catalog.components['app-store-compliance'].provenance.sourceRevision, 'd2156bab9d7189835631c0a99adcc2479d32138d');
   assert.deepEqual(catalog.components['app-store-compliance'].requirements, []);
-  for (const id of ['aliyun-skill-discovery', 'app-store-compliance', 'lark', 'hyperframes', 'presentations']) {
+  for (const id of ['aliyun-skill-discovery', 'app-store-compliance', 'lark']) {
     const component = catalog.components[id];
     assert.match(component.provenance.stagedTreeSha256, /^[a-f0-9]{64}$/);
     assert.equal(component.provenance.stagedTreeSha256, treeHash(join(root, component.path)), `${id} provenance hash`);
@@ -102,7 +89,7 @@ test('catalog provides platform, detection, and installation metadata for the op
     assert.ok(existsSync(join(root, component.installation.entry)), `${id} installation entry exists`);
     assert.equal(typeof installOptionalComponent, 'function', `${id} installation export exists`);
   }
-  for (const id of ['aliyun-skill-discovery', 'app-store-compliance', 'lark', 'hyperframes', 'presentations']) {
+  for (const id of ['aliyun-skill-discovery', 'app-store-compliance', 'lark']) {
     assert.equal(catalog.components[id].installation.script, undefined, `${id} uses the runtime without a plugin installer script`);
   }
 });
@@ -120,9 +107,7 @@ test('skill IDs, local navigation, third-party notices, and project-private mark
     }
   }
 
-  const hyperframes = catalog.components.hyperframes;
-  assert.ok(existsSync(join(root, hyperframes.path, 'skills', 'hyperframes', 'LICENSE')));
-  const allMarkdown = ['aliyun-skill-discovery', 'app-store-compliance', 'lark', 'hyperframes', 'presentations']
+  const allMarkdown = ['aliyun-skill-discovery', 'app-store-compliance', 'lark']
     .flatMap((id) => listFiles(join(root, catalog.components[id].path)).filter((path) => extname(path) === '.md'));
   for (const file of allMarkdown) {
     assert.doesNotMatch(readFileSync(file, 'utf8'), /lingofly|glosight|dawn-inator/i, `${relative(root, file)} has no project/private branding`);

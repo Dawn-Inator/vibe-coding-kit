@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { resolveOptionalSelection } from '../optional/catalog.mjs';
+import { isRetiredOptionalSkill } from '../optional/preferences.mjs';
 
 const MODES = new Set(['adopt', 'extend', 'replace', 'local', 'exclude']);
 const PLATFORM_BEGIN = {
@@ -191,10 +192,12 @@ export function composeSources({ projectRoot, kitRoot, skillsConfig, projectConf
   for (const [name, definition] of configured) {
     if (optional.disabledSkills.has(name)) continue;
     if (!definition || typeof definition !== 'object' || !MODES.has(definition.mode)) fail(`${name}: config needs an explicit mode`);
+    const retired = !commonNames.has(name) && isRetiredOptionalSkill(name);
     if (definition.mode === 'exclude') {
-      if (!commonNames.has(name) || !definition.rationale) fail(`${name}: exclude requires a common skill and an explicit rationale`);
+      if (!definition.rationale || (!commonNames.has(name) && !retired)) fail(`${name}: exclude requires a common skill and an explicit rationale`);
       continue;
     }
+    if (retired && (definition.mode === 'adopt' || definition.mode === 'extend')) continue;
     if (definition.mode === 'replace' && (!definition.rationale || definition.replaces !== name)) {
       fail(`${name}: replacement requires rationale and replaces: '${name}'`);
     }
@@ -216,7 +219,10 @@ export function composeSources({ projectRoot, kitRoot, skillsConfig, projectConf
     }
   }
   const selectedPacks = optional.legacy || Object.hasOwn(skillsConfig, 'packs') ? (skillsConfig.packs ?? []) : optional.packs;
-  const intentionallyAbsent = (name) => optional.disabledSkills.has(name) || configured.get(name)?.mode === 'exclude';
+  const intentionallyAbsent = (name) =>
+    optional.disabledSkills.has(name)
+    || configured.get(name)?.mode === 'exclude'
+    || (isRetiredOptionalSkill(name) && !results.has(name));
   const packs = selectedPacks.filter((pack) => !intentionallyAbsent(pack.entry)).map((pack) => ({
     ...pack, members: pack.members.filter((name) => !intentionallyAbsent(name)),
   }));
@@ -250,6 +256,9 @@ export function resolveSkillSourcePath({ projectRoot, kitRoot, skillsConfig, pro
     fail(`${name}/${path}: no canonical source file`);
   }
   if (definition.mode === 'exclude') fail(`${name}: skill is explicitly excluded`);
+  if (!optional.skills.has(name) && !existsFile(commonPath) && isRetiredOptionalSkill(name) && (definition.mode === 'adopt' || definition.mode === 'extend')) {
+    fail(`${name}: optional skill has been retired`);
+  }
   if (definition.mode === 'local' || definition.mode === 'replace') {
     if (existsFile(localPath)) return localPath;
     fail(`${name}/${path}: local source file is missing`);

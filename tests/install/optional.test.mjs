@@ -47,7 +47,7 @@ test('installer accepts the full inline optional assignment and stores category 
   const result = install(fixture, ['--optional=aliyun=on', '--optional', 'lark=off']);
   assert.equal(result.status, 0, result.stderr || result.stdout);
   const config = JSON.parse(readFileSync(join(fixture.project, '.vibe-coding/project.config.json'), 'utf8'));
-  assert.deepEqual(config.optional, { aliyun: true, lark: false, 'non-code': false, 'app-store-compliance': false });
+  assert.deepEqual(config.optional, { aliyun: true, lark: false, 'app-store-compliance': false });
   assert.match(result.stdout, /Optional categories:/);
   const optionalMirror = join(fixture.project, '.agents/skills/alibabacloud-find-skills/SKILL.md');
   assert.equal(existsSync(optionalMirror), true);
@@ -156,7 +156,7 @@ test('retired Dock setup CLI flag gives a migration hint before project changes'
   assert.equal(existsSync(join(fixture.project, '.gitmodules')), false);
 });
 
-test('legacy animated-presentations selection survives enabling Aliyun without selecting HyperFrames', () => {
+test('legacy app-store-compliance selection survives enabling Aliyun without probing Lark', () => {
   const fixture = optionalConsumer();
   const installed = install(fixture);
   assert.equal(installed.status, 0, installed.stderr || installed.stdout);
@@ -165,27 +165,87 @@ test('legacy animated-presentations selection survives enabling Aliyun without s
   delete config.optional;
   config.skills.skills['agent-orchestration-guardrails'] = { mode: 'exclude', rationale: 'User-owned exclusion stays intact.' };
   writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
-  const legacySkill = join(fixture.project, '.vibe-coding/skills/animated-presentations');
-  cpSync(join(fixture.source, 'optional/skills/presentations/skills/animated-presentations'), legacySkill, { recursive: true });
+  const legacySkill = join(fixture.project, '.vibe-coding/skills/app-store-compliance');
+  cpSync(join(fixture.source, 'optional/skills/app-store-compliance/skills/app-store-compliance'), legacySkill, { recursive: true });
   const localSkill = join(fixture.project, '.vibe-coding/skills/manual-local/SKILL.md');
   mkdirSync(join(localSkill, '..'), { recursive: true });
   writeFileSync(localSkill, '---\nname: manual-local\ndescription: User-owned local skill.\n---\nKeep this source.\n');
 
-  const probeBin = join(fixture.root, 'no-hyperframes-probe');
-  const npxLog = join(fixture.root, 'unexpected-npx-call');
+  const probeBin = join(fixture.root, 'no-lark-probe');
+  const larkLog = join(fixture.root, 'unexpected-lark-call');
   mkdirSync(probeBin);
   writeFileSync(join(probeBin, 'curl'), '#!/bin/sh\nprintf "curl 8.0.0\\n"\n', { mode: 0o755 });
-  writeFileSync(join(probeBin, 'npx'), `#!/bin/sh\nprintf called >> '${npxLog}'\nexit 127\n`, { mode: 0o755 });
+  writeFileSync(join(probeBin, 'lark-cli'), `#!/bin/sh\nprintf called >> '${larkLog}'\nexit 127\n`, { mode: 0o755 });
   const env = { ...process.env, PATH: `${probeBin}${delimiter}${process.env.PATH}` };
   const result = configure(fixture, 'aliyun=on', env);
   assert.equal(result.status, 0, result.stderr || result.stdout);
-  assert.equal(existsSync(npxLog), false, 'HyperFrames toolchain was not probed or installed');
+  assert.equal(existsSync(larkLog), false, 'Lark toolchain was not probed or installed');
   const after = JSON.parse(readFileSync(configPath, 'utf8'));
   assert.equal(after.optional.aliyun, true);
-  assert.equal(after.optional['non-code'], true);
+  assert.equal(after.optional['app-store-compliance'], true);
+  assert.equal(after.optional.lark, false);
   assert.equal(after.skills.skills['agent-orchestration-guardrails'].mode, 'exclude');
   assert.equal(after.skills.skills['agent-orchestration-guardrails'].rationale, 'User-owned exclusion stays intact.');
   assert.match(readFileSync(localSkill, 'utf8'), /Keep this source/);
-  assert.equal(existsSync(join(fixture.project, '.agents/skills/animated-presentations/SKILL.md')), true);
-  assert.equal(existsSync(join(fixture.project, '.agents/skills/hyperframes/SKILL.md')), false);
+  assert.equal(existsSync(join(fixture.project, '.agents/skills/app-store-compliance/SKILL.md')), true);
+  assert.equal(existsSync(join(fixture.project, '.agents/skills/lark/SKILL.md')), false);
+});
+
+test('upgraded project with retired non-code config and stale mirrors cleans them on sync and configure', () => {
+  const fixture = optionalConsumer();
+  const installed = install(fixture);
+  assert.equal(installed.status, 0, installed.stderr || installed.stdout);
+  const configPath = join(fixture.project, '.vibe-coding/project.config.json');
+  const config = JSON.parse(readFileSync(configPath, 'utf8'));
+  config.optional = { aliyun: false, lark: false, 'non-code': true, 'app-store-compliance': false };
+  Object.assign(config.skills.skills, {
+    hyperframes: { mode: 'adopt' },
+    'product-launch-video': { mode: 'exclude', rationale: 'Kit preserved this skill as disabled during optional configuration migration.' },
+    'animated-presentations': { mode: 'adopt' },
+  });
+  config.skills.packs = [
+    { id: 'hyperframes', entry: 'hyperframes', members: ['hyperframes-core', 'product-launch-video'], memberPrefix: 'hyperframes-' },
+  ];
+  writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
+
+  const staleMirrors = [
+    join(fixture.project, '.agents/skills/hyperframes/SKILL.md'),
+    join(fixture.project, '.agents/skill-packs/product-launch-video/SKILL.md'),
+    join(fixture.project, '.agents/skills/animated-presentations/SKILL.md'),
+  ];
+  for (const path of staleMirrors) {
+    mkdirSync(join(path, '..'), { recursive: true });
+    writeFileSync(path, 'stale retired mirror\n');
+  }
+
+  const synced = spawnSync(process.execPath, [cliPath, 'skills', 'sync', '--project-root', fixture.project], {
+    cwd: fixture.project,
+    encoding: 'utf8',
+    env: optionalProbeEnv(fixture),
+  });
+  assert.equal(synced.status, 0, synced.stderr || synced.stdout);
+  for (const path of staleMirrors) assert.equal(existsSync(path), false, path);
+
+  const checkedBefore = spawnSync(process.execPath, [cliPath, 'skills', 'check', '--project-root', fixture.project], {
+    cwd: fixture.project,
+    encoding: 'utf8',
+    env: optionalProbeEnv(fixture),
+  });
+  assert.equal(checkedBefore.status, 0, checkedBefore.stderr || checkedBefore.stdout);
+
+  const probeBin = join(fixture.root, 'curl-probe');
+  mkdirSync(probeBin);
+  writeFileSync(join(probeBin, 'curl'), '#!/bin/sh\nprintf "curl 8.0.0\\n"\n', { mode: 0o755 });
+  const configured = configure(fixture, 'aliyun=on', { ...process.env, PATH: `${probeBin}${delimiter}${process.env.PATH}` });
+  assert.equal(configured.status, 0, configured.stderr || configured.stdout);
+  const after = JSON.parse(readFileSync(configPath, 'utf8'));
+  assert.deepEqual(after.optional, { aliyun: true, lark: false, 'app-store-compliance': false });
+  assert.equal(existsSync(join(fixture.project, '.agents/skills/alibabacloud-find-skills/SKILL.md')), true);
+
+  const checkedAfter = spawnSync(process.execPath, [cliPath, 'skills', 'check', '--project-root', fixture.project], {
+    cwd: fixture.project,
+    encoding: 'utf8',
+    env: optionalProbeEnv(fixture),
+  });
+  assert.equal(checkedAfter.status, 0, checkedAfter.stderr || checkedAfter.stdout);
 });

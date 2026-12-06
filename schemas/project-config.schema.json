@@ -119,7 +119,9 @@
           "type": "boolean"
         },
         "non-code": {
-          "type": "boolean"
+          "type": "boolean",
+          "deprecated": true,
+          "description": "Retired non-code skills preference; accepted for compatibility and ignored."
         },
         "task-progress": {
           "type": "boolean",

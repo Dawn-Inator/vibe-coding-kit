@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
@@ -54,36 +54,13 @@ test('failed install reports error and never runs Lark configuration or login', 
 
 
 test('versioned requirements reject unknown versions and retain argv boundaries', async (t) => {
-  const f = fixture(t, 'hyperframes'), calls = [];
+  const f = fixture(t, 'sample'), calls = [];
   f.component.requirements = [{ command: 'node --version', minimumVersion: '22' }];
   const unknown = await inspectOptionalComponent({ ...f, runner: async (command, args) => { calls.push([command, args]); return response(0, 'node version unavailable'); } });
   assert.equal(unknown.status, 'error');
   assert.deepEqual(calls[0], ['node', ['--version']]);
   f.component.requirements = [{ command: 'node --version; touch /tmp/not-allowed', minimumVersion: '22' }];
   assert.equal((await inspectOptionalComponent({ ...f, runner: async () => response(0, 'v22.1.0') })).status, 'error');
-});
-
-test('actual catalog HyperFrames package argv is preserved and verified after install', async () => {
-  const catalog = JSON.parse(readFileSync(new URL('../../optional/catalog.json', import.meta.url), 'utf8'));
-  const component = { id: 'hyperframes', ...catalog.components.hyperframes };
-  const kitRoot = new URL('../..', import.meta.url).pathname;
-  const calls = [];
-  let packageReady = false;
-  const runner = async (command, args) => {
-    calls.push([command, args]);
-    if (command === 'node') return response(0, 'v24.19.0');
-    if (command === 'ffmpeg') return response(0, 'ffmpeg version 7.0.0');
-    if (command === 'npx' && args[0] === '--no-install') return packageReady ? response(0, '0.8.149') : response(1, '', 'not installed');
-    if (command === 'npx' && args[0] === '--yes') { packageReady = true; return response(0, '0.8.149'); }
-    return response(1);
-  };
-  const result = await installOptionalComponent({ kitRoot, component, runner, platform: 'linux', arch: 'x64', env: { PATH: '/fixture', HOME: '/fixture-home' } });
-  assert.equal(result.status, 'installed');
-  assert.deepEqual(calls.filter(([command]) => command === 'npx').map(([, args]) => args), [
-    ['--no-install', 'hyperframes@0.8.149', '--version'],
-    ['--yes', 'hyperframes@0.8.149', '--version'],
-    ['--no-install', 'hyperframes@0.8.149', '--version'],
-  ]);
 });
 
 test('component path traversal is rejected before runner invocation', async (t) => {

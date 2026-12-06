@@ -13,13 +13,6 @@
         "lark"
       ]
     },
-    "non-code": {
-      "question": "是否需要非代码能力，例如演示文稿、视频制作？",
-      "components": [
-        "hyperframes",
-        "presentations"
-      ]
-    },
     "app-store-compliance": {
       "question": "是否需要 App Store / Google Play 提交审核技能？",
       "components": [
@@ -117,103 +110,6 @@
           "description": "Lark CLI is required by the Lark skills."
         }
       ],
-      "platforms": [
-        "*"
-      ],
-      "detection": {
-        "entry": "src/optional/runtime.mjs",
-        "export": "inspectOptionalComponent"
-      },
-      "installation": {
-        "entry": "src/optional/runtime.mjs",
-        "export": "installOptionalComponent"
-      }
-    },
-    "hyperframes": {
-      "type": "skills",
-      "path": "optional/skills/hyperframes",
-      "skillsPath": "skills",
-      "skills": [
-        "embedded-captions",
-        "faceless-explainer",
-        "figma",
-        "general-video",
-        "hyperframes",
-        "hyperframes-animation",
-        "hyperframes-audio",
-        "hyperframes-cli",
-        "hyperframes-core",
-        "hyperframes-creative",
-        "hyperframes-keyframes",
-        "hyperframes-registry",
-        "hyperframes-studio",
-        "media-use",
-        "motion-graphics",
-        "music-to-video",
-        "pr-to-video",
-        "product-launch-video",
-        "remotion-to-hyperframes",
-        "slideshow",
-        "talking-head-recut"
-      ],
-      "pack": {
-        "entry": "hyperframes",
-        "memberPrefix": "hyperframes-"
-      },
-      "provenance": {
-        "sourceUrl": "https://github.com/heygen-com/hyperframes/tree/v0.8.149",
-        "sourceRevision": "bf881bf79d68cc78b52624f6431644ac152b2723",
-        "sourceTag": "v0.8.149",
-        "license": "Apache-2.0",
-        "stagedTreeSha256": "22c1852cb4dcfc855a7581d12fdd4daed23d74ade6cb6a86852462ed92e1defe"
-      },
-      "requirements": [
-        {
-          "command": "node --version",
-          "description": "Node.js runtime requirement for HyperFrames CLI.",
-          "minimumVersion": "22"
-        },
-        {
-          "command": "npx hyperframes@0.8.149 --version",
-          "description": "HyperFrames CLI matching the imported skill set.",
-          "minimumVersion": "0.8.149"
-        },
-        {
-          "command": "ffmpeg -version",
-          "description": "FFmpeg is required for local video rendering."
-        }
-      ],
-      "platforms": [
-        "*"
-      ],
-      "detection": {
-        "entry": "src/optional/runtime.mjs",
-        "export": "inspectOptionalComponent"
-      },
-      "installation": {
-        "entry": "src/optional/runtime.mjs",
-        "export": "installOptionalComponent"
-      }
-    },
-    "presentations": {
-      "type": "skills",
-      "path": "optional/skills/presentations",
-      "skillsPath": "skills",
-      "skills": [
-        "animated-presentations"
-      ],
-      "provenance": {
-        "sourceUrls": [
-          "https://github.com/zarazhangrui/frontend-slides",
-          "https://github.com/iart-ai/web-animation-skills",
-          "https://github.com/mrdoob/three.js/tree/r180"
-        ],
-        "stagedTreeSha256": "ae1959646814962a8acd6a066aaf719bc35115f6c02aef635065317ce88f5770",
-        "license": "MIT",
-        "notes": "Kit-authored single-entry skill with pinned MIT Frontend Slides styles, design recipes, stage CSS, and PPTX extractor; HTML starter and Python PDF/publishing adapters are adapted for Kit. Includes Delivery Practice and the optional Deep Space Theatre six-page worked example, a theme-independent semantic-step presenter, original procedural graphics, previews, adaptation recipes, and MIT notices. Three.js r180 is bundled locally with its MIT license. The local PKU deck and web-animation-skills inform design methods only; no PKU speech, private media, music, or project engine is imported. See references/sources.md and bundled licenses.",
-        "sourceRevision": "9906a34d640d2111f724544cbc50f7f130569ae1"
-      },
-      "requirements": [],
       "platforms": [
         "*"
       ],

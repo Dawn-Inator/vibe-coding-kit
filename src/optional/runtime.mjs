@@ -12,7 +12,6 @@ const SAFE_ENV_KEYS = new Set([
   'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS',
 ]);
 const VERSION_RE = /(?:^|\s|v)(\d+)\.(\d+)\.(\d+)(?:[-+][\w.-]+)?(?:\s|$)/i;
-const minimumVersions = { node22: [22, 0, 0] };
 
 function safeEnv(env) {
   const safe = Object.fromEntries(Object.entries(env ?? {}).filter(([key, value]) => SAFE_ENV_KEYS.has(key) && typeof value === 'string'));
@@ -119,7 +118,7 @@ async function inspectCommandRequirement(requirement, context) {
   const spec = requirementSpec(requirement);
   const response = await run(context.runner, spec.command, spec.args, context.cwd, context.env);
   if (response.code !== 0) {
-    if (response.code === 127 || response.errorCode === 'ENOENT' || (spec.command === 'npx' && response.code === 1)) return { name: spec.name, installed: false, message: `${spec.name} is not installed` };
+    if (response.code === 127 || response.errorCode === 'ENOENT') return { name: spec.name, installed: false, message: `${spec.name} is not installed` };
     throw new Error(`${spec.name} probe failed (exit ${response.code})`);
   }
   const version = parseVersion(response.stdout) ?? parseVersion(response.stderr);
@@ -138,21 +137,11 @@ async function inspectCommandRequirement(requirement, context) {
 async function inspectRegularComponent(component, context) {
   const checks = [];
   for (const requirement of requirementsFor(component)) {
-    const spec = requirementSpec(requirement);
-    if (component.id === 'hyperframes' && spec.command === 'npx') {
-      // npx's no-install mode avoids downloading a package during detection.
-      const args = npxArgs(spec.args, '--no-install');
-      checks.push(await inspectCommandRequirement({ ...spec, args }, context));
-    } else checks.push(await inspectCommandRequirement(spec, context));
+    checks.push(await inspectCommandRequirement(requirement, context));
   }
 
-  // These packages have documented CLI prerequisites even when their catalog entry
+  // Lark has a documented CLI prerequisite even when its catalog entry
   // omits an explicit requirement list.
-  if (component.id === 'hyperframes' && !requirementsFor(component).length) {
-    const node = await inspectCommandRequirement({ name: 'Node.js', command: 'node', args: ['--version'], minimumVersion: minimumVersions.node22 }, context);
-    const ffmpeg = await inspectCommandRequirement({ name: 'FFmpeg', command: 'ffmpeg', args: ['-version'] }, context);
-    checks.push(node, ffmpeg);
-  }
   if (component.id === 'lark' && !requirementsFor(component).length) {
     checks.push(await inspectCommandRequirement({ name: 'lark-cli', command: 'lark-cli', args: ['--version'] }, context));
   }
@@ -205,40 +194,6 @@ async function installLark(component, context) {
   return after.status === 'error' ? after : result('setup-required', 'The installation completed but lark-cli --version did not confirm a usable CLI.');
 }
 
-async function installHyperframes(component, context) {
-  const required = requirementsFor(component);
-  const nodeRequirement = required.find((entry) => requirementSpec(entry).command === 'node') ?? { command: 'node --version', minimumVersion: '22' };
-  const ffmpegRequirement = required.find((entry) => requirementSpec(entry).command === 'ffmpeg') ?? { command: 'ffmpeg -version' };
-  const cliRequirement = required.find((entry) => requirementSpec(entry).command === 'npx') ?? { command: 'npx hyperframes --version' };
-  const nodeCheck = await inspectCommandRequirement(nodeRequirement, context);
-  if (!nodeCheck.installed) return result('setup-required', 'Install Node.js 22 or newer, then rerun optional component setup.');
-  let ffmpeg = await inspectCommandRequirement(ffmpegRequirement, context);
-  if (!ffmpeg.installed) {
-    if (context.platform !== 'darwin') return result('setup-required', 'Install FFmpeg using the operating system package manager, then rerun optional component setup.');
-    const brew = await inspectCommandRequirement({ command: 'brew --version' }, context);
-    if (!brew.installed) return result('setup-required', 'Install FFmpeg. Homebrew is not already available, so no package manager was bootstrapped.');
-    const brewInstall = await run(context.runner, 'brew', ['install', 'ffmpeg'], context.cwd, context.env);
-    if (brewInstall.code !== 0) return result('error', `Homebrew could not install FFmpeg (exit ${brewInstall.code}).`);
-    ffmpeg = await inspectCommandRequirement(ffmpegRequirement, context);
-    if (!ffmpeg.installed) return result('setup-required', 'Homebrew completed, but ffmpeg --version did not verify the installation.');
-  }
-  const cliSpec = requirementSpec(cliRequirement);
-  const cli = await inspectCommandRequirement({ ...cliSpec, args: npxArgs(cliSpec.args, '--no-install') }, context);
-  if (cli.installed) return result('installed', undefined, { component: component.id, checks: [nodeCheck, ffmpeg, cli] });
-  if (cli.message?.includes('not installed')) {
-    const install = await run(context.runner, 'npx', npxArgs(cliSpec.args, '--yes'), context.cwd, context.env);
-    if (install.code !== 0) return result('error', `HyperFrames CLI setup failed (exit ${install.code}).`);
-    const after = await inspectCommandRequirement({ ...cliSpec, args: npxArgs(cliSpec.args, '--no-install') }, context);
-    return after.installed ? result('installed', undefined, { component: component.id, checks: [nodeCheck, ffmpeg, after] }) : result('setup-required', 'The HyperFrames command could not be verified after setup.');
-  }
-  return result('error', cli.message ?? 'HyperFrames CLI probe failed.');
-}
-
-function npxArgs(args, mode) {
-  const packageArgs = args[0] === '--yes' || args[0] === '--no-install' ? args.slice(1) : args;
-  return [mode, ...packageArgs];
-}
-
 export async function installOptionalComponent(options) {
   try {
     const { kitRoot, component } = options ?? {};
@@ -248,7 +203,6 @@ export async function installOptionalComponent(options) {
     const directory = componentDirectory(kitRoot, component);
     const context = contextFor({ ...options, kitRoot, platform, arch }, component, directory);
     if (component.id === 'lark') return await installLark(component, context);
-    if (component.id === 'hyperframes') return await installHyperframes(component, context);
     const inspection = await inspectRegularComponent(component, context);
     return inspection.status === 'installed' ? inspection : result('setup-required', inspection.message ?? `No automated installation method is defined for ${component.id}.`, { component: component.id });
   } catch (error) {
