@@ -2,43 +2,13 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const OPTIONAL_GROUPS = Object.freeze(['aliyun', 'lark', 'app-store-compliance']);
-export const RETIRED_OPTIONAL_GROUPS = Object.freeze(['task-progress', 'non-code']);
-export const RETIRED_OPTIONAL_SKILLS = Object.freeze([
-  'animated-presentations',
-  'embedded-captions',
-  'faceless-explainer',
-  'figma',
-  'general-video',
-  'hyperframes',
-  'hyperframes-animation',
-  'hyperframes-audio',
-  'hyperframes-cli',
-  'hyperframes-core',
-  'hyperframes-creative',
-  'hyperframes-keyframes',
-  'hyperframes-registry',
-  'hyperframes-studio',
-  'media-use',
-  'motion-graphics',
-  'music-to-video',
-  'pr-to-video',
-  'product-launch-video',
-  'remotion-to-hyperframes',
-  'slideshow',
-  'talking-head-recut',
-]);
-const RETIRED_OPTIONAL_SKILL_SET = new Set(RETIRED_OPTIONAL_SKILLS);
-
-export function isRetiredOptionalSkill(name) {
-  return RETIRED_OPTIONAL_SKILL_SET.has(name);
-}
 
 export function validateOptionalPreferences(value) {
   if (value === undefined) return;
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('optional must be an object');
   for (const [group, enabled] of Object.entries(value)) {
-    // Accept saved preferences for retired optional categories from older Kit versions without restoring them.
-    if (!RETIRED_OPTIONAL_GROUPS.includes(group) && !OPTIONAL_GROUPS.includes(group)) throw new Error(`unknown optional group: ${group}`);
+    // Accept saved preferences from older Kit versions without restoring the retired plugin.
+    if (group !== 'task-progress' && !OPTIONAL_GROUPS.includes(group)) throw new Error(`unknown optional group: ${group}`);
     if (typeof enabled !== 'boolean') throw new Error(`optional.${group} must be a boolean`);
   }
 }

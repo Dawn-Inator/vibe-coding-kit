@@ -41,7 +41,7 @@ For a registered project, ordinary `install` checks the pinned Kit and current p
 | `lark` | `lark` | Use the Lark skill entry point and its documented operations. |
 | `app-store-compliance` | `app-store-compliance` | Review iOS and Android submission evidence against current official store policies. |
 
-The retired `task-progress` and `non-code` preferences in older project configurations are accepted and ignored. Kit no longer installs or reuses the Task Progress plugin, `hyperframes`, or `presentations` (`animated-presentations`). Saved `adopt`, `extend`, or `exclude` decisions and `hyperframes` pack entries for those retired skills are accepted and ignored on upgrade (with `skills sync` removing stale mirrors), while project-owned `local` or `replace` skills using those names remain unaffected. The shared task-storage and Heartbeat APIs remain available.
+The retired `task-progress` preference in older project configurations is accepted and ignored. Kit no longer installs or reuses the Task Progress plugin. The shared task-storage and Heartbeat APIs remain available.
 
 ## App store submission review
 
