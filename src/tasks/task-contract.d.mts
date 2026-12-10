@@ -1,5 +1,7 @@
-import type { z } from "zod";
+import type { ZodType, z as Zod } from "zod";
+
 export type TaskStatus = "pending" | "active" | "completed" | "blocked" | "cancelled";
+
 export interface TaskEvidence {
 	summary: string;
 	verification: "reported" | "verified";
@@ -34,23 +36,7 @@ export interface TaskSource {
 	itemStatuses: Record<string, string>;
 	itemOwners?: Record<string, { owner?: string; agentThreadId?: string }>;
 }
-export interface TaskStateFields {
-	kind: "task";
-	threadId: string;
-	title: string;
-	revision: number;
-	createdAt: string;
-	updatedAt: string;
-	objectives: TaskObjective[];
-	progress: TaskProgress;
-	phase: "active" | "completed";
-}
-export type TaskState =
-	| (TaskStateFields & { schemaVersion: 3 })
-	| (TaskStateFields & {
-			schemaVersion: 4;
-			lifecycle: TaskLifecycle;
-	  });
+
 export interface TaskDeliveryCheck {
 	status: "done" | "not-applicable";
 	evidence: TaskEvidence[];
@@ -67,15 +53,56 @@ export interface TaskLifecycle {
 	id: string;
 	sequence: number;
 	startedAt: string;
-	completion: null | {
-		completedAt: string;
-		receipt: TaskCloseoutReceipt;
-	};
+	completion: { completedAt: string; receipt: TaskCloseoutReceipt } | null;
 }
-export interface TaskCompleteInput {
+
+export interface TaskStateFields {
+	kind: "task";
+	threadId: string;
+	title: string;
+	revision: number;
+	createdAt: string;
+	updatedAt: string;
+	objectives: TaskObjective[];
+	progress: TaskProgress;
+	phase: "active" | "completed";
+}
+export type TaskState =
+	| (TaskStateFields & { schemaVersion: 3 })
+	| (TaskStateFields & { schemaVersion: 4; lifecycle: TaskLifecycle });
+
+export interface TaskItemInput {
+	id: string;
+	title: string;
+	status?: TaskStatus;
+	evidence?: TaskEvidence[];
+	agent?: TaskAgent | null;
+}
+export interface TaskObjectiveInput extends TaskItemInput {
+	required?: boolean;
+	items?: TaskItemInput[];
+}
+
+interface TaskWriteFields {
 	requestId: string;
 	expectedRevision: number;
 	reason: string;
+}
+export interface TaskInitializeInput extends TaskWriteFields {
+	lifecycle?: true;
+	title: string;
+	objectives: TaskObjectiveInput[];
+}
+export interface TaskUpdateInput extends TaskWriteFields {
+	lifecycle?: true;
+	changes: { targetId: string; status: TaskStatus; evidence?: TaskEvidence[] }[];
+}
+export interface TaskRescopeInput extends TaskWriteFields {
+	lifecycle?: true;
+	title?: string;
+	objectives: TaskObjectiveInput[];
+}
+export interface TaskCompleteInput extends TaskWriteFields {
 	closeout: TaskCloseoutReceipt;
 }
 export interface TaskArchiveInput {
@@ -83,6 +110,44 @@ export interface TaskArchiveInput {
 	cursor?: string;
 	limit?: number;
 }
+
+export interface TaskEvent {
+	schemaVersion: 3 | 4;
+	kind: "task.initialized" | "task.updated" | "task.rescoped" | "task.completed";
+	eventId: string;
+	threadId: string;
+	requestId: string;
+	fingerprint: string;
+	revision: number;
+	occurredAt: string;
+	reason: string;
+	before: TaskProgress | null;
+	after: TaskProgress;
+	state: TaskState;
+}
+export interface TaskMutationResult {
+	state: TaskState;
+	duplicate: boolean;
+}
+export interface TaskHistoryPage {
+	events: TaskEvent[];
+	nextCursor: string | null;
+}
+export interface TaskHistorySummary {
+	revision: number;
+	kind: TaskEvent["kind"];
+	occurredAt: string;
+	reason: string;
+	reasonTruncated: boolean;
+	before: TaskProgress | null;
+	after: TaskProgress;
+}
+export interface TaskHistorySummaryPage {
+	events: TaskHistorySummary[];
+	nextCursor: string | null;
+	canonicalHistoryPath: string;
+}
+
 export interface TaskArchiveSummary {
 	id: string;
 	title: string;
@@ -116,128 +181,27 @@ export interface TaskArchiveSubtasksPage {
 	currentTaskId: string | null;
 }
 export type TaskArchivePage = TaskArchiveTasksPage | TaskArchiveSubtasksPage;
-export type TaskItemInput = Omit<TaskItem, "status" | "evidence"> &
-	Partial<Pick<TaskItem, "status" | "evidence">>;
-export type TaskObjectiveInput = TaskItemInput & {
-	required?: boolean;
-	items?: TaskItemInput[];
-};
-export interface TaskInitializeInput {
-	lifecycle?: true;
-	requestId: string;
-	expectedRevision: 0;
-	reason: string;
-	title: string;
-	objectives: TaskObjectiveInput[];
-}
-export interface TaskUpdateInput {
-	lifecycle?: true;
-	requestId: string;
-	expectedRevision: number;
-	reason: string;
-	changes: {
-		targetId: string;
-		status: TaskStatus;
-		evidence?: TaskEvidence[];
-	}[];
-}
-export interface TaskRescopeInput {
-	lifecycle?: true;
-	requestId: string;
-	expectedRevision: number;
-	reason: string;
-	title?: string;
-	objectives: TaskObjectiveInput[];
-}
-export interface TaskEvent {
-	schemaVersion: 3 | 4;
-	kind: "task.initialized" | "task.updated" | "task.rescoped" | "task.completed";
-	eventId: string;
-	threadId: string;
-	requestId: string;
-	fingerprint: string;
-	revision: number;
-	occurredAt: string;
-	reason: string;
-	before: TaskProgress | null;
-	after: TaskProgress;
-	state: TaskState;
-}
-export interface TaskMutationResult {
-	state: TaskState;
-	duplicate: boolean;
-}
-export interface TaskHistoryPage {
-	events: TaskEvent[];
-	nextCursor: string | null;
-}
-/** Bounded presentation of an event; the complete record stays in the journal. */
-export interface TaskHistorySummary {
-	revision: number;
-	kind: TaskEvent["kind"];
-	occurredAt: string;
-	reason: string;
-	reasonTruncated: boolean;
-	before: TaskProgress | null;
-	after: TaskProgress;
-}
-export interface TaskHistorySummaryPage {
-	events: TaskHistorySummary[];
-	nextCursor: string | null;
-	canonicalHistoryPath: string;
-}
-export interface TaskProgressSchemas {
-	TaskStatusSchema: z.ZodType<TaskStatus>;
-	TaskEvidenceSchema: z.ZodType<TaskEvidence>;
-	TaskItemSchema: z.ZodType<TaskItem>;
-	TaskObjectiveSchema: z.ZodType<TaskObjective>;
-	TaskObjectivesSchema: z.ZodType<TaskObjective[]>;
-	TaskCloseoutSchema: z.ZodType<TaskCloseoutReceipt>;
-	TaskCompleteInputSchema: z.ZodObject<{
-		requestId: z.ZodString;
-		expectedRevision: z.ZodNumber;
-		reason: z.ZodString;
-		closeout: z.ZodType<TaskCloseoutReceipt>;
-	}>;
-	TaskArchiveInputSchema: z.ZodObject<{
-		taskId: z.ZodOptional<z.ZodString>;
-		cursor: z.ZodOptional<z.ZodString>;
-		limit: z.ZodOptional<z.ZodNumber>;
-	}>;
-	TaskInitializeInputSchema: z.ZodObject<{
-		lifecycle: z.ZodOptional<z.ZodLiteral<true>>;
-		requestId: z.ZodString;
-		expectedRevision: z.ZodLiteral<0>;
-		reason: z.ZodString;
-		title: z.ZodString;
-		objectives: z.ZodType<TaskObjective[]>;
-	}>;
-	TaskUpdateInputSchema: z.ZodObject<{
-		lifecycle: z.ZodOptional<z.ZodLiteral<true>>;
-		requestId: z.ZodString;
-		expectedRevision: z.ZodNumber;
-		reason: z.ZodString;
-		changes: z.ZodType<TaskUpdateInput["changes"]>;
-	}>;
-	TaskRescopeInputSchema: z.ZodObject<{
-		lifecycle: z.ZodOptional<z.ZodLiteral<true>>;
-		requestId: z.ZodString;
-		expectedRevision: z.ZodNumber;
-		reason: z.ZodString;
-		title: z.ZodOptional<z.ZodString>;
-		objectives: z.ZodType<TaskObjective[]>;
-	}>;
-	TaskProgressSchema: z.ZodType<TaskProgress>;
-	TaskStateSchema: z.ZodType<TaskState>;
-	TaskEventSchema: z.ZodType<TaskEvent>;
-}
-export function createTaskProgressSchemas(factory: typeof z): TaskProgressSchemas;
-export function calculateTaskProgress(objectives: readonly TaskObjective[]): TaskProgress;
 
-export function calculateTaskLifecycleProgress(
-	objectives: readonly TaskObjective[],
-	complete: boolean,
-): TaskProgress;
-export function getTaskArchiveCount(task: TaskState | null): number;
-export function isTaskLifecycleComplete(task: TaskState | null): boolean;
+export interface TaskProgressSchemas {
+	TaskStatusSchema: ZodType<TaskStatus>;
+	TaskEvidenceSchema: ZodType<TaskEvidence>;
+	TaskItemSchema: ZodType<TaskItem>;
+	TaskObjectiveSchema: ZodType<TaskObjective>;
+	TaskObjectivesSchema: ZodType<TaskObjective[]>;
+	TaskInitializeInputSchema: ZodType<TaskInitializeInput>;
+	TaskUpdateInputSchema: ZodType<TaskUpdateInput>;
+	TaskRescopeInputSchema: ZodType<TaskRescopeInput>;
+	TaskCloseoutSchema: ZodType<TaskCloseoutReceipt>;
+	TaskCompleteInputSchema: ZodType<TaskCompleteInput>;
+	TaskArchiveInputSchema: ZodType<TaskArchiveInput>;
+	TaskProgressSchema: ZodType<TaskProgress>;
+	TaskStateSchema: ZodType<TaskState>;
+	TaskEventSchema: ZodType<TaskEvent>;
+}
+
+export function createTaskProgressSchemas(z: typeof Zod): TaskProgressSchemas;
+export function calculateTaskProgress(objectives: readonly TaskObjective[]): TaskProgress;
 export function hasOpenTaskWork(objectives: readonly TaskObjective[]): boolean;
+export function calculateTaskLifecycleProgress(objectives: readonly TaskObjective[], complete: boolean): TaskProgress;
+export function isTaskLifecycleComplete(task: TaskState | null | undefined): boolean;
+export function getTaskArchiveCount(task: TaskState | null | undefined): number;

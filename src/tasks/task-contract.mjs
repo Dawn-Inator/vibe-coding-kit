@@ -1,223 +1,245 @@
-// Adapted from https://github.com/Dawn-Inator/codex-task-progress; see src/tasks/LICENSE.
+const STATUSES = ["pending", "active", "completed", "blocked", "cancelled"];
+const EVENT_KINDS = ["task.initialized", "task.updated", "task.rescoped", "task.completed"];
+
+function hasChildItems(objective) {
+	return Array.isArray(objective.items) && objective.items.length > 0;
+}
+
+export function calculateTaskProgress(objectives) {
+	let completed = 0;
+	let total = 0;
+	for (const objective of objectives) {
+		if (!objective.required || objective.status === "cancelled") continue;
+		const leaves = objective.items.length > 0 ? objective.items : [objective];
+		for (const leaf of leaves) {
+			if (leaf.status === "cancelled") continue;
+			total += 1;
+			if (leaf.status === "completed") completed += 1;
+		}
+	}
+	return {
+		completed,
+		total,
+		percent: total === 0 ? null : Math.round((completed / total) * 10000) / 100,
+	};
+}
+
+export function hasOpenTaskWork(objectives) {
+	return objectives.some(
+		(objective) =>
+			objective.status !== "cancelled" &&
+			(objective.status !== "completed" ||
+				objective.items.some((item) => item.status !== "cancelled" && item.status !== "completed")),
+	);
+}
+
+export function calculateTaskLifecycleProgress(objectives, complete) {
+	const base = calculateTaskProgress(objectives);
+	const total = base.total + 1;
+	const completed = base.completed + (complete ? 1 : 0);
+	const ratio = completed / total;
+	// A pending closeout must never round up to 100%.
+	const scaled = complete ? Math.round(ratio * 10000) : Math.floor(ratio * 10000);
+	return { completed, total, percent: scaled / 100 };
+}
+
+export function isTaskLifecycleComplete(task) {
+	return task?.schemaVersion === 4 && task.lifecycle.completion !== null;
+}
+
+export function getTaskArchiveCount(task) {
+	return task?.schemaVersion === 4 ? task.lifecycle.sequence - 1 : 0;
+}
+
 export function createTaskProgressSchemas(z) {
-	const TaskStatusSchema = z.enum([
-		"pending",
-		"active",
-		"completed",
-		"blocked",
-		"cancelled",
-	]);
-	const TaskEvidenceSchema = z
-		.object({
-			summary: z.string().trim().min(1).max(2_000),
-			verification: z.enum(["reported", "verified"]),
-			kind: z.string().trim().min(1).max(100).optional(),
-			reference: z.string().trim().min(1).max(4_096).optional(),
-		})
-		.strict();
-	const TaskAgentSchema = z.object({
-		threadId: z.string().trim().min(1).max(512),
-		path: z.string().trim().min(1).max(1024).optional(),
-	}).strict();
-	const ItemFields = {
-		id: z.string().trim().min(1).max(128),
-		title: z.string().trim().min(1).max(1_000),
+	const text = (max) => z.string().trim().min(1).max(max);
+	const timestamp = () => z.iso.datetime();
+
+	const TaskStatusSchema = z.enum(STATUSES);
+	const TaskEvidenceSchema = z.strictObject({
+		summary: text(2000),
+		verification: z.enum(["reported", "verified"]),
+		kind: text(100).optional(),
+		reference: text(4096).optional(),
+	});
+	const TaskAgentSchema = z.strictObject({
+		threadId: text(512),
+		path: text(1024).optional(),
+	});
+	const itemFields = {
+		id: text(128),
+		title: text(1000),
 		status: TaskStatusSchema.default("pending"),
 		evidence: z.array(TaskEvidenceSchema).max(100).default([]),
 		agent: TaskAgentSchema.nullable().optional(),
 	};
-	const TaskItemSchema = z.object(ItemFields).strict();
-	const TaskObjectiveSchema = z
-		.object({
-			...ItemFields,
-			required: z.boolean().default(true),
-			items: z.array(TaskItemSchema).max(500).default([]),
-		})
-		.strict();
+	const TaskItemSchema = z.strictObject(itemFields);
+	const TaskObjectiveSchema = z.strictObject({
+		...itemFields,
+		required: z.boolean().default(true),
+		items: z.array(TaskItemSchema).max(500).default([]),
+	});
 	const TaskObjectivesSchema = z
 		.array(TaskObjectiveSchema)
 		.max(100)
 		.superRefine((objectives, ctx) => {
-			const ids = new Set();
-			for (const objective of objectives) {
-				for (const entry of [objective, ...objective.items]) {
-					if (ids.has(entry.id))
-						ctx.addIssue({
-							code: "custom",
-							message: `Duplicate task ID: ${entry.id}`,
-						});
-					ids.add(entry.id);
-					if (
-						entry.status === "completed" &&
-						entry.evidence.length === 0 &&
-						!(entry === objective && objective.items.length > 0)
-					) {
-						ctx.addIssue({
-							code: "custom",
-							message: `Completed item ${entry.id} requires evidence`,
-						});
-					}
+			const seen = new Set();
+			const visit = (entry, exemptWithItems) => {
+				if (seen.has(entry.id)) {
+					ctx.addIssue({ code: "custom", message: `Duplicate task ID: ${entry.id}` });
 				}
+				seen.add(entry.id);
+				const exempt = exemptWithItems && hasChildItems(entry);
+				if (entry.status === "completed" && entry.evidence.length === 0 && !exempt) {
+					ctx.addIssue({ code: "custom", message: `Completed item ${entry.id} requires evidence` });
+				}
+			};
+			for (const objective of objectives) {
+				visit(objective, true);
+				for (const item of objective.items) visit(item, false);
 			}
 		});
-	const verifiedEvidence = z
+
+	const VerifiedEvidenceSchema = z
 		.array(TaskEvidenceSchema)
 		.min(1)
 		.max(20)
 		.refine(
-			(items) =>
-				items.every((item) => item.verification === "verified" && !!item.reference?.trim()),
-			"Verified evidence with a reference is required",
+			(list) =>
+				list.every(
+					(entry) =>
+						entry.verification === "verified" &&
+						typeof entry.reference === "string" &&
+						entry.reference.trim().length > 0,
+				),
+			{ message: "Verified evidence with a reference is required" },
 		);
-	const deliveryCheck = z
-		.object({
-			status: z.enum(["done", "not-applicable"]),
-			evidence: verifiedEvidence,
-		})
-		.strict();
-	const TaskCloseoutSchema = z
-		.object({
-			branch: deliveryCheck,
-			merge: deliveryCheck,
-			push: deliveryCheck,
-			remainingWork: z.literal(0),
-			ownerActions: z.literal(0),
-			auditEvidence: verifiedEvidence,
-		})
-		.strict();
-	const WriteFields = {
-		requestId: z.string().trim().min(1).max(256),
-		expectedRevision: z.number().int().nonnegative(),
-		reason: z.string().trim().min(1).max(2_000),
+	const DeliveryCheckSchema = z.strictObject({
+		status: z.enum(["done", "not-applicable"]),
+		evidence: VerifiedEvidenceSchema,
+	});
+	const TaskCloseoutSchema = z.strictObject({
+		branch: DeliveryCheckSchema,
+		merge: DeliveryCheckSchema,
+		push: DeliveryCheckSchema,
+		remainingWork: z.literal(0),
+		ownerActions: z.literal(0),
+		auditEvidence: VerifiedEvidenceSchema,
+	});
+
+	const writeFields = {
+		requestId: text(256),
+		expectedRevision: z.number().int().min(0),
+		reason: text(2000),
 	};
-	const TaskInitializeInputSchema = z
-		.object({
-			...WriteFields,
-			lifecycle: z.literal(true).optional(),
-			expectedRevision: z.literal(0),
-			title: z.string().trim().min(1).max(1_000),
-			objectives: TaskObjectivesSchema,
-		})
-		.strict();
-	const TaskUpdateInputSchema = z
-		.object({
-			...WriteFields,
-			lifecycle: z.literal(true).optional(),
-			changes: z
-				.array(
-					z
-						.object({
-							targetId: z.string().trim().min(1).max(128),
-							status: TaskStatusSchema,
-							evidence: z.array(TaskEvidenceSchema).max(100).optional(),
-						})
-						.strict(),
-				)
-				.min(1)
-				.max(500),
-		})
-		.strict();
-	const TaskRescopeInputSchema = z
-		.object({
-			...WriteFields,
-			lifecycle: z.literal(true).optional(),
-			title: z.string().trim().min(1).max(1_000).optional(),
-			objectives: TaskObjectivesSchema,
-		})
-		.strict();
-	const TaskProgressSchema = z
-		.object({
-			completed: z.number().int().nonnegative(),
-			total: z.number().int().nonnegative(),
-			percent: z.number().min(0).max(100).nullable(),
-		})
-		.strict();
-	const TaskCompleteInputSchema = z
-		.object({ ...WriteFields, closeout: TaskCloseoutSchema })
-		.strict();
-	const TaskArchiveInputSchema = z
-		.object({
-			taskId: z.string().trim().min(1).max(128).optional(),
-			cursor: z.string().min(1).max(2048).optional(),
-			limit: z.number().int().min(1).max(100).optional(),
-		})
-		.strict();
-	const StateFields = {
+	const lifecycleOptIn = z.literal(true).optional();
+	const TaskInitializeInputSchema = z.strictObject({
+		...writeFields,
+		lifecycle: lifecycleOptIn,
+		expectedRevision: z.literal(0),
+		title: text(1000),
+		objectives: TaskObjectivesSchema,
+	});
+	const TaskUpdateInputSchema = z.strictObject({
+		...writeFields,
+		lifecycle: lifecycleOptIn,
+		changes: z
+			.array(
+				z.strictObject({
+					targetId: text(128),
+					status: TaskStatusSchema,
+					evidence: z.array(TaskEvidenceSchema).max(100).optional(),
+				}),
+			)
+			.min(1)
+			.max(500),
+	});
+	const TaskRescopeInputSchema = z.strictObject({
+		...writeFields,
+		lifecycle: lifecycleOptIn,
+		title: text(1000).optional(),
+		objectives: TaskObjectivesSchema,
+	});
+	const TaskProgressSchema = z.strictObject({
+		completed: z.number().int().min(0),
+		total: z.number().int().min(0),
+		percent: z.number().min(0).max(100).nullable(),
+	});
+	const TaskCompleteInputSchema = z.strictObject({
+		...writeFields,
+		closeout: TaskCloseoutSchema,
+	});
+	const TaskArchiveInputSchema = z.strictObject({
+		taskId: text(128).optional(),
+		cursor: z.string().min(1).max(2048).optional(),
+		limit: z.number().int().min(1).max(100).optional(),
+	});
+
+	const stateFields = {
 		kind: z.literal("task"),
-		threadId: z.string().trim().min(1).max(512),
-		title: z.string().trim().min(1).max(1_000),
+		threadId: text(512),
+		title: text(1000),
 		revision: z.number().int().positive(),
-		createdAt: z.iso.datetime(),
-		updatedAt: z.iso.datetime(),
+		createdAt: timestamp(),
+		updatedAt: timestamp(),
 		objectives: TaskObjectivesSchema,
 		progress: TaskProgressSchema,
 		phase: z.enum(["active", "completed"]),
 	};
-	const legacyState = z.object({ schemaVersion: z.literal(3), ...StateFields }).strict();
-	const managedState = z
-		.object({
+	const TaskStateV3Schema = z.strictObject({ schemaVersion: z.literal(3), ...stateFields });
+	const TaskStateV4Schema = z
+		.strictObject({
 			schemaVersion: z.literal(4),
-			...StateFields,
-			lifecycle: z
-				.object({
-					id: z.string().trim().min(1).max(128),
-					sequence: z.number().int().positive(),
-					startedAt: z.iso.datetime(),
-					completion: z
-						.object({
-							completedAt: z.iso.datetime(),
-							receipt: TaskCloseoutSchema,
-						})
-						.strict()
-						.nullable(),
-				})
-				.strict(),
+			...stateFields,
+			lifecycle: z.strictObject({
+				id: text(128),
+				sequence: z.number().int().positive(),
+				startedAt: timestamp(),
+				completion: z
+					.strictObject({ completedAt: timestamp(), receipt: TaskCloseoutSchema })
+					.nullable(),
+			}),
 		})
-		.strict()
 		.superRefine((state, ctx) => {
-			const complete = state.lifecycle.completion !== null;
-			const expected = calculateTaskLifecycleProgress(state.objectives, complete);
+			const closed = state.lifecycle.completion !== null;
+			const expected = calculateTaskLifecycleProgress(state.objectives, closed);
 			if (
 				JSON.stringify(state.progress) !== JSON.stringify(expected) ||
-				(state.phase === "completed") !== complete ||
-				(complete && hasOpenTaskWork(state.objectives))
-			)
-				ctx.addIssue({
-					code: "custom",
-					message: "Inconsistent managed task state",
-				});
+				(state.phase === "completed") !== closed ||
+				(closed && hasOpenTaskWork(state.objectives))
+			) {
+				ctx.addIssue({ code: "custom", message: "Inconsistent managed task state" });
+			}
 		});
-	const TaskStateSchema = z.union([legacyState, managedState]);
+	const TaskStateSchema = z.union([TaskStateV3Schema, TaskStateV4Schema]);
 
 	const TaskEventSchema = z
-		.object({
+		.strictObject({
 			schemaVersion: z.union([z.literal(3), z.literal(4)]),
-			kind: z.enum(["task.initialized", "task.updated", "task.rescoped", "task.completed"]),
+			kind: z.enum(EVENT_KINDS),
 			eventId: z.string(),
 			threadId: z.string(),
 			requestId: z.string(),
 			fingerprint: z.string(),
 			revision: z.number().int().positive(),
-			occurredAt: z.iso.datetime(),
+			occurredAt: timestamp(),
 			reason: z.string(),
 			before: TaskProgressSchema.nullable(),
 			after: TaskProgressSchema,
 			state: TaskStateSchema,
 		})
-		.strict()
 		.superRefine((event, ctx) => {
-			if (
-				event.schemaVersion !== event.state.schemaVersion ||
-				(event.schemaVersion === 3 && event.kind === "task.completed") ||
-				(event.schemaVersion === 4 &&
-					(event.kind === "task.completed") !== (event.state.lifecycle?.completion != null)) ||
-				(event.schemaVersion === 4 &&
-					JSON.stringify(event.after) !== JSON.stringify(event.state.progress))
-			)
-				ctx.addIssue({
-					code: "custom",
-					message: "Inconsistent task event",
-				});
+			const { state } = event;
+			let inconsistent = event.schemaVersion !== state.schemaVersion;
+			if (!inconsistent && event.schemaVersion === 3) {
+				inconsistent = event.kind === "task.completed";
+			} else if (!inconsistent && event.schemaVersion === 4) {
+				const closed = state.lifecycle.completion != null;
+				inconsistent =
+					(event.kind === "task.completed") !== closed ||
+					JSON.stringify(event.after) !== JSON.stringify(state.progress);
+			}
+			if (inconsistent) ctx.addIssue({ code: "custom", message: "Inconsistent task event" });
 		});
 
 	return {
@@ -236,52 +258,4 @@ export function createTaskProgressSchemas(z) {
 		TaskStateSchema,
 		TaskEventSchema,
 	};
-}
-
-export function calculateTaskProgress(objectives) {
-	let completed = 0;
-	let total = 0;
-	for (const objective of objectives) {
-		if (!objective.required || objective.status === "cancelled") continue;
-		const leaves = objective.items.length ? objective.items : [objective];
-		for (const item of leaves) {
-			if (item.status === "cancelled") continue;
-			total += 1;
-			if (item.status === "completed") completed += 1;
-		}
-	}
-	return {
-		completed,
-		total,
-		percent:
-			total === 0 ? null : Math.round((completed / total) * 10_000) / 100,
-	};
-}
-
-export function hasOpenTaskWork(objectives) {
-	return objectives.some(
-		(objective) =>
-			objective.status !== "cancelled" &&
-			(objective.status !== "completed" ||
-				objective.items.some((item) => item.status !== "cancelled" && item.status !== "completed")),
-	);
-}
-export function calculateTaskLifecycleProgress(objectives, complete) {
-	const raw = calculateTaskProgress(objectives);
-	const completed = raw.completed + (complete ? 1 : 0);
-	const total = raw.total + 1;
-	return {
-		completed,
-		total,
-		percent:
-			(complete
-				? Math.round((completed / total) * 10000)
-				: Math.floor((completed / total) * 10000)) / 100,
-	};
-}
-export function isTaskLifecycleComplete(task) {
-	return task?.schemaVersion === 4 && task.lifecycle.completion !== null;
-}
-export function getTaskArchiveCount(task) {
-	return task?.schemaVersion === 4 ? task.lifecycle.sequence - 1 : 0;
 }

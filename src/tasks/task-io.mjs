@@ -1,192 +1,223 @@
-// Adapted from https://github.com/Dawn-Inator/codex-task-progress; see src/tasks/LICENSE.
 import { randomBytes } from "node:crypto";
+import {
+	chmodSync,
+	closeSync,
+	fsyncSync,
+	mkdirSync,
+	openSync,
+	renameSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { chmod, mkdir, open, rename, stat, unlink } from "node:fs/promises";
-import { chmodSync, closeSync, fsyncSync, mkdirSync, openSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, join } from "node:path";
 
-// Preserve chmod's ownership enforcement even when the mode already matches.
-// Platforms without UID semantics retain their existing mode-only behavior.
+const PRIVATE_FILE = 0o600;
+const PRIVATE_DIRECTORY = 0o700;
+const IGNORABLE_SYNC_ERRORS = new Set(["EINVAL", "EPERM", "EISDIR"]);
+
 export function effectivePermissionUid(geteuid, getuid) {
 	if (typeof geteuid === "function") return geteuid();
-	return typeof getuid === "function" ? getuid() : undefined;
+	if (typeof getuid === "function") return getuid();
+	return undefined;
 }
 
 export function privateModeNeedsChmod(info, mode, uid) {
-	return (info.mode & 0o7777) !== mode ||
-		(uid !== undefined && uid !== 0 && info.uid !== uid);
+	if ((info.mode & 0o7777) !== mode) return true;
+	return uid !== undefined && uid !== 0 && info.uid !== uid;
 }
 
-// Avoid changing ctime or emitting filesystem events only when ownership and
-// permissions already permit the same result as chmod.
-async function chmodIfNeeded(path, mode) {
-	const info = await stat(path);
-	if (privateModeNeedsChmod(info, mode, effectivePermissionUid(process.geteuid, process.getuid))) await chmod(path, mode);
+function currentUid() {
+	return effectivePermissionUid(process.geteuid, process.getuid);
 }
 
-export async function ensurePrivateDirectory(path) {
-	const firstCreated = await mkdir(path, { recursive: true, mode: 0o700 });
-	await chmodIfNeeded(path, 0o700);
-	if (firstCreated) {
-		const firstCreatedPath = resolve(firstCreated);
-		let current = resolve(path);
-		while (true) {
-			await syncDirectory(dirname(current));
-			if (current === firstCreatedPath) {
-				break;
+function temporaryPathFor(target) {
+	const suffix = randomBytes(8).toString("hex");
+	return join(dirname(target), `.${basename(target)}.${process.pid}.${suffix}`);
+}
+
+async function syncDirectory(directory) {
+	let handle;
+	try {
+		handle = await open(directory, "r");
+		await handle.sync();
+	} catch (error) {
+		if (!IGNORABLE_SYNC_ERRORS.has(error?.code)) throw error;
+	} finally {
+		await handle?.close().catch(() => {});
+	}
+}
+
+function syncDirectorySync(directory) {
+	let descriptor;
+	try {
+		descriptor = openSync(directory, "r");
+		fsyncSync(descriptor);
+	} catch (error) {
+		if (!IGNORABLE_SYNC_ERRORS.has(error?.code)) throw error;
+	} finally {
+		if (descriptor !== undefined) {
+			try {
+				closeSync(descriptor);
+			} catch {
+				/* the directory was only opened for fsync */
 			}
-			const parent = dirname(current);
-			if (parent === current) {
-				break;
-			}
-			current = parent;
 		}
 	}
 }
 
-async function syncDirectory(path) {
-	let directory;
-	try {
-		directory = await open(path, "r");
-		await directory.sync();
-	} catch (error) {
-		const code =
-			error instanceof Error && "code" in error ? error.code : undefined;
-		if (code !== "EINVAL" && code !== "EPERM" && code !== "EISDIR") {
-			throw error;
-		}
-	} finally {
-		await directory?.close();
+export async function ensurePrivateDirectory(path) {
+	const firstCreated = await mkdir(path, {
+		recursive: true,
+		mode: PRIVATE_DIRECTORY,
+	});
+	const info = await stat(path);
+	if (privateModeNeedsChmod(info, PRIVATE_DIRECTORY, currentUid())) {
+		await chmod(path, PRIVATE_DIRECTORY);
+	}
+	if (firstCreated === undefined) return;
+	// Every new directory entry lives in its parent, so sync each parent up to the first created one.
+	let current = path;
+	for (;;) {
+		const parent = dirname(current);
+		await syncDirectory(parent);
+		if (current === firstCreated || parent === current) break;
+		current = parent;
 	}
 }
 
 export async function atomicWriteFile(path, contents, faults = {}) {
-	const directory = dirname(path);
-	await ensurePrivateDirectory(directory);
-	const temporaryPath = resolve(
-		directory,
-		`.${basename(path)}.${process.pid}.${randomBytes(8).toString("hex")}`,
-	);
-	const temporaryFile = await open(temporaryPath, "wx", 0o600);
+	await ensurePrivateDirectory(dirname(path));
+	const temporary = temporaryPathFor(path);
+	const handle = await open(temporary, "wx", PRIVATE_FILE);
 	try {
 		try {
-			await temporaryFile.writeFile(contents, "utf8");
-			await temporaryFile.sync();
+			await handle.writeFile(contents, "utf8");
+			await handle.sync();
 		} finally {
-			await temporaryFile.close();
+			await handle.close();
 		}
 		await faults.beforeRename?.();
-		await rename(temporaryPath, path);
-		await chmodIfNeeded(path, 0o600);
-		await syncDirectory(directory);
+		await rename(temporary, path);
+		const info = await stat(path);
+		if (privateModeNeedsChmod(info, PRIVATE_FILE, currentUid())) {
+			await chmod(path, PRIVATE_FILE);
+		}
+		await syncDirectory(dirname(path));
 	} catch (error) {
-		await unlink(temporaryPath).catch(() => undefined);
+		await unlink(temporary).catch(() => {});
 		throw error;
 	}
 }
 
-/** Synchronous durable counterpart for same-process read/check CLIs. */
-export function atomicWriteFileSync(path, contents, { mode = 0o600, beforeRename } = {}) {
-	const directory = dirname(path);
-	mkdirSync(directory, { recursive: true, mode: 0o700 });
-	const temporaryPath = resolve(directory, `.${basename(path)}.${process.pid}.${randomBytes(8).toString("hex")}`);
-	const file = openSync(temporaryPath, "wx", mode);
+export function atomicWriteFileSync(path, contents, { mode = PRIVATE_FILE, beforeRename } = {}) {
+	mkdirSync(dirname(path), { recursive: true, mode: PRIVATE_DIRECTORY });
+	const temporary = temporaryPathFor(path);
+	const descriptor = openSync(temporary, "wx", mode);
+	let descriptorOpen = true;
 	try {
-		writeFileSync(file, contents, "utf8");
-		fsyncSync(file);
-		closeSync(file);
+		writeFileSync(descriptor, contents, "utf8");
+		fsyncSync(descriptor);
+		descriptorOpen = false;
+		closeSync(descriptor);
 		beforeRename?.();
-		renameSync(temporaryPath, path);
+		renameSync(temporary, path);
 		chmodSync(path, mode);
-		syncDirectorySync(directory);
+		syncDirectorySync(dirname(path));
 	} catch (error) {
-		try { closeSync(file); } catch {}
-		try { unlinkSync(temporaryPath); } catch {}
+		if (descriptorOpen) {
+			try {
+				closeSync(descriptor);
+			} catch {
+				/* already failing */
+			}
+		}
+		try {
+			unlinkSync(temporary);
+		} catch {
+			/* the rename may have consumed it */
+		}
 		throw error;
 	}
 }
 
-/** Create a new private file durably and exclusively. */
-export function atomicCreateFileSync(path, contents, { mode = 0o600 } = {}) {
-	const directory = dirname(path);
-	mkdirSync(directory, { recursive: true, mode: 0o700 });
-	let file;
-	try { file = openSync(path, "wx", mode); }
-	catch (error) { if (error instanceof Error && "code" in error && error.code === "EEXIST") return false; throw error; }
+export async function atomicCreateFile(path, contents) {
+	await ensurePrivateDirectory(dirname(path));
+	let handle;
 	try {
-		writeFileSync(file, contents, "utf8");
-		fsyncSync(file);
+		handle = await open(path, "wx", PRIVATE_FILE);
 	} catch (error) {
-		try { closeSync(file); } catch {}
-		try { unlinkSync(path); } catch {}
+		if (error?.code === "EEXIST") return false;
 		throw error;
 	}
-	closeSync(file);
-	syncDirectorySync(directory);
+	try {
+		await handle.writeFile(contents, "utf8");
+		await handle.sync();
+	} catch (error) {
+		await handle.close().catch(() => {});
+		await unlink(path).catch(() => {});
+		throw error;
+	}
+	await handle.close();
+	await syncDirectory(dirname(path));
 	return true;
 }
 
-function syncDirectorySync(path) {
-	let directory;
-	try { directory = openSync(path, "r"); fsyncSync(directory); }
-	catch (error) {
-		const code = error instanceof Error && "code" in error ? error.code : undefined;
-		if (code !== "EINVAL" && code !== "EPERM" && code !== "EISDIR") throw error;
-	} finally { if (directory !== undefined) closeSync(directory); }
-}
-
-/** Create a private file only when absent; return false without changing an existing file. */
-export async function atomicCreateFile(path, contents) {
-	const directory = dirname(path);
-	await ensurePrivateDirectory(directory);
-	let file;
+export function atomicCreateFileSync(path, contents, { mode = PRIVATE_FILE } = {}) {
+	mkdirSync(dirname(path), { recursive: true, mode: PRIVATE_DIRECTORY });
+	let descriptor;
 	try {
-		file = await open(path, "wx", 0o600);
+		descriptor = openSync(path, "wx", mode);
 	} catch (error) {
-		if (error instanceof Error && "code" in error && error.code === "EEXIST") {
-			return false;
+		if (error?.code === "EEXIST") return false;
+		throw error;
+	}
+	try {
+		writeFileSync(descriptor, contents, "utf8");
+		fsyncSync(descriptor);
+	} catch (error) {
+		try {
+			closeSync(descriptor);
+		} catch {
+			/* already failing */
+		}
+		try {
+			unlinkSync(path);
+		} catch {
+			/* nothing left to remove */
 		}
 		throw error;
 	}
-	try {
-		await file.writeFile(contents, "utf8");
-		await file.sync();
-	} catch (error) {
-		await file.close().catch(() => undefined);
-		await unlink(path).catch(() => undefined);
-		throw error;
-	}
-	await file.close();
-	await syncDirectory(directory);
+	closeSync(descriptor);
+	syncDirectorySync(dirname(path));
 	return true;
 }
 
 export async function appendDurableLine(path, line) {
-	const directory = dirname(path);
-	await ensurePrivateDirectory(directory);
+	await ensurePrivateDirectory(dirname(path));
+	let handle;
 	let created = false;
-	let file;
 	try {
-		file = await open(path, "ax", 0o600);
+		handle = await open(path, "ax", PRIVATE_FILE);
 		created = true;
 	} catch (error) {
-		if (
-			!(error instanceof Error && "code" in error && error.code === "EEXIST")
-		) {
-			throw error;
-		}
-		file = await open(path, "a", 0o600);
+		if (error?.code !== "EEXIST") throw error;
+		handle = await open(path, "a", PRIVATE_FILE);
 	}
 	try {
-		await chmodIfNeeded(path, 0o600);
-		if (created) {
-			await file.sync();
-			await syncDirectory(directory);
+		const info = await stat(path);
+		if (privateModeNeedsChmod(info, PRIVATE_FILE, currentUid())) {
+			await chmod(path, PRIVATE_FILE);
 		}
-		await file.writeFile(`${line}\n`, "utf8");
-		await file.sync();
+		if (created) {
+			await handle.sync();
+			await syncDirectory(dirname(path));
+		}
+		await handle.appendFile(`${line}\n`, "utf8");
+		await handle.sync();
+		await handle.close();
 	} catch (error) {
-		await file.close().catch(() => undefined);
+		await handle.close().catch(() => {});
 		throw error;
 	}
-	await file.close().catch(() => undefined);
 }
