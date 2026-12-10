@@ -67,7 +67,7 @@ test('catalog memberships point at complete staged content and retain factual pr
   assert.match(catalog.components['aliyun-skill-discovery'].provenance.upstreamSkillSha256, /^[a-f0-9]{64}$/);
   assert.equal(catalog.components['aliyun-skill-discovery'].provenance.license, 'not-stated-in-imported-files');
   assert.equal(catalog.components.lark.provenance.license, 'not-stated-in-imported-files');
-  assert.equal(catalog.components['app-store-compliance'].provenance.license, 'MIT');
+  assert.equal(catalog.components['app-store-compliance'].provenance.license, 'PolyForm-Noncommercial-1.0.0');
   assert.equal(catalog.components['app-store-compliance'].provenance.upstreamLicense, 'LicenseRef-OpenRoots-ORA-2.3');
   assert.equal(catalog.components['app-store-compliance'].provenance.sourceRevision, 'd2156bab9d7189835631c0a99adcc2479d32138d');
   assert.deepEqual(catalog.components['app-store-compliance'].requirements, []);

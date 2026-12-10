@@ -73,7 +73,20 @@ See [INSTALL.md](INSTALL.md) for the submodule layout, the direct Node CLI, and 
 
 ## License
 
-The MIT license in [LICENSE](LICENSE) applies to original material authored for this repository by Dawn-Inator. It does not replace or broaden any third-party license. Any third-party component or material must retain its own notices and terms.
+Original material authored for this repository by Dawn-Inator is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE). You may use, copy, modify and share it for noncommercial purposes as the license defines them, such as personal study, research, hobby projects and use by noncommercial organizations.
+
+Commercial use requires a separate written license. To ask about a commercial license, contact [Dawn-Inator on GitHub](https://github.com/Dawn-Inator).
+
+This license applies to versions published on or after 2026-12-09. It does not change the terms of copies of earlier versions that were obtained under the MIT License.
+
+Third-party material is not relicensed and keeps its own notices and terms:
+
+- [`skills/glisse/`](skills/glisse/LICENSE): MIT, Copyright (c) 2026 Kelvin Zhang.
+- Lark helper scripts under [`optional/skills/lark/`](optional/skills/lark/) that carry `SPDX-License-Identifier: MIT`: MIT, Copyright (c) 2026 Lark Technologies Pte. Ltd.
+- The adapted files listed in [`src/tasks/LICENSE`](src/tasks/LICENSE): MIT, Copyright (c) 2026 Ezra-Y.
+- Optional components recorded in [`optional/catalog.json`](optional/catalog.json) with `not-stated-in-imported-files` keep whatever terms their upstream sources apply.
+
+中文说明：本仓库中由 Dawn-Inator 原创的内容，自 2026-12-09 起采用 [PolyForm Noncommercial License 1.0.0](LICENSE)，可免费用于非商业用途；商业使用须另行取得书面授权，请通过 [GitHub](https://github.com/Dawn-Inator) 联系 Dawn-Inator。此前以 MIT 协议发布的版本，已取得的副本仍适用其发布时的协议。第三方内容不随之改变协议，保留各自的声明与条款。
 
 ## Environment configuration
 

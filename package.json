@@ -1,7 +1,7 @@
 {
   "name": "vibe-coding-kit",
   "version": "0.1.0",
-  "license": "MIT",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "private": true,
   "type": "module",
   "bin": { "vibe-coding-kit": "./cli.mjs" },

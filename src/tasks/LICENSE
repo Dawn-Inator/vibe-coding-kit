@@ -1,3 +1,19 @@
+Third-party notice for adapted files
+
+The following files carry the header "Adapted from
+https://github.com/Dawn-Inator/codex-task-progress". They contain material
+used under the MIT License below and remain available under that license:
+
+- src/tasks/task-contract.mjs
+- src/tasks/task-io.mjs
+- src/tasks/task-store.mjs
+- tests/tasks/task-store.test.mjs
+
+All other files in this repository, including the rest of src/tasks, are
+covered by the repository's root LICENSE (PolyForm Noncommercial License 1.0.0).
+
+---
+
 MIT License
 
 Copyright (c) 2026 Ezra-Y
