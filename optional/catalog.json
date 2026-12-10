@@ -132,7 +132,7 @@
       "provenance": {
         "sourceUrl": "https://github.com/mjmirza/app-store-compliance",
         "sourceRevision": "d2156bab9d7189835631c0a99adcc2479d32138d",
-        "stagedTreeSha256": "b6174168dbfb5552125a8ed6f2403d317db4340f92afe5d810ce04932af44142",
+        "stagedTreeSha256": "2ff58a9f0c330e3e48dd954db1a66fde60de3c978f87a39d1a00c69bda626dee",
         "license": "PolyForm-Noncommercial-1.0.0",
         "upstreamLicense": "LicenseRef-OpenRoots-ORA-2.3",
         "notes": "Kit-authored audit skill under Kit's PolyForm Noncommercial 1.0.0 license. Upstream is an external reference only; no upstream source, documentation, data or installer is bundled. The pinned upstream checkout remains subject to its own license. Enabling this component only projects the skill and does not clone upstream, install dependencies or register global hooks."
