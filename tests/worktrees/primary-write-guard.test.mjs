@@ -8,7 +8,7 @@
 
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, realpathSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -34,6 +34,23 @@ test('write into the primary checkout is denied with an actionable reason', () =
   assert.match(d.reason, /worktree:begin/);
   assert.doesNotMatch(d.reason, /WTG_|bypass|env/i);
   assert.equal(write(join(primary, 'README.md'), primary).allow, false);
+});
+
+test('writes inside a standalone nested git repo are allowed while submodules and plain folders remain denied', () => {
+  const { primary, sibling, viaLink } = fixture();
+  const secretRepo = join(primary, 'secret-key');
+  mkdirSync(secretRepo);
+  git(secretRepo, 'init', '-q', '-b', 'main');
+  assert.equal(write(join(secretRepo, 'environments', 'dev.json'), primary).allow, true);
+  assert.equal(write(join(secretRepo, 'environments', 'dev.json'), sibling).allow, true);
+  assert.equal(write(join(secretRepo, 'environments', 'dev.json'), viaLink).allow, true);
+
+  mkdirSync(join(primary, 'plain-dir'));
+  assert.equal(write(join(primary, 'plain-dir', 'a.txt'), primary).allow, false);
+
+  mkdirSync(join(primary, '.vibe-coding', 'kit'), { recursive: true });
+  writeFileSync(join(primary, '.vibe-coding', 'kit', '.git'), 'gitdir: ../../.git/modules/kit\n');
+  assert.equal(write(join(primary, '.vibe-coding', 'kit', 'file.mjs'), primary).allow, false);
 });
 
 test('the deny output carries permissionDecision only, never continue:false', () => {

@@ -179,7 +179,7 @@ async function main() {
     return;
   }
 
-  if (!['skills', 'worktree', 'worktrees'].includes(command)) throw new Error(`Unknown bootstrap command: ${command}`);
+  if (!['secrets', 'skills', 'worktree', 'worktrees'].includes(command)) throw new Error(`Unknown bootstrap command: ${command}`);
   if (!isInitializedSubmodule(root, config.kit.path)) {
     hydrate(root, config.kit.path, allowNetwork);
   } else if (!existsSync(runtimePath)) {

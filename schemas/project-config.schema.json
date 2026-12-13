@@ -67,11 +67,13 @@
             },
             "repository": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "description": "Flat private GitHub secret repository (<owner>/<project>-secret-key)."
             },
             "localPath": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "description": "Path to the independent local secret repository checkout relative to the primary checkout root (canonical: 'secret-key', gitignored; legacy '../<project>-secret-key' also supported)."
             }
           },
           "additionalProperties": false

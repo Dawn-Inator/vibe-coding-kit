@@ -28,7 +28,7 @@
 // Node built-ins only, zero third-party dependencies, ESM.
 
 import { spawnSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { lstatSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { loadConfig } from './config.mjs';
@@ -101,6 +101,29 @@ export function readAllowPrefixes(config) {
   return [...DEFAULT_ALLOW_PREFIXES];
 }
 
+function isInsideNestedGitRepo(primary, target) {
+  let dir = target;
+  try {
+    if (!lstatSync(dir).isDirectory()) dir = dirname(dir);
+  } catch {
+    dir = dirname(dir);
+  }
+  while (dir && !samePathIdentity(dir, primary) && isPathWithin(primary, dir)) {
+    try {
+      const gitStat = lstatSync(join(dir, '.git'));
+      // Submodules have a `.git` regular file and remain protected; an
+      // independent nested clone (such as `secret-key/`) has a `.git` directory.
+      if (!gitStat.isSymbolicLink() && gitStat.isDirectory()) return true;
+    } catch {
+      // No .git entry at this directory level; walk upward toward primary.
+    }
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return false;
+}
+
 function matchesPrefix(relPath, prefixes) {
   const rel = relPath.split(sep).join('/');
   return prefixes.some((raw) => {
@@ -136,6 +159,7 @@ export function decidePrimaryWrite({ toolName, toolInput, cwd, allowPrefixes } =
     if (!target) return { allow: true };
     if (!isPathWithin(primary, target)) return { allow: true };
     if (otherWorktreeRoots(base, primary).some((root) => isPathWithin(root, target))) return { allow: true };
+    if (isInsideNestedGitRepo(primary, target)) return { allow: true };
     if (matchesPrefix(relative(primary, target), allowPrefixes ?? readAllowPrefixes())) return { allow: true };
     return { allow: false, reason: denyReason(target) };
   } catch {

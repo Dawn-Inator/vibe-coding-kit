@@ -96,7 +96,7 @@ node .vibe-coding/kit/cli.mjs help
 
 密钥管理是独立的显式选择，不是安装前置条件。需要 GitHub 私有密钥仓库时传 `--secrets github`；需要记录 Vault 方案时传 `--secrets vault`。省略 `--secrets` 不会询问、创建秘密仓库、配置 Vault 或启用密钥访问 skill。已有安装命令和配置中的显式 secrets 选择继续兼容；重复安装不会改写已有密钥配置。
 
-`github` 默认使用主仓库的 GitHub owner 和仓库名，创建私有 `<项目名>-secret-key` 仓库并克隆到主项目的同级目录；主项目没有 GitHub origin 时使用当前 `gh` 身份和目录名。需要已登录的 GitHub CLI 和相应组织权限。仓库文件可供获授权用户直接查看，不强制加密。权限需由项目维护者单独配置。选中后会启用 `secret-repository-access` 技能，供 AI 按项目配置定位并读取所需密钥。
+`github` 默认使用主仓库的 GitHub owner 和仓库名，在 GitHub 上创建保持平扁结构的私有 `<项目名>-secret-key` 仓库（主项目没有 GitHub origin 时使用当前 `gh` 身份和目录名），并在本地主工作区内克隆为 `secret-key/`（由 `.gitignore` 受管区块 `/secret-key/` 隔离为独立 Git 仓库，**不注册为 Git submodule**）。这样既保持 GitHub 仓库平扁、本地目录整洁，又能避免密钥更新触发主仓 gitlink 变更或被旧代码分支回滚，且在 worktree 模式下仍统一解析主工作区的 `secret-key/`。需要已登录的 GitHub CLI 和相应组织权限；后续可用 `node .vibe-coding/kit/cli.mjs secrets prepare --project-root .` / `secrets check --project-root .`（或 `bootstrap.mjs secrets prepare|check`）校验隔离状态并按需拉取，既有项目的 `../<项目名>-secret-key` 配置继续兼容。仓库文件可供获授权用户直接查看，不强制加密。权限需由项目维护者单独配置。选中后会启用 `secret-repository-access` 技能，供 AI 按项目配置定位并读取所需密钥。
 
 `vault` 仅记录选择，**不会自动部署或配置 Vault**；选中后会启用 `vault-secret-access` 技能，待项目完成 Vault 接入后按项目命令获取密钥。两种方式的运行时接入、访问控制和恢复由项目完成，详见[密钥规范](guidance/environment-and-secrets.md#choose-one-secret-authority)。`--check` 不创建远端仓库；若 GitHub 创建成功但后续安装失败，仓库会保留，检查并手动修复后再继续，不自动删除或接管同名仓库。重复安装不会改变已有配置。
 

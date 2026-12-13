@@ -12,7 +12,7 @@ import { composeSources } from './src/skills/composition.mjs';
 import { isMainModule } from './src/lib/main-module.mjs';
 import { isPathWithin, samePathIdentity } from './src/lib/path-identity.mjs';
 import { sanitizedGitEnv } from './src/git-environment.mjs';
-import { planSecrets, createSecretRepository, verifySecretRepository } from './src/secrets-setup.mjs';
+import { DEFAULT_SECRET_LOCAL_PATH, planSecrets, createSecretRepository, verifySecretRepository, checkSecretRepository, prepareSecretRepository } from './src/secrets-setup.mjs';
 import { createInterface } from 'node:readline/promises';
 import { loadOptionalCatalog, resolveOptionalSelection } from './src/optional/catalog.mjs';
 import { planOptionalConfiguration } from './src/optional/configuration.mjs';
@@ -25,6 +25,9 @@ const KIT_PATH = '.vibe-coding/kit';
 const MIRROR_IGNORE_BEGIN = '# BEGIN vibe-coding-kit local skill mirrors';
 const MIRROR_IGNORE_END = '# END vibe-coding-kit local skill mirrors';
 const MIRROR_IGNORE_BLOCK = `${MIRROR_IGNORE_BEGIN}\n/.agents/skills/\n/.claude/skills/\n/.claude/agents/explorer.md\n/.claude/agents/module-owner.md\n/.claude/agents/reviewer.md\n/.claude/agents/sub-planner.md\n${MIRROR_IGNORE_END}\n`;
+const SECRETS_IGNORE_BEGIN = '# BEGIN vibe-coding-kit local secret repository';
+const SECRETS_IGNORE_END = '# END vibe-coding-kit local secret repository';
+const SECRETS_IGNORE_BLOCK = `${SECRETS_IGNORE_BEGIN}\n/secret-key/\n${SECRETS_IGNORE_END}\n`;
 
 function parseArgs(argv) {
   const [command = 'help', ...rest] = argv;
@@ -153,7 +156,11 @@ async function install(root, options) {
   const optionalStatuses = options.check ? new Map() : await preflightOptionalComponents(REPO_ROOT, selectionPlan.components, process.env, detected);
   if (!options.check) assertOptionalPreflight(selectionPlan.components, optionalStatuses);
   const plan = plannedInitFiles(rootReal, { ...options, url, mirrorPolicy, secretsPlan: secrets, optionalSelection: optional });
-  assertNoSymlinkPaths(rootReal, [...plan.entries.map(({ path }) => path), resolve(rootReal, '.gitmodules')]);
+  assertNoSymlinkPaths(rootReal, [
+    ...plan.entries.map(({ path }) => path),
+    resolve(rootReal, '.gitmodules'),
+    ...(secrets?.localPath === DEFAULT_SECRET_LOCAL_PATH ? [resolve(rootReal, DEFAULT_SECRET_LOCAL_PATH)] : []),
+  ]);
   if (plan.conflicts.length) throw new Error(`Install preflight found conflicts: ${plan.conflicts.join(', ')}`);
   validateSkillPlan(rootReal, plan.config, plan.entries);
   if (options.check) {
@@ -206,7 +213,7 @@ async function install(root, options) {
   if (help.error || help.status !== 0 || !help.stdout.includes('--identity-name')) throw new Error(`Selected kit revision does not support the required init options; kit registration remains. Choose a compatible revision before configuring project configuration.`);
   if (secrets?.method === 'github') {
     try { createSecretRepository(rootReal, secrets); } catch (error) {
-      throw new Error(`${error.message} To recover, inspect GitHub ${secrets.repository} and sibling ${secrets.localPath}; create a private repository only if absent, verify its ownership and privacy, clone it to that sibling path, then run init with these arguments: ${JSON.stringify(['init', '--project-root', rootReal, '--url', url, '--identity-name', options.identityName, '--identity-email', options.identityEmail, '--mirror-policy', mirrorPolicy, '--secrets', 'github', '--secrets-repository', secrets.repository, '--secrets-local-path', secrets.localPath, ...options.skill.flatMap((skill) => ['--skill', skill])])}. Pass each JSON string as one argument.`);
+      throw new Error(`${error.message} To recover, inspect GitHub ${secrets.repository} and local checkout ${secrets.localPath}; create a private repository only if absent, verify its ownership and privacy, clone it to that path, then run init with these arguments: ${JSON.stringify(['init', '--project-root', rootReal, '--url', url, '--identity-name', options.identityName, '--identity-email', options.identityEmail, '--mirror-policy', mirrorPolicy, '--secrets', 'github', '--secrets-repository', secrets.repository, '--secrets-local-path', secrets.localPath, ...options.skill.flatMap((skill) => ['--skill', skill])])}. Pass each JSON string as one argument.`);
     }
     console.log(`Created private secret repository ${secrets.repository} and cloned it to ${secrets.localPath}; it will be preserved if later setup fails.`);
   }
@@ -633,7 +640,20 @@ function plannedInitFiles(root, options) {
   for (const name of optionalSkills) addSnapshot(resolve(REPO_ROOT, 'templates/optional-skills', name), resolve(root, '.vibe-coding/skills', name), name);
   const gitignorePath = resolve(root, '.gitignore');
   const currentGitignore = existsSync(gitignorePath) ? readFileSync(gitignorePath, 'utf8') : '';
-  const mergedGitignore = mergeMirrorIgnoreBlock(currentGitignore, mirrorPolicy);
+  const withMirrorIgnore = mergeManagedIgnoreBlock(currentGitignore, {
+    begin: MIRROR_IGNORE_BEGIN,
+    end: MIRROR_IGNORE_END,
+    block: MIRROR_IGNORE_BLOCK,
+    include: mirrorPolicy !== 'tracked',
+    label: 'mirror',
+  });
+  const mergedGitignore = mergeManagedIgnoreBlock(withMirrorIgnore, {
+    begin: SECRETS_IGNORE_BEGIN,
+    end: SECRETS_IGNORE_END,
+    block: SECRETS_IGNORE_BLOCK,
+    include: configTemplate.secrets?.method === 'github' && configTemplate.secrets?.localPath === DEFAULT_SECRET_LOCAL_PATH,
+    label: 'secret repository',
+  });
   if (existsSync(gitignorePath) || mergedGitignore) {
     entries.push({ path: gitignorePath, content: mergedGitignore, mergeExisting: true });
   }
@@ -687,28 +707,28 @@ function plannedInitFiles(root, options) {
   return { entries, writes, conflicts, config: configTemplate };
 }
 
-function mergeMirrorIgnoreBlock(current, policy) {
-  const beginAt = current.indexOf(MIRROR_IGNORE_BEGIN);
-  const endAt = current.indexOf(MIRROR_IGNORE_END);
-  if ((beginAt < 0) !== (endAt < 0) || (beginAt >= 0 && current.indexOf(MIRROR_IGNORE_BEGIN, beginAt + 1) >= 0)
-      || (endAt >= 0 && current.indexOf(MIRROR_IGNORE_END, endAt + 1) >= 0)) {
-    throw new Error('Cannot merge malformed or duplicated vibe-coding-kit mirror block in .gitignore');
+function mergeManagedIgnoreBlock(current, { begin, end, block, include, label }) {
+  const beginAt = current.indexOf(begin);
+  const endAt = current.indexOf(end);
+  if ((beginAt < 0) !== (endAt < 0) || (beginAt >= 0 && current.indexOf(begin, beginAt + 1) >= 0)
+      || (endAt >= 0 && current.indexOf(end, endAt + 1) >= 0)) {
+    throw new Error(`Cannot merge malformed or duplicated vibe-coding-kit ${label} block in .gitignore`);
   }
   let base = current;
   if (beginAt >= 0) {
     const lineStart = beginAt === 0 || current[beginAt - 1] === '\n';
-    const endLine = endAt + MIRROR_IGNORE_END.length;
+    const endLine = endAt + end.length;
     const lineEnd = endLine === current.length || current[endLine] === '\n' || current.slice(endLine, endLine + 2) === '\r\n';
-    if (!lineStart || !lineEnd || endAt < beginAt) throw new Error('Cannot merge malformed vibe-coding-kit mirror block in .gitignore');
+    if (!lineStart || !lineEnd || endAt < beginAt) throw new Error(`Cannot merge malformed vibe-coding-kit ${label} block in .gitignore`);
     let after = endLine;
     if (current.slice(after, after + 2) === '\r\n') after += 2;
     else if (current[after] === '\n') after += 1;
     base = `${current.slice(0, beginAt)}${current.slice(after)}`;
   }
-  if (policy === 'tracked') return base;
-  if (beginAt >= 0) return `${base.slice(0, beginAt)}${MIRROR_IGNORE_BLOCK}${base.slice(beginAt)}`;
-  if (!base) return MIRROR_IGNORE_BLOCK;
-  return `${base}${base.endsWith('\n') ? '\n' : '\n\n'}${MIRROR_IGNORE_BLOCK}`;
+  if (!include) return base;
+  if (beginAt >= 0) return `${base.slice(0, beginAt)}${block}${base.slice(beginAt)}`;
+  if (!base) return block;
+  return `${base}${base.endsWith('\n') ? '\n' : '\n\n'}${block}`;
 }
 
 function awaitlessReaddir(path) {
@@ -829,6 +849,25 @@ async function main() {
       console.log(JSON.stringify(inspectKit({ projectRoot: root }), null, 2));
       return;
     }
+    case 'secrets': {
+      const allowed = new Set(['command', 'positional', 'skill', 'optional', 'projectRoot']);
+      if (Object.keys(options).some((key) => !allowed.has(key)) || options.skill.length || options.optional.length || options.positional.length > 1) {
+        throw new Error('Usage: cli.mjs secrets [check|prepare] --project-root <path>');
+      }
+      const action = options.positional[0] || 'check';
+      if (!['check', 'prepare'].includes(action)) throw new Error('Usage: cli.mjs secrets [check|prepare] --project-root <path>');
+      const result = action === 'prepare' ? prepareSecretRepository(root) : checkSecretRepository(root);
+      if (!result.configured) {
+        console.log('No secrets authority is configured.');
+      } else if (result.method === 'vault') {
+        console.log(`Secrets authority is vault (${result.status}).`);
+      } else if (action === 'prepare') {
+        console.log(`${result.cloned ? 'Cloned' : 'Verified'} private secret repository ${result.repository} at ${result.target}.`);
+      } else {
+        console.log(`Secret repository ${result.repository} at ${result.target} is ready.`);
+      }
+      return;
+    }
     case 'skills': {
       const action = options.positional[0] || 'check';
       if (!['check', 'sync'].includes(action)) throw new Error('Usage: cli.mjs skills <check|sync> --project-root <path>');
@@ -869,7 +908,7 @@ async function main() {
       return;
     }
     case 'help':
-      console.log(`Usage: vibe-coding-kit install --project-root <path> --identity-name <name> --identity-email <email> [--url <git-url>] [--ref <tag-or-commit>] [--skill <selection>] [--optional <group>=on|off] [--mirror-policy local|tracked] [--secrets github|vault] [--check]\n       node cli.mjs <init|check|prepare|inspect|skills|optional configure|worktree|backend-check|hygiene|reuse-catalog> --project-root <path> [options]\nOptional groups: ${OPTIONAL_GROUPS.join(', ')}. Backend: --config <project-relative JSON path>`);
+      console.log(`Usage: vibe-coding-kit install --project-root <path> --identity-name <name> --identity-email <email> [--url <git-url>] [--ref <tag-or-commit>] [--skill <selection>] [--optional <group>=on|off] [--mirror-policy local|tracked] [--secrets github|vault] [--check]\n       node cli.mjs <init|check|prepare|inspect|secrets|skills|optional configure|worktree|backend-check|hygiene|reuse-catalog> --project-root <path> [options]\nOptional groups: ${OPTIONAL_GROUPS.join(', ')}. Backend: --config <project-relative JSON path>`);
       return;
     default: throw new Error(`Unknown command: ${options.command}`);
   }

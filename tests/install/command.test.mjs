@@ -250,7 +250,7 @@ test('fresh noninteractive install defaults secret storage off without creating 
   assert.equal(existsSync(join(fixture.project, '.gitmodules')), true);
 });
 
-test('install creates and records the private secrets repository without placing it inside the project', () => {
+test('install creates and records the private secrets repository at gitignored secret-key/ without registering a submodule', () => {
   const fixture = consumerProject();
   const log = join(fixture.project, '..', 'gh-calls');
   const args = [cliPath, 'install', '--project-root', fixture.project, '--url', pathToFileURL(fixture.source).href,
@@ -264,13 +264,20 @@ test('install creates and records the private secrets repository without placing
   assert.equal(installed.status, 0, installed.stderr || installed.stdout);
   const config = JSON.parse(readFileSync(join(fixture.project, '.vibe-coding/project.config.json'), 'utf8'));
   assert.equal(config.secrets.method, 'github');
+  assert.equal(config.secrets.localPath, 'secret-key');
   assert.equal(config.skills.skills['secret-repository-access'].mode, 'local');
   for (const mirror of ['.agents/skills', '.claude/skills']) {
     assert.ok(existsSync(join(fixture.project, mirror, 'secret-repository-access/SKILL.md')));
     assert.equal(existsSync(join(fixture.project, mirror, 'vault-secret-access/SKILL.md')), false);
   }
   assert.match(config.secrets.repository, /^fixture-owner\/.+-secret-key$/);
-  assert.ok(existsSync(join(fixture.project, config.secrets.localPath)));
+  assert.ok(existsSync(join(fixture.project, 'secret-key/.git')));
+  assert.match(readFileSync(join(fixture.project, '.gitignore'), 'utf8'), /BEGIN vibe-coding-kit local secret repository[\s\S]*\/secret-key\/[\s\S]*END vibe-coding-kit local secret repository/);
+  assert.equal(git(fixture.project, ['check-ignore', '-q', '--', 'secret-key/'], { allowFailure: true }).status, 0);
+  assert.equal(git(fixture.project, ['ls-files', '--stage', '--', 'secret-key']).stdout.trim(), '');
+  assert.doesNotMatch(readFileSync(join(fixture.project, '.gitmodules'), 'utf8'), /secret-key/);
+  const checked = spawnSync(process.execPath, [cliPath, 'secrets', 'check', '--project-root', fixture.project], options);
+  assert.equal(checked.status, 0, checked.stderr || checked.stdout);
   assert.match(readFileSync(log, 'utf8'), /repo create .* --private/);
   const repeat = spawnSync(process.execPath, args, options);
   assert.equal(repeat.status, 0, repeat.stderr || repeat.stdout);
@@ -286,11 +293,11 @@ test('failed repository clone reports exact recovery and init verifies the repai
   assert.equal(failed.status, 1);
   assert.match(failed.stderr, /To recover[\s\S]*--secrets-repository[\s\S]*--secrets-local-path/);
   const repoName = `${basename(fixture.project)}-secret-key`;
-  const sibling = join(fixture.project, '..', repoName);
-  mkdirSync(sibling); git(sibling, ['init']); git(sibling, ['remote', 'add', 'origin', `https://github.com/fixture-owner/${repoName}.git`]);
+  const secretDir = join(fixture.project, 'secret-key');
+  mkdirSync(secretDir); git(secretDir, ['init']); git(secretDir, ['remote', 'add', 'origin', `https://github.com/fixture-owner/${repoName}.git`]);
   const recovery = [cliPath, 'init', '--project-root', fixture.project, '--url', pathToFileURL(fixture.source).href,
     '--identity-name', 'Install User', '--identity-email', 'install@example.invalid', '--secrets', 'github',
-    '--secrets-repository', `fixture-owner/${repoName}`, '--secrets-local-path', `../${repoName}`];
+    '--secrets-repository', `fixture-owner/${repoName}`, '--secrets-local-path', 'secret-key'];
   const notPrivate = spawnSync(process.execPath, recovery, { ...options, env: { ...options.env, TEST_VISIBILITY: 'public' } });
   assert.equal(notPrivate.status, 1);
   assert.match(notPrivate.stderr, /must be private/);
@@ -298,6 +305,7 @@ test('failed repository clone reports exact recovery and init verifies the repai
   assert.equal(repaired.status, 0, repaired.stderr || repaired.stdout);
   const config = JSON.parse(readFileSync(join(fixture.project, '.vibe-coding/project.config.json'), 'utf8'));
   assert.equal(config.secrets.repository, `fixture-owner/${repoName}`);
+  assert.equal(config.secrets.localPath, 'secret-key');
   assert.equal(config.skills.skills['secret-repository-access'].mode, 'local');
 });
 
