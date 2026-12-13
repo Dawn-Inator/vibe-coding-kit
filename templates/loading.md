@@ -12,4 +12,4 @@ Use `node engineering/automation/vibe-coding/bootstrap.mjs skills check` to vali
 
 For ordinary frontend additions or changes, load `frontend-layering-boundaries`; for backend additions or changes, load `backend-layering`. Each guides a reuse-first search and preserves the project's ownership and boundary rules.
 
-When the user asks for Apple前端 / 液态玻璃 / Liquid Glass React UI (or when a project uses `glisse`), load `glisse`.
+Load `glisse` automatically when the user mentions 液态玻璃 or Liquid Glass, names `glisse`, or the target project uses `glisse`. Generic Apple, iOS or macOS styling alone does not trigger it.

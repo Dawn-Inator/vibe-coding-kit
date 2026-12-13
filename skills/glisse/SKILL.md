@@ -1,11 +1,12 @@
 ---
 name: glisse
-description: "Use when the user asks for Apple前端 / apple前端, 液态玻璃, Liquid Glass, iOS 26 / macOS Tahoe UI, or a React project using glisse. Covers Glisse components, backdrops, --lg-* theming, dark mode, and accessibility."
+description: "Load `glisse` automatically when the user mentions 液态玻璃 or Liquid Glass, names `glisse`, or the target project uses `glisse`. Generic Apple, iOS or macOS styling alone does not trigger it."
 ---
 
 # Glisse
 
-> **触发词**：当用户提到 **Apple前端 / apple前端**、**液态玻璃**、**Liquid Glass**、**iOS 26 / macOS Tahoe 风格**，或项目依赖/导入 `glisse` 时自动触发。
+> **自动触发**：提到「液态玻璃」或「Liquid Glass」、点名 `glisse`，或目标项目已依赖、导入 `glisse` 时读取。仅提 Apple、iOS 或 macOS 风格时不触发。
+> **适用范围**：先核对技术栈与用户要求。触发本技能不会自动安装依赖。非 React 项目沿用现有技术栈，只有采用 Glisse 时才应用下方组件规则。
 > **上游来源**：vendored from [`0kzh/glisse`](https://github.com/0kzh/glisse) (`91ea5e93786588b57c952ba28add1a4192caecc0`, MIT — 见 [`LICENSE`](./LICENSE))。
 
 Glisse is Apple's Liquid Glass for the web: React components whose glass bends, frosts and lights what's behind it. Every control is made of the same material as the `Glass` component. Docs with live examples: https://glisse.kelvinzhang.ca (each component at `/docs/components/<slug>`, e.g. `/docs/components/tab-bar`).
