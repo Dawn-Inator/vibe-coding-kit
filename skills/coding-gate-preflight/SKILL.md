@@ -1,6 +1,6 @@
 ---
 name: coding-gate-preflight
-description: Use before implementation to classify the actual Git scope and choose verification. Bugfixes require a local regression and class-level prevention.
+description: "Use before implementation to classify the change, assess risk and identify required checks. Skip read-only questions."
 ---
 
 # coding-gate-preflight: pre-coding gate check
@@ -11,20 +11,25 @@ Before any non-read-only implementation task (including before Plan Mode moves i
 
 This skill is not the test gate. The preflight lives in your plan, execution context, or final report — never a repo file, and there is no fixed-field card (historical background is in `.vibe-coding/kit/tutorial/04-gate-and-release/preflight-card-history.md`, read only when tracing the decision).
 
-**Bugfixes: read your project's bugfix/regression-testing guidance first, if it exists.** Two layers are required: (a) a local regression that fails before the fix and passes after; (b) a same-class defense (structural assertion, lint rule, governance check, contract test), or a concrete reason the class cannot recur. If either required layer is missing, the bugfix is not closed; report the gap and do not claim regression closure. Report an assertion-polarity flip (`throws` removed, `not.` added/removed, expected boolean flipped, new `skip`/`only`) as its own line: what it guarded, what it guards now, why the flip is correct.
+For bug fixes, apply [regression coverage](../bugfix-regression-tests/SKILL.md) and the project's
+test policy. Require both local regression and same-class prevention or evidence that the class cannot recur.
+Flag weakened assertions, new skips and polarity reversals with the old and new guarantees and reasons.
 
 ## Lite / full classification
 
 Use the project's validated, project-aware classifier when one is configured. Otherwise the kit includes a conservative, full-only classifier at `.vibe-coding/kit/src/contracts/cli.mjs`: `node .vibe-coding/kit/src/contracts/cli.mjs [--base <base-ref> [--head <head-ref>]]`. Without refs it reports staged, unstaged, and untracked files; explicit refs compare committed trees only. Its result is informational until integrated into a complete preflight process. A narrower tier such as `lite` requires a validated project-aware classifier, not the kit's full-only result or a heuristic. Missing classifier, incomplete evidence, invalid refs, or a result outside the project's declared tiers must not be treated as a pass.
 
-At the start state: classifier result, scope and what you won't touch, risk status (`clear` / `needs-mitigation` / `blocked`, with source of truth and mitigation), target base and worktree command (see [`agent-worktree-lifecycle`](../agent-worktree-lifecycle/SKILL.md)), and verification commands. `lite` needs one line; `full` also walks the trigger conditions. Dispatching subagents: [`agent-orchestration-guardrails`](../agent-orchestration-guardrails/SKILL.md).
+Determine scope, exclusions, risk, base, [worktree](../agent-worktree-lifecycle/SKILL.md) and checks
+before editing. Use [test routing](../test-gate-router/SKILL.md) for scope and host decisions.
+Report material risks, blockers and requested details. Routine preflight needs no scripted announcement.
+Before delegation read [orchestration](../agent-orchestration-guardrails/SKILL.md).
 
 ## Verification command tiers
 
 Fill in your project's command names.
 
 - **Tier 0, cheap, select by impact and run locally**: choose affected static checks, focused tests or knowledge-artifact checks according to the actual inputs; do not require all three for a local wording edit. Instruction changes affecting commands, permissions or release behavior still need the relevant contracts.
-- **Tier 1, triggered**: full local check for the layer touched, static-contract check after an API change, pre-merge/"promote" check. Route local vs. remote by script weight (read the body) and local headroom; state it per command up front.
+- **Tier 1, triggered**: full local check for the layer touched, static-contract check after an API change, pre-merge/"promote" check. Route local vs. remote by script weight (read the body) and local headroom; confirm execution authority before starting.
 - **Tier 2, never by default**: full e2e, whole-repo tests, nightly/release gate, full browser acceptance. Only on request, in a release flow, or when assessed risk requires it.
 
 Large-blast-radius triggers (more than one deployable service, schema migration, payment/webhook ownership, deploy readback) send already-selected commands to a remote/CI runner; if none is reachable, report a blocker instead of silently running locally. This changes where, never scope.
@@ -44,4 +49,5 @@ Large-blast-radius triggers (more than one deployable service, schema migration,
 
 ## Wrap-up
 
-Compare the real diff with the plan (`git diff -- . ':!node_modules'`, `git status --short`). The final report covers, even with no impact (say why): docs impact; API contract; schema/migration; tests (bugfix: gap analysis plus both layers reported separately, and say so if one is missing); verification (commands run, local vs. remote, and any downgrade from the plan).
+Review the actual diff and status against scope. Report material effects on docs, contracts and data,
+the checks performed and any gaps. For fixes distinguish the local regression from same-class prevention.

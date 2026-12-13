@@ -1,6 +1,6 @@
 ---
 name: business-boundary-cards
-description: Use before scoping a new business capability, service, worker, provider integration, admin module, or any change that crosses domain boundaries. Decides whether something needs to become its own service/process/database, and if so, how far — using a staged decision framework instead of a one-shot judgment call.
+description: "Use before new capabilities, services, workers, persistent objects or cross-domain changes to establish responsibility and isolation."
 ---
 
 # Business Boundary Cards
@@ -36,7 +36,7 @@ description: Use before scoping a new business capability, service, worker, prov
 - 一个已有模块新增了 actor、业务目标、权威状态或副作用。
 - 准备新建一个 app / 服务 / 进程 / 逻辑数据库。
 
-如果这次改动还会新建持久化存储,**这张卡不能替代** [data-architecture-card](../data-architecture-card/SKILL.md),两张卡要分开填,互不替代。
+新增持久化存储时也要完成 [数据架构卡](../data-architecture-card/SKILL.md)。两张卡各自验收。范围、所有者和权威状态相同时可引用同一处已核实的字段，注明来源和对应项。分别补齐业务交互、失败隔离与数据生命周期等独有要求。
 
 ## Business Boundary Card(业务边界卡)——先填这张
 

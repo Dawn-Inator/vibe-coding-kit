@@ -1,6 +1,6 @@
 ---
 name: ultra-plan
-description: Use only when the developer explicitly asks for a large-scale, multi-document plan (e.g. "/ultra-plan" or "用 ultra-plan"). Do not trigger from task size, module count, architecture scope, cross-stack work, or phrases like "整套/全套/整个系统/大型架构"; normal-plan remains the default unless this is named explicitly.
+description: "Use only when the developer explicitly names ultra-plan. Size or complexity alone never triggers it."
 ---
 
 # ultra-plan:大型需求多文档拆解
@@ -43,7 +43,7 @@ ultra-plan,要不要点名使用"。开发者点名后,也不要因为任务看�
    写下理由,才能进入调研阶段；调研员不重复裁决已确定的问题。
 4. 调研是否并行由用户授权、平台和项目规则决定；只拆独立且有实际收益的单元，不设默认数量或指定模型。
 5. Phase 1 的 subagent 只在 Phase 0.5 已裁决的约束下调研"现状事实 + 实现路径",不写代码、不改
-   文件、**不得重开已裁决事项**(确有异议只写一段"异议",不展开替代方案)。
+   文件、发现反证时提交依据、影响范围和可选修正，由主 agent 复核。
 6. `00_总体规划.md` 必须由主 agent 串行写,不能派 subagent 代写。
 7. 模块文档必须写到"执行者只读 00 + 本模块文档就能实现"的详细程度:文件路径、接口、字段、测试
    脚本、验收场景和决策默认答案都要具体,不留"按需""待定";**文件级事实引用调研报告的绝对路径
@@ -99,7 +99,9 @@ ultra-plan,要不要点名使用"。开发者点名后,也不要因为任务看�
 ### Phase 1:调研（在 Phase 0.5 已裁决的约束下）
 
 根据问题独立性和平台授权决定是否派发。允许并行时，每个调研单元只返回事实、路径与证据，
-不重开已裁决事项；主 agent 综合完整结果。没有派发授权时由当前 agent 调研。
+主 agent 综合结果。没有派发授权时由当前 agent 调研。
+
+只有新证据推翻前提时，才重开受影响的技术决策。记录原结论、证据、修正与依赖项，同步总体规划、共享契约和相关模块。未受影响的模块继续推进。涉及用户明确约束或需用户裁决时，保留原约束并提交冲突点待确认。
 
 ### Phase 2:拆解
 

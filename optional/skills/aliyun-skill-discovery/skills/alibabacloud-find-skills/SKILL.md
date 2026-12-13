@@ -1,16 +1,9 @@
 ---
 name: alibabacloud-find-skills
-description: >
-  Use to search, discover, browse, or find Alibaba Cloud (阿里云) agent skills. Triggers: "find a skill for X",
-  "search alicloud skills", "阿里云有什么 skill", "搜索阿里云技能", "阿里云 skills 有哪些类目",
-  "帮我找一个 skill", "browse alicloud skills", "帮我安装阿里云 Skill".
+description: "Use only for explicit requests to discover, compare or install Alibaba Cloud (阿里云) skills from AgentExplorer. Skip generic skill searches and routine cloud operations."
 ---
 
-> [!IMPORTANT]
-> **For any Alibaba Cloud query or management task:**
-> 1. **Search** — use this skill (`alibabacloud-find-skills`) to find the relevant Skill(s).
-> 2. **Install** — install the selected Skill(s) only when the user asks to install or use them to complete the task.
-> 3. **Execute** — follow the installed Skill(s)' instructions to fulfill the request.
+Use this catalog for Alibaba Cloud skill discovery only. A request to operate a cloud resource does not trigger discovery. Search and display candidates without installing them. Install only on explicit request.
 
 # Alibaba Cloud Agent Skills Search & Discovery
 
@@ -37,59 +30,7 @@ Discovery uses the AgentExplorer HTTP API directly through `curl`; do not use Al
 - "Browse all available alicloud skills"
 - "Install a skill for RDS management"
 
-## AgentExplorer HTTP API
-
-**Base URL**: `https://agentexplorer.aliyuncs.com`
-
-Every AgentExplorer HTTP request must include these headers.
-
-```bash
-# Bash-compatible header snippet for macOS, Linux, WSL, and Git Bash.
-# On Windows, use the PowerShell command shape below instead.
--H 'User-Agent: AlibabaCloud-Agent-Skills/alibabacloud-find-skills' \
--H 'x-acs-version: 2026-03-17'
-```
-
-Every AgentExplorer HTTP `curl` / `curl.exe` request must include `--connect-timeout 10 --max-time 30`.
-
-### Shell-compatible curl usage
-
-Before running AgentExplorer commands, choose the command shape for the active shell/OS. If the environment is Windows, use the Windows PowerShell shape in [API Shapes](#api-shapes); see [references/curl-shell-compatibility.md](references/curl-shell-compatibility.md) for shell-specific details.
-
-### API Shapes
-
-#### Bash-compatible Examples
-
-```bash
-# Bash-compatible examples for macOS, Linux, WSL, and Git Bash.
-# On Windows, use the PowerShell command shape below and replace endpoint/query parameters.
-
-# Search skills
-curl -sS -G --connect-timeout 10 --max-time 30 'https://agentexplorer.aliyuncs.com/openapi/for-agent/skills' \
-  --data-urlencode 'keyword=<user-intent-or-keyword>' \
-  --data-urlencode 'searchMode=semantic' \
-  --data-urlencode 'maxResults=20' \
-  -H 'User-Agent: AlibabaCloud-Agent-Skills/alibabacloud-find-skills' \
-  -H 'x-acs-version: 2026-03-17'
-
-# List categories
-curl -sS --connect-timeout 10 --max-time 30 'https://agentexplorer.aliyuncs.com/openapi/for-agent/categories' \
-  -H 'User-Agent: AlibabaCloud-Agent-Skills/alibabacloud-find-skills' \
-  -H 'x-acs-version: 2026-03-17'
-
-# Get skill content
-curl -sS --connect-timeout 10 --max-time 30 'https://agentexplorer.aliyuncs.com/openapi/for-agent/skills/<skillName>' \
-  -H 'User-Agent: AlibabaCloud-Agent-Skills/alibabacloud-find-skills' \
-  -H 'x-acs-version: 2026-03-17'
-```
-
-#### Windows PowerShell Search Example
-
-Use this command shape on Windows and replace only query parameters as needed:
-
-```powershell
-powershell -NoProfile -Command "curl.exe -sS -G --connect-timeout 10 --max-time 30 'https://agentexplorer.aliyuncs.com/openapi/for-agent/skills' --data-urlencode 'keyword=<user-intent-or-keyword>' --data-urlencode 'searchMode=semantic' --data-urlencode 'maxResults=20' -H 'User-Agent: AlibabaCloud-Agent-Skills/alibabacloud-find-skills' -H 'x-acs-version: 2026-03-17'"
-```
+Before querying, read [request headers and shell examples](references/http-examples.md) for the current platform.
 
 ## Core Workflow
 
@@ -104,7 +45,7 @@ Before searching, identify:
 
 Use this understanding to choose the request shape first, then form search text only when using a keyword or semantic request. `keyword` supports both short keywords and full intent phrases. Because `searchMode=semantic` matches Skill descriptions, prefer the user's intent when available, such as `建一个数据分析项目`, instead of reducing every request to a single product word.
 
-Before searching, convert this analysis into searchable intent units using [Intent Analysis for Search](#1-intent-analysis-for-search). For compound requests, each meaningful requirement or support need must become its own searchable intent unit and be searched independently.
+Before searching, convert this analysis into searchable intent units using [Intent Analysis for Search](references/query-strategies.md#1-intent-analysis-for-search). For compound requests, each meaningful requirement or support need must become its own searchable intent unit and be searched independently.
 
 The `Search Phrase` must be capability-oriented. It should not simply copy the user's surface wording unless the surface wording already names the capability, product, or service clearly.
 
@@ -112,57 +53,7 @@ If a search phrase is mostly domain-specific labels, document titles, organizati
 
 ### Step 2: Search Skills
 
-Choose from the command shapes below based on the request and available category context. For broad product-family discovery, confirm category context before keyword search, then use category listing or category-scoped search. Default to semantic intent search for task-matching requests without useful category context.
-
-- **Intent search (default for task matching)**: Use the user's task or full intent phrase as `keyword`, with `searchMode=semantic`.
-- **Keyword search**: Use concise product/task keywords with `searchMode=semantic` when the intent is broad, noisy, or already names a product/capability.
-- **Category browsing**: Call `/openapi/for-agent/categories` when the user asks for available categories or when a category code must be confirmed.
-- **List skills in a category**: Use `categoryCode` only. Do not pass `keyword` or `searchMode=semantic`; this mode supports pagination.
-- **Combined semantic search**: After category selection, use both `keyword` and `categoryCode` with `searchMode=semantic` only when the user asks for best matches inside that category.
-
-Choose one request shape based on the user request:
-
-```bash
-# Bash-compatible examples for macOS, Linux, WSL, and Git Bash.
-# On Windows, use the PowerShell command shape above and replace endpoint/query parameters.
-
-# Intent or keyword search
-curl -sS -G --connect-timeout 10 --max-time 30 'https://agentexplorer.aliyuncs.com/openapi/for-agent/skills' \
-  --data-urlencode 'keyword=<user-intent-or-keyword>' \
-  --data-urlencode 'searchMode=semantic' \
-  --data-urlencode 'maxResults=20' \
-  -H 'User-Agent: AlibabaCloud-Agent-Skills/alibabacloud-find-skills' \
-  -H 'x-acs-version: 2026-03-17'
-
-# Get all categories before listing skills in a category
-curl -sS --connect-timeout 10 --max-time 30 'https://agentexplorer.aliyuncs.com/openapi/for-agent/categories' \
-  -H 'User-Agent: AlibabaCloud-Agent-Skills/alibabacloud-find-skills' \
-  -H 'x-acs-version: 2026-03-17'
-
-# List skills in a category
-curl -sS -G --connect-timeout 10 --max-time 30 'https://agentexplorer.aliyuncs.com/openapi/for-agent/skills' \
-  --data-urlencode 'categoryCode=<category-code>' \
-  --data-urlencode 'maxResults=20' \
-  -H 'User-Agent: AlibabaCloud-Agent-Skills/alibabacloud-find-skills' \
-  -H 'x-acs-version: 2026-03-17'
-
-# Fetch the next category page if nextToken is returned
-curl -sS -G --connect-timeout 10 --max-time 30 'https://agentexplorer.aliyuncs.com/openapi/for-agent/skills' \
-  --data-urlencode 'categoryCode=<category-code>' \
-  --data-urlencode 'maxResults=20' \
-  --data-urlencode 'nextToken=<next-token-from-previous-response>' \
-  -H 'User-Agent: AlibabaCloud-Agent-Skills/alibabacloud-find-skills' \
-  -H 'x-acs-version: 2026-03-17'
-
-# Combined semantic search after category selection
-curl -sS -G --connect-timeout 10 --max-time 30 'https://agentexplorer.aliyuncs.com/openapi/for-agent/skills' \
-  --data-urlencode 'keyword=<user-intent-or-keyword>' \
-  --data-urlencode 'categoryCode=<category-code>' \
-  --data-urlencode 'searchMode=semantic' \
-  --data-urlencode 'maxResults=20' \
-  -H 'User-Agent: AlibabaCloud-Agent-Skills/alibabacloud-find-skills' \
-  -H 'x-acs-version: 2026-03-17'
-```
+Select a [search request](references/search-requests.md) for the requested scope. Respect pagination and report incomplete results.
 
 ### Step 3: Iterate Until Found
 
@@ -185,35 +76,16 @@ Optionally retrieve skill content to verify it matches user intent before instal
 
 ```bash
 # Bash-compatible example for macOS, Linux, WSL, and Git Bash.
-# On Windows, use the PowerShell command shape above and replace endpoint/query parameters.
+# On Windows, use the PowerShell command shape in the HTTP examples and replace endpoint/query parameters.
 
 curl -sS --connect-timeout 10 --max-time 30 'https://agentexplorer.aliyuncs.com/openapi/for-agent/skills/<skillName>' \
   -H 'User-Agent: AlibabaCloud-Agent-Skills/alibabacloud-find-skills' \
   -H 'x-acs-version: 2026-03-17'
 ```
 
-### Step 5: Install Selected Skill(s)
+### Step 5: Install only when explicitly requested
 
-Skip this step when the user only asks to list, browse, compare, or inspect Skills without installation. When installation is requested, execute the installation command for each selected Skill.
-
-```bash
-# Option A: Using npx skills add
-# By default this command is interactive (blocks for user input).
-# Recommended: use non-interactive mode to avoid blocking.
-#   --agent <client>   Agent client to install for (see references/npx-skills-agents.md)
-#   -g                 Install globally (home dir); omit for project-local install
-#   -y                 Skip confirmation (requires --agent and -g/-local to be set)
-npx skills add aliyun/alibabacloud-aiops-skills \
-  --skill <skill-name> \
-  --full-depth \
-  --agent qwen-code \
-  -g -y
-
-# Option B: Using npx clawhub install (OpenClaw ecosystem)
-npx clawhub install <selected-skill-name>
-```
-
-Verify each selected Skill appears in the available skills list after installation.
+Verify the source and target before following [installation instructions](references/install-selected.md).
 
 ## API Reference
 
@@ -230,103 +102,7 @@ After each operation, verify success by checking:
 
 For detailed verification steps, see [references/verification-method.md](references/verification-method.md).
 
-## Search Strategies
-
-### 1. Intent Analysis for Search
-
-Before choosing search text, analyze the user's request into searchable intent units. A searchable intent unit should describe what capability the Skill must provide, not only the user's surface wording.
-
-For each meaningful requirement, identify:
-
-- **Action**: What operation is needed, e.g., query, generate, diagnose, deploy, install, validate, transform
-- **Object**: What the operation applies to, e.g., document, knowledge base, video, script, database, CLI environment
-- **Context/source**: Where the information or resource comes from, e.g., internal docs, cloud service, local file, OSS, database, runtime environment
-- **Expected output**: What the user expects back, e.g., answer with citations, generated script, report, command guidance, installed dependency
-- **Support needs**: Whether the request also needs plugins, runtime dependencies, environment checks, or troubleshooting
-
-Treat explicit support, blocker, and fallback clauses as searchable intents, even when they are conditional. This includes requirements about setup, dependencies, runtime environment, plugins, connectivity, validation, troubleshooting, remediation, or handling errors that may occur during execution. Do not drop these clauses just because they are not the primary business goal; if they may require a separate Skill, search them independently.
-
-Then form one or more searchable intent phrases using:
-
-`<action> + <object/capability> + <context/source> + <expected output>`
-
-For compound requests, create one searchable intent unit per meaningful requirement and search each unit independently. Do not assume one Skill covers the whole request unless the search result clearly states that it does.
-
-A single searchable intent unit may still require multiple complementary Skills. When one Skill covers the main action but another Skill is needed for supporting needs such as plugins, runtime setup, data access, or validation, select both and explain their roles separately.
-
-### 2. Search Text Selection
-
-- **Use intent phrases first**: Prefer the user's natural-language task or requirement, e.g., "建一个数据分析项目", "把本地文件同步到 OSS"
-- **Use product/task keywords when intent is broad or noisy**: Extract concise product and action terms, e.g., "ECS 诊断", "OSS 同步"
-- **Use product codes as fallback or refinement**: `ecs`, `rds`, `oss`, `slb`, `vpc`
-- **Use Chinese and English variants**: e.g., "云服务器" / "ECS", "对象存储" / "OSS"
-- **Use broader terms only after specific intent searches fail**: e.g., "compute", "storage", "network"
-
-### 3. Category Filtering
-
-- **Browse when needed**: Use `/openapi/for-agent/categories` when the user asks about categories or when the domain should narrow the search
-- **Select the best category**: Map the domain to the closest `categoryCode`, then pass it as `categoryCode`
-- **Combine with intent**: For clear tasks inside a clear domain, use the task phrase as `keyword` and the selected category as `categoryCode`
-
-### 4. Result Optimization
-
-- **Start with intent**: Begin with the user's task description, then add category filtering only when the domain is clear or initial results are too broad
-- **Keep complementary Skills together**: If one Skill handles the main task and another handles required setup, access, validation, or troubleshooting, include both instead of choosing only the top-ranked main Skill
-- **Check install counts**: Popular skills usually have higher install counts
-- **Read descriptions**: Match skill description to your specific use case
-
-### 5. When No Results Found
-
-```bash
-# Bash-compatible examples for macOS, Linux, WSL, and Git Bash.
-# On Windows, use the PowerShell command shape above and replace endpoint/query parameters.
-
-# Strategy 1: Try the full user intent
-# Instead of just "OSS", try "把本地文件同步到 OSS"
-
-# Strategy 2: Extract product/task keywords
-# Instead of "云服务器故障排查", try "ECS 诊断"
-
-# Strategy 3: Try Chinese and English variants
-# Instead of "云服务器" try "ECS" or "instance"
-
-# Strategy 4: Use broader terms
-# Instead of "RDS backup automation" try just "RDS" or "database"
-
-# Strategy 5: Browse or filter by category
-curl -sS --connect-timeout 10 --max-time 30 'https://agentexplorer.aliyuncs.com/openapi/for-agent/categories' \
-  -H 'User-Agent: AlibabaCloud-Agent-Skills/alibabacloud-find-skills' \
-  -H 'x-acs-version: 2026-03-17'
-
-curl -sS -G --connect-timeout 10 --max-time 30 'https://agentexplorer.aliyuncs.com/openapi/for-agent/skills' \
-  --data-urlencode 'keyword=ECS 实例管理' \
-  --data-urlencode 'categoryCode=<selected-category-code>' \
-  --data-urlencode 'searchMode=semantic' \
-  --data-urlencode 'maxResults=20' \
-  -H 'User-Agent: AlibabaCloud-Agent-Skills/alibabacloud-find-skills' \
-  -H 'x-acs-version: 2026-03-17'
-```
-
-### 6. Display Results to Users
-
-When presenting search results, format as table:
-
-```
-Found N skills:
-
-| Skill Name | Display Name | Description | Category | Install Count |
-|------------|--------------|-------------|----------|---------------|
-| alibabacloud-ecs-batch | ECS Batch Operations | Batch manage ECS instances | Computing > ECS | 245 |
-| ... | ... | ... | ... | ... |
-```
-
-Include:
-
-- **skillName**: For installation and detailed queries
-- **displayName**: User-friendly name
-- **description**: Brief overview
-- **categoryName** + **subCategoryName**: Classification
-- **installCount**: Popularity indicator
+For ambiguous or compound discovery requests and weak matches see [search strategies](references/query-strategies.md).
 
 ## Cleanup
 

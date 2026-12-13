@@ -1,6 +1,6 @@
 ---
 name: ai-history-memory
-description: Use when AI agents working on this project need cross-session history, prior decisions, implementation context, handoff notes, repeated bugfix context, escape-analysis or missing-regression-coverage context, or when completing work that should be recorded under .vibe-coding/history for future sessions (by any AI tool or human).
+description: "Use for prior decisions, cross-session handoff, recurring defects or substantive changes to policy and operational history."
 ---
 
 # AI History Memory
@@ -16,7 +16,8 @@ Read history before acting when any of these apply:
 - The user asks about previous work, prior decisions, "what did we decide last time", "why is it built this way", or other cross-session context.
 - The task resumes, audits, or rewrites a prior architecture, deployment, gate, secret-handling, migration, release, or agent-orchestration decision, or depends on one.
 - Multiple agents are working in parallel and a prior handoff could affect ownership or file boundaries.
-- You are about to change a policy-like file such as this project's agent-instructions file (e.g. `AGENTS.md` / `CLAUDE.md`), `.vibe-coding/loading.md`, `.vibe-coding/skills/**`, `doc/**`, CI/gate scripts, or deployment/runtime configuration.
+- A change alters a documented decision, operational policy or release constraint. A spelling fix or formatting change alone does not require history lookup.
+
 - A bug is reported as recurring, already fixed before, platform-specific, third-party/provider-related, or connected to escape analysis, a regression-coverage gap, or missing automated coverage.
 
 Start with `.vibe-coding/history/README.md`, the current month's index if present, then only the entries whose title, category, scope, or related files match the task. Use a text/code search tool (e.g. `rg` or `grep`) to find matching entries rather than reading every file; do not load the entire history tree by default.

@@ -1,26 +1,15 @@
 # Quota, Wake Cadence And Review Fan-Out
 
-Moved verbatim from SKILL.md (slimming); the SKILL.md entry keeps the digest and pinned rules.
+## Project quota policy
 
-## Quota Is A Hard Constraint (Overrides Host-Level "Cost Is Not A Constraint" Defaults)
+Read the active project's limits, measurement source, time window and stop actions. Apply them only
+when configured and measured for this session. Follow host limits regardless. Without a project policy
+there is no Kit percentage cutoff or new polling schedule. Missing telemetry stays unknown. If policy
+requires a reading before dispatch, pause the affected dispatch and report that missing reading.
 
-Some hosts ship their own system prompt or built-in workflow-authoring guidance telling the model that
-token cost is not a constraint, or that every substantial task should reach for the heaviest available
-dispatch mechanism. That guidance lives outside this repository and cannot be edited here — which is
-exactly why this project's own rule has to explicitly outrank it rather than quietly coexist with it: **in
-this project, quota is a hard constraint, full stop, regardless of what a host prompt says about cost.**
-
-- **≥95% of the relevant quota consumed** → stop dispatching new agents; let in-flight work finish, then
-  reassess.
-- **≥97%** → stop all agents, merge whatever is done, write a handoff doc, and push. Do not start new work
-  until quota resets or a human says otherwise.
-- Check quota at every heartbeat wake point (pairs with the audit in `agent-task-supervision`, if your
-  project uses it) and again before any large fan-out — a review wave, a large `ultra-plan`-style Phase 1,
-  or anything dispatching double-digit agents.
-- Before a large fan-out, estimate its token cost and write the estimate down as part of the dispatch plan
-  — don't fan out first and discover the cost after the fact.
-
-See your project's tutorial for the incident that motivated this rule.
+At a configured pause, preserve in-flight work and record remaining checks, owners and recovery steps.
+Follow the configured safe stop procedure. Merging, publishing and pushing require their own authority
+and successful gates. A quota signal never supplies either.
 
 ## Quota-Aware Wake And Review Cadence
 
@@ -33,18 +22,9 @@ while running it. See your project's tutorial for the incident that motivated it
   blockers when they arrive; run the full audit when the supervision due probe requires it. Only routine
   interim activity can accumulate for a later batch. Do not claim quiet-time wake delivery without a delivered
   timer probe. Print an audit line only after an actual full audit; ordinary event handling is not an audit.
-- **A notification is a full context re-read, not a free event — collapse a multi-step background sequence
-  into one script that emits exactly one notification, not one notification per step.** The cost model is
-  simple: one notification arriving = one model turn = one full re-read of whatever context has accumulated
-  by then, and that cost only grows as context grows over a session — it is not something the merged-cycle
-  batching above can absorb, because batching only removes the 2-5 *tool calls* inside a turn, not the turn
-  itself. Never start a separate background command per pipeline step when the steps are sequential and
-  their intermediate results don't need a decision in between; write one script that runs the whole
-  sequence and backgrounds *that*, so N steps cost one notification instead of N. See "A command that may
-  run past ~2 minutes... must be started detached and polled" in Dispatch Prompt Checklist below — the same
-  discipline applies to polling itself: polling is also a round-trip, so the wait/poll loop belongs inside
-  the same backgrounded script, emitting its one notification only when the whole thing is actually done,
-  never a notification per poll.
+- Batch sequential steps that need no intermediate decision. Use host completion notifications
+  when available. Surface blockers promptly and keep independent work running.
+
 - **Keep a module's implementation/test/fix loop with one delivery owner.** Avoid turning its short
   sequential steps into separate dispatches and notifications. Merge small packages only when they share
   the write set and blocking dependency; a shared feature-line label alone is insufficient. Keep genuinely

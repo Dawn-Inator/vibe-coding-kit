@@ -1,6 +1,6 @@
 ---
 name: architecture-rot-audit
-description: Periodic whole-repository architecture-rot review — parallel multi-dimension evidence gathering, adversarial verification, per-dimension scoring, and a phased remediation plan. Use for "review the architecture," "how healthy is this codebase," "tech-debt inventory," "score the project," "remediation roadmap," a periodic health check, or any request to assess cleanliness, maintainability, production-readiness, or scalability across the whole repository. Do not use it for reviewing a single diff, reading one file, or live incident troubleshooting.
+description: "Use for a whole-repository architecture or technical-debt audit, health score or remediation roadmap. Skip single diffs, file reviews and live incidents."
 ---
 
 # Architecture Rot Audit

@@ -1,7 +1,5 @@
 # Coordinated Worker Protocol
 
-Moved verbatim from SKILL.md (slimming); the SKILL.md entry keeps the digest and pinned rules.
-
 ## Coordinated Worker Protocol (frontier orchestrator + delegated workers)
 
 Whichever platform and model you use as the top-level orchestrator, keep goal interpretation, dependency
@@ -31,15 +29,9 @@ On every platform: delegate read-only exploration/search/inventory/classificatio
 tier with `write_scope: none`; delegate every task that may edit anything to the write tier, including
 mechanical edits and ordinary multi-file implementation. A read-only explorer that discovers a required
 change stops and returns evidence — it does not edit, commit, or expand its own scope. Outside the
-orchestrator seat, the planning tier (the sub-planner role, the only Opus role) is a decision-making
-escalation, not a bounded executor or a source of release authority — it returns judgment and plans only,
-never repository writes. Reviews and audits run on Sonnet in isolated context.
-
-**When Fable holds the orchestrator seat**, consider dispatching a Sonnet `write_scope: none` reviewer for
-sub-module integration and centralized/per-module semantic checking, bound to the exact candidate commit —
-the same pre-review pattern applied at integration time, with no final-acceptance/write/publish/gate/finish
-authority; Fable does final acceptance using the original goal, that review, and centralized verification.
-Skip this layer when Opus itself holds the orchestrator seat.
+orchestrator seat, the planning tier returns decisions and plans only. Use the configured review
+tier in isolated context. For cross-module integration risk, bind the independent review to the
+exact candidate commit. The orchestrator retains final acceptance and release decisions.
 
 Whatever model holds the orchestrator seat, keep raw diffs/logs/full file contents out of its context and
 consume [review verdicts](review-verdict.md) instead, except anything touching money, auth(n/z),

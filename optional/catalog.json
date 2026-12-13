@@ -32,9 +32,9 @@
         "sourceUrl": "https://github.com/aliyun/alibabacloud-aiops-skills",
         "sourcePath": "skills/developertools/solutions/alibabacloud-find-skills",
         "upstreamSkillSha256": "a9729c756e7b1ebaef66d406c017ef77ccb75ff08d6536ae740d1702ead929dc",
-        "stagedTreeSha256": "40af5ac3de7d1f4023ce5c95b81e2fca81e309a89de8eb025e79f35b17ef98f7",
+        "stagedTreeSha256": "40039a40023c9fe5b3d587937d85df20532cf5c836fa61e2ef33098089e4514e",
         "license": "not-stated-in-imported-files",
-        "notes": "Removed the LingoFly provenance comment from SKILL.md; upstream source/hash are retained here. No license assertion."
+        "notes": "Narrowed discovery and installation to explicit Alibaba Cloud skill requests and removed the project provenance comment; upstream source/hash are retained here. No license assertion."
       },
       "requirements": [
         {

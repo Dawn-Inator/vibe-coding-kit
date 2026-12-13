@@ -1,6 +1,6 @@
 ---
 name: agent-worktree-lifecycle
-description: Use before creating, editing, finishing, or cleaning managed agent worktrees. Skip read-only tasks and explicit requests to avoid Git writes.
+description: "Use when creating, taking over, finishing or cleaning managed worktrees and when checking ownership before edits."
 ---
 
 # Agent Worktree Lifecycle
@@ -64,15 +64,9 @@ so the local worktree and branch remain for inspection.
 - `close` removes only the current untouched managed worktree and its original branch, after checking clean files (including ignored files), the creation commit, base reachability, and kit safety. It never pushes; if refused, preserve the worktree and investigate.
 - `finish` commits dirty changes, fetches the base, rebases (a branch carrying its own merge is merged instead), then pushes the worktree's own `HEAD` to its configured upstream. A rebase conflict aborts with nothing pushed; a push that never succeeds leaves the worktree intact, so re-run it. Primary is not advanced.
 - The completion report cites the terminal output of the real `finish` run (command, exit status, pushed SHA, cleanup result). Guard metadata and thread IDs are attribution only, not proof of completion.
-- `finish` may wait on its lock: run it detached according to the project's process policy and wait on the log event-driven. `cd` into your own worktree before finishing.
-
-<!-- BEGIN: claude-only -->
-Claude Code: start the project's configured finish command with the Bash tool's `run_in_background: true`, redirected to a log, and wait with one `Monitor` until-loop (or the completion notification).
-<!-- END: claude-only -->
-
-<!-- BEGIN: agent-only -->
-Codex and other runtimes without `Monitor`: run the project's configured finish command detached, redirect output to a log, then poll the log in bounded bursts spaced a few minutes apart.
-<!-- END: agent-only -->
+- Run `finish` in the owning worktree. If it may wait on a lock, follow the project's process policy.
+  Prefer a host-managed background job with a completion event and durable output. Without notifications,
+  use bounded status checks against that job and its log. Verify terminal status before retrying.
 
 ## Worker takeover
 

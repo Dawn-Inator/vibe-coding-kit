@@ -1,6 +1,6 @@
 ---
 name: bugfix-regression-tests
-description: Use proactively when fixing a bug, a tracked "needs fix" item from an external bug tracker, or any repair that must not recur. Triggers include fix a bug, add automated test, add regression test, write back a bug-tracker status change, and any repair claimed as closed. Do not treat device smoke, manual click-through, or screenshots as a substitute for automated tests.
+description: "Use for bug fixes to plan local regression coverage, same-class prevention and evidence before closure or tracker updates."
 ---
 
 # Bugfix regression tests
@@ -10,45 +10,16 @@ and any project-specific skip rules in your own testing-workflow Doc (a reasonab
 `doc/testing-workflow.md`, §Bugfix anti-regression closure) — do not copy that table into this Skill file;
 this Skill only owns the rule and the checklist below.
 
-## Why this is a hard rule, not a suggestion
+## Coverage and permission
 
-A bug that has been fixed and *looks* fixed is not the same claim as a bug that has automated regression
-coverage. Real-device smoke testing, a manual click-through, a screenshot, or a green deployment check all
-answer the same narrow question: "does this look correct right now, on this one device, in this one
-session?" None of them answer the question that actually matters for closing a bug: "will the next unrelated
-change silently reintroduce this?" Only an automated check that fails on the old broken behavior and passes
-on the fixed behavior — and that stays in the suite after this session ends — can answer that. Treat manual
-verification as a nice-to-have piece of extra evidence for a fix, never as a replacement for the automated
-layer below. This holds regardless of how confident the manual verification looked, how small the fix was,
-or whether the person who found the bug only asked for a fix and did not explicitly ask for tests: they
-asked for the bug fixed, and "fixed" implicitly means "and it won't just come back."
+Check the project's testing workflow and preflight requirements. For tracked bugs follow the project's
+tracker-specific access and writeback rules. If enabled, use the dedicated `feishu-bugfix-workflow` for
+Feishu bug records. The two coverage layers below apply regardless of the intake channel.
 
-## Required reads
-
-1. This skill first.
-2. Your project's testing-workflow Doc, §Bugfix anti-regression closure (or equivalent), including
-   whatever standing decision your project has recorded about "bugfix must ship with automated tests" —
-   if your project has not written that decision down yet, this Skill's rule below is the decision until
-   you do.
-3. Your project's pre-implementation checklist/preflight convention (if you have one) for wherever it
-   tracks "test script / spec" as a required field — an empty second layer (see Checklist below) should
-   block that field, not pass it silently.
-4. If the intake is an exact row from an external bug-tracking document (a wiki page, a spreadsheet, a
-   project-management board), also read whatever project-specific workflow skill/doc governs safe
-   read/write access to that tracker, if you have one. For a Feishu Wiki/Base-sourced intake, if the
-   project has enabled the optional Lark pack, open the `lark` skill's generated pack index and read its
-   `feishu-bugfix-workflow` child skill. If that optional pack is not enabled, use the project's own
-   tracker workflow when available; the generic regression-test rules here still apply.
-
-Related entry points that must not skip this skill: any test-routing convention you use to decide "what
-should I test and where" (a "which tests to run" skill/doc), any plan-authoring convention, and any other
-agent-configuration file that describes a parallel-dev workflow. If your project has several of these
-entry-point docs, make sure this rule is written into all of them — a rule that lives in only one
-entry-point doc is a rule that some sessions will simply never see, because they open a different
-entry point first, and this is exactly the kind of gap that later needs to be re-discovered the hard way.
-Consider adding a machine-checkable consistency check (a script that greps every "how do I decide what to
-test" doc/skill for a reference to this skill's name, and fails if one is missing) rather than relying on
-memory to keep every entry point in sync by hand.
+A smoke test, screenshot or successful deployment alone cannot replace automated coverage.
+Distinguish writing tests from permission to run them. Use the project's authorized commands and
+[test routing](../test-gate-router/SKILL.md) for execution. If execution is restricted, record pending
+verification and the reason. Never mark an unrun regression as passed or claim closure.
 
 ## Checklist
 
@@ -79,7 +50,7 @@ browser automation across every supported device. Device smoke, screenshots, and
 are extra evidence when the situation calls for them; they are not automated regression and do not count
 toward either layer above.
 
-Keep the automated-test step itself narrow and fast: run only the new or changed tests for this fix, not
+When authorized to execute tests, run only the new or changed tests for this fix, not
 a full suite, unless your project's test-routing convention says otherwise for this class of change.
 
 ## External bug-tracker writeback

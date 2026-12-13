@@ -1,6 +1,6 @@
 ---
 name: frontend-layering-boundaries
-description: Use when adding, changing, or reviewing frontend code (React, Next, React Native, or uniapp), including components, hooks, utilities, and platform adapters. Check reuse, module boundaries, platform containment, complexity, and tokens.
+description: "Use for frontend implementation or review to check reuse, public entry points, platform adapters, complexity budgets and design tokens."
 ---
 
 # Frontend Layering & Boundaries
@@ -87,64 +87,13 @@ RN 里 `react-native` 本身是框架而非"原生 SDK",只禁第三方原生模
 adapter 内部用条件编译(`#ifdef MP-WEIXIN`)隔离多端差异,feature 只看到统一接口。需要放行的
 纯 UI API(如 `uni.showToast`)应在 adapter 里包一层,而不是给 feature 开白名单。
 
-## 3. 体积/复杂度棘轮
+## 3. 体积与复杂度
 
-**为什么**:文件、函数、依赖是"温水煮青蛙"式增长,没有硬上限就没人会主动拆。
+变更模块体积、复杂度或治理基线时查 [增量检查](references/complexity.md)。保留项目棘轮，禁止提高基线来掩盖新增违规。
 
-**规则与强制**(阈值均为示例值)
-| 维度 | 示例上限 | 工具 |
-| --- | --- | --- |
-| 单文件行数 | 400 行 | 脚本统计 / ESLint `max-lines` |
-| 圈复杂度 | 15 | ESLint `complexity` |
-| 每个 `package.json` 的依赖数 | 每个包一个预算 | 脚本读取 `dependencies` 等字段 |
-| 死代码(无引用的文件/导出/依赖) | 0 新增 | `knip` 一类工具 |
+## 4. 设计令牌
 
-- 超限的存量文件登记进 baseline(记录当前值);之后**只允许降、不允许升**,新文件不得进 baseline。
-- 依赖预算降到新低后,同一提交里把预算数字下调(棘轮收紧);有意增长必须在预算旁注明理由。
-- 死代码工具先 report-only 跑出存量 baseline,再切到"只拦新增"模式;不要一上来要求清零。
-- 禁用依赖清单(已被内部封装替代的库,如直接的日期库/HTTP 库)同样由脚本检查。
-
-### React(Next/RN)落地
-`knip.json` 配 `entry`(Next 的 `app/**`、`pages/**`)与 `project`;Next/Metro 的约定入口要显式声明,
-否则会误报。`eslint` 的 `max-lines` 设 `skipComments: true`。
-
-### uniapp 落地
-`knip` 的 `entry` 要包含 `src/main.ts`、`src/pages.json` 中列出的页面与 `manifest.json`(页面靠
-pages.json 注册,而不是 import,不声明会全部被判死代码)。`.vue` 文件行数统计包含
-`<template>`+`<script>`+`<style>` 全部,与 React 的单文件口径保持可比。
-
-## 4. 设计 token 单一字面量源
-
-**为什么**:颜色/间距字面量散落在业务样式里,主题切换(暗色、品牌升级)就变成全仓库搜索替换。
-
-**规则**
-- 字面量值(`#7c3aed`、`16px`)只出现在 token 源文件;其余一律引用 token。
-- 语义层(`--color-surface`)引用原始层(primitives);暗色主题只是同一语义名在另一 scope 的重新赋值,
-  且只有一处定义。
-- 业务代码不得硬编码颜色/间距;新增视觉值先加 token。
-
-**机器强制**:stylelint 禁字面量 + 脚本校验 token 文件的 import 顺序与"谁能定义字面量"。
-
-### React(Next/RN)落地
-Web:CSS 变量(`:root` + `[data-theme='dark']`)或 TS token 对象,stylelint:
-```json
-{ "rules": { "color-no-hex": true, "declaration-property-value-disallowed-list": { "/^(color|background|border)/": ["/^rgba?\\(/", "/^hsla?\\(/"] } },
-  "overrides": [{ "files": ["packages/tokens/**"], "rules": { "color-no-hex": null } }] }
-```
-React Native 没有 CSS:token 是 TS 对象,用 ESLint `no-restricted-syntax` 匹配样式里的字面量
-`/^#[0-9a-f]{3,8}$/i`(规则只作用于 `StyleSheet.create` 与 `style=` 附近,避免误伤普通字符串)。
-
-### uniapp 落地
-变量定义在 `uni.scss`(全局注入),页面 `<style lang="scss">` 只写 `$color-primary` 等变量;
-stylelint 同样启用 `color-no-hex`,`uni.scss` 通过 overrides 豁免。小程序不支持部分 CSS 变量特性,
-所以 SCSS 变量是主路径;若同时需要运行时换肤再叠一层 CSS 变量,但字面量仍只在 token 源。
-
-### advisory → hard 升级路径
-1. **advisory**:规则 `warn`/脚本默认 exit 0,只打印命中,记录存量数量;
-2. **baseline**:存量进 baseline 文件,新增命中才失败("只拦新增");
-3. **hard**:存量清零(或明确豁免清单),规则升 `error`、baseline 删除。
-每一步都应在 PR 里可见,且新增的检查脚本要有"自检探针"(故意写坏的样例必须被报出),避免检查
-脚本自己坏了而恒绿。升级节奏与门禁分级见 [backend-governance-ratchets](../backend-governance-ratchets/SKILL.md)。
+样式沿用项目令牌。引入新字面量、组件主题或改令牌来源时查 [设计令牌约束](references/tokens.md)。
 
 ## 提交前检查
 - 新 import 是否走了公开入口?新原生调用是否落在 adapter?

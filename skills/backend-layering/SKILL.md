@@ -1,6 +1,6 @@
 ---
 name: backend-layering
-description: Use when adding, changing, or reviewing backend code, including business logic, shared capabilities, providers, and data access. Check reuse, ownership, service boundaries, and read/write layering.
+description: "Use for backend changes or reviews to locate reusable capabilities and enforce ownership, dependencies and service boundaries."
 ---
 
 # Backend Layering(读写分层)
@@ -49,17 +49,7 @@ bootstrap ──> 以上全部(只在装配与进程入口处)
 - **写操作两级**:对单表的通用增删改放 `database/` 的表级 `operate`;带业务规则、跨表事务的写放
   `service/` 对象目录的 `operate`。通用 CRUD 留在 service 层是"退化的写槽",应下沉。
 
-三种语言的目录映射(Go 的包边界与导出符号代替 Python 的文件约定,完整对照见
-[references/skeleton-mapping.md](references/skeleton-mapping.md)):
-
-| 概念 | Python (FastAPI) | Node (NestJS/Express) | Go |
-| --- | --- | --- | --- |
-| 路由装配 | `app/api/` | `src/api/` | `internal/api/` |
-| 业务对象 | `app/service/<d>/<m>/<o>/` | `src/service/<d>/<m>/<o>/` | `internal/service/<d>/<m>/<o>/`(一个 package) |
-| 跨域中立 | `app/core/` | `src/core/` | `internal/core/` |
-| 第三方集成 | `app/provider/` | `src/provider/` | `internal/provider/` |
-| 表级数据 | `app/database/<store>/<table>/` | `src/database/<store>/<table>/` | `internal/database/<store>/<table>/` |
-| 装配/进程入口 | `app/bootstrap/` | `src/bootstrap/` | `cmd/<svc>/` + `internal/bootstrap/` |
+涉及目录落位时再查 [Python、Node 和 Go 目录映射](references/skeleton-mapping.md)。以项目已有模块与语言边界为准，不为套用示例创建空文件。
 
 ## 六个槽位
 

@@ -1,11 +1,12 @@
 ---
 name: test-gate-router
-description: Use when choosing which verification commands/tests to run for a change, and whether the chosen command should run on your local machine or be routed somewhere else (a remote runner, a bigger box, a CI-hosted lane). Covers selector-first validation — decide *what* to test from the changed surface before deciding *where* to run it. If your project has a dedicated bugfix-regression skill/process, use it first for bug fixes: choosing a test command never permits skipping required regression coverage.
+description: "Use to select checks by changed surface and choose a permitted local, remote or CI host. For bug fixes apply regression coverage first."
 ---
 
 # Test Gate Router
 
-This skill is a template. The two decisions it describes — what to test, and where to run it — are universal, but the actual commands, cost tiers, and hosts are project-specific and you must fill them in for your own repo (see the "fill in for your project" sections below). If your project has canonical docs describing its own test/gate contract, read those first and treat this file as the decision framework layered on top of them.
+Use the project's current test contract and commands. For fixes preserve both layers of
+[regression coverage](../bugfix-regression-tests/SKILL.md). Selecting a check does not authorize it.
 
 ## The two decisions, and why they're kept separate
 

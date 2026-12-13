@@ -1,13 +1,13 @@
 ---
 name: agent-orchestration-guardrails
-description: Use before subagent dispatch or heavy commands to assign module delivery owners, verification lanes, independent acceptance, worker models, and host limits.
+description: "Use before delegating work or running heavy commands to choose parallel owners, independent review, verification lanes and host limits."
 ---
 # Agent Orchestration Guardrails
 
 Read before launching parallel work or letting workers run local commands. This entry holds go/no-go rules
 and red lines; `references/*.md` holds the full text per topic.
 
-Keep the developer-selected model and effort; no startup routing card or switch wait is required.
+Keep the developer-selected model and effort. No startup routing card or switch wait is required.
 **A "maximum effort" or "ultra"
 setting is an effort selection only; it never grants delegation authority on its own.** Before every
 dispatch decision read Core Rule, Orchestration Mode Selection and Worker Model Selection below.
@@ -20,8 +20,11 @@ groups on a ≥10-core host, 1 on fewer; never throttle agent count "to save mem
 
 ### When To Parallelize, When Not
 
-Ordinary tasks: the main agent may investigate, edit, and test directly. Delegate independent units only
-when authorized and parallelism offers measurable wall-clock benefit; task size alone does not require it.
+When authorized, identify independent work at intake and after each unblock. Dispatch ready units
+concurrently when it saves time. Serialize only the dependency, shared write scope or constrained resource.
+Keep a single owner for tightly coupled work. If ready independent work waits, identify the blocking
+dependency or capacity limit and revisit it when capacity changes. Task size alone does not grant delegation authority.
+
 Give every in-flight writer exclusive ownership of its write scope.
 
 For authorized parallel implementation, assign **module delivery owners**, not just exploration, editing,
@@ -43,9 +46,9 @@ of silently self-implementing. This mode does not depend on heartbeat tooling be
 
 ### Dispatch Red Lines
 
-- Every dispatch sets `model` explicitly (plus effort/context-carry on Codex), at **every** level of the
-  chain; a worker that fans out lists each sub-agent and its model. On Claude Code the dispatch guard hook
-  enforces this and the kit's Claude roles pin it ([runtime enforcement](references/runtime-enforcement.md)).
+- Every dispatch sets `model` explicitly where supported and permitted. Honor project role pins and
+  [dispatch guards](references/runtime-enforcement.md) at every level. Record actual selections when known.
+
 - Workers run only the checks authorized in their packet. Module tests, typechecks, builds or scoped
   integration/E2E need an exact command, prepared environment and a granted per-host resource slot when
   heavy; without a slot, queue a checkpoint. No unassigned full suites, installs, host-sync, shared-resource
@@ -53,10 +56,10 @@ of silently self-implementing. This mode does not depend on heartbeat tooling be
   [verification lanes](references/worker-selfcheck.md); never bypass an existing project guard.
 - Workers never write into the human primary checkout; facts come from origin refs or their managed worktree.
 - Default to one worker layer. A top orchestrator may explicitly authorize one nested worker layer for a bounded submodule when the runtime supports it and parallelism benefits the task. No deeper nesting or independent windows; see task-packet.
-- On finish a worker stops every background shell/loop/watcher it started and attaches `ps` proof; a
-  report without it is invalid.
-- Quota is hard: ≥95% stop new dispatch, ≥97% stop all, merge, hand off. Prioritize extra review for money,
-  security boundaries, never-run SQL and real-device behavior; every module still needs full criteria-based acceptance.
+- Reap all worker-started background processes. Attach process evidence for those runs and any handoff
+  requiring `ps` proof.
+- Apply [configured quota policy](references/quota-and-cadence.md) only to verified readings. A stop
+  threshold never authorizes merging or pushing. Keep criteria-based acceptance for every module.
 
 ## Orchestration Mode Selection
 
@@ -129,21 +132,19 @@ private final channel, requested/actual model and effort, attempt/escalation, an
 Missing runtime identity is "unknown", never inferred. Evidence is bound to a SHA; published is not
 verified. Read [task-packet](references/task-packet.md) when preparing a dispatch.
 
-## Worker Model Selection (No Same-Tier Default)
+## Worker Model Selection
 
-Every dispatch sets the model explicitly; never inherit the caller's tier. An independent pre-review
-worker must use an explicit model, explicit effort, and a "do not carry the orchestrator's full context"
-setting.
+Resolve roles using [model selection](references/model-selection.md) and the current host catalog.
+Honor the project's permitted families and pins. Never invent unavailable model IDs.
+Use an explicit model, explicit effort and fresh context when authorized and supported.
+Independent pre-review must have a different implementation owner and isolated context.
+Keep read-only exploration separate from execution. Risk increases verification depth.
 
-- **Claude**: Haiku read-only only; Sonnet for every executor, reviewer and verifier, even "high-risk"
-  ones. Opus only for the `sub-planner` role (planning, acceptance, unknown root cause, security-boundary
-  design); write `opus because sub-planner: <reason>` first. Cloud/remote sessions: always pass `model`
-  (default Sonnet), at most 2 Opus sub-planner sessions, 10 sessions, 4 workers per session.
-- **Codex**: pass model, effort and fork setting together; never mix an override with a full-history fork.
-  Luna is for read-only exploration; Terra is the default executor for bounded write tasks, like Sonnet.
-  Sol is for planners only. Review is Terra: a different implementation owner and isolated context; risk increases verification strength.
-- Difficulty picks the tier; risk picks verification strength; "high-impact" alone never justifies a
-  frontier tier. Mirror this floor into the always-loaded project file.
+Adapter defaults when configured:
+- Claude role templates use Haiku read-only only; Sonnet for every write-capable task and review.
+  Reserve Opus for sub-planning.
+- In the Luna/Terra profile, Luna is for read-only exploration; Terra is the default executor
+  and review tier. On Codex never mix an override with a full-history fork.
 
 ## Worker Prompt Requirements (checklist)
 

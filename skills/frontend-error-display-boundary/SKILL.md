@@ -1,6 +1,6 @@
 ---
 name: frontend-error-display-boundary
-description: Use when classifying API/network errors, deciding what error text a user sees, mapping backend business codes to copy, or writing optimistic updates with rollback, in React (Next / React Native) or uniapp projects.
+description: "Use for client error classification, user-facing error messages, localization and safe fallbacks for API and network failures."
 ---
 
 # Frontend Error Display Boundary
@@ -37,115 +37,10 @@ description: Use when classifying API/network errors, deciding what error text a
 5. **乐观更新必须有失败回滚 + 用户可见提示**：`onMutate` 里写了乐观状态，就必须有 `onError`，且其中既回滚又提示（toast/内联错误）。
 6. 唯一展示入口：项目里只允许一个「把错误变成用户文案」的函数，页面不得各自拼文案。
 
-## 怎么机器强制
+## 按需读取
 
-- **单元测试（分类）**：对每个 kind 造输入（网络错误、超时、401/403/422、带业务码的信封、乱七八糟的对象），断言输出 kind；业务码优先于信封 message 里恰好出现的「connection」等传输类词汇。
-- **单元测试（curated 齐全）**：
+新增或调整自动检查时查 [机器校验示例](references/enforcement.md)。已有项目继续执行生效的检查。
 
-  ```ts
-  for (const [code, byLocale] of Object.entries(CURATED)) {
-    for (const loc of SUPPORTED_LOCALES) {
-      expect(byLocale[loc]?.trim(), `${code}/${loc}`).toBeTruthy();
-    }
-  }
-  ```
-- **单元测试（不泄露）**：对「未收录 code + 含 SQL/堆栈/英文原文的 message」断言返回的是通用文案，且返回值不包含原文任何片段。
-- **lint**：禁止在 JSX/模板里渲染 `error.message`：
+React、Next 与 React Native 项目查 [React 实现](references/react.md)。
 
-  ```js
-  'no-restricted-syntax': ['error',
-    { selector: "JSXExpressionContainer > MemberExpression[property.name='message'][object.name=/^(e|err|error)$/]",
-      message: 'Render formatUserFacingError(error), never error.message.' },
-    { selector: "CallExpression[callee.name=/^(toast|showToast)$/] > MemberExpression[property.name='message']",
-      message: 'Render formatUserFacingError(error), never error.message.' },
-  ]
-  ```
-  uniapp 的 `.vue` 模板用 `eslint-plugin-vue` 的 `vue/no-restricted-syntax`（或 `vue/no-restricted-v-bind` 视情况）写同样的选择器；`uni.showToast({ title: err.message })` 用 CallExpression 选择器拦。
-- **乐观更新 AST 检查**（先 advisory）：用 TypeScript 解析器找 `useMutation({ onMutate, onError })`：
-  - `onMutate` 内出现 `setQueryData` / `setQueriesData` 或 `setXxx/patchXxx/toggleXxx` 之类写状态调用；
-  - 没有 `onError` → 违规 `missing-onerror`（更严重）；
-  - 有 `onError` 但函数体里没有 `toast(...)` 的**真实调用表达式**（或调用同文件内一个自身会 toast 的具名函数）→ 违规 `missing-toast`。
-  必须用 AST 而不是正则：正则会被注释里的 `// TODO: toast(...)` 或字符串字面量骗过。脚本带自检探针（构造一个已知违规与一个已知合规样例，确认两者判定正确）。
-  - **advisory → hard**：默认只打印、退出码 0（先观察命中面）；加 `--strict` 才以非零退出。升级路径：① 存量清零或记入基线文件（只许减不许增）；② 把 `--strict` 变体接进合并前必跑的静态契约组；③ 把脚本登记进「改了哪些文件就选哪些检查」的选择器，否则它永远不会被触发，等于没有门禁。不要长期停在 advisory。
-
-## React（Next / React Native）落地
-
-```ts
-// api-client/errors.ts
-export type ErrorKind = 'network' | 'timeout' | 'unauthenticated' | 'forbidden'
-  | 'business' | 'validation' | 'unknown';
-export interface ClassifiedError { kind: ErrorKind; code?: number; raw: unknown }
-
-export function classify(e: unknown): ClassifiedError | { kind: 'aborted' } { /* 纯函数 */ }
-
-// ui/format-error.ts —— 唯一展示入口
-export function formatUserFacingError(e: unknown, generic: string, locale: Locale): string {
-  const c = classify(e);
-  switch (c.kind) {
-    case 'aborted': return '';
-    case 'network': return t('errors.network');
-    case 'timeout': return t('errors.timeout');
-    case 'unauthenticated': return t('errors.sessionExpired');
-    case 'forbidden': return t('errors.forbidden');
-    case 'business': case 'validation': {
-      const copy = c.code != null ? CURATED[c.code]?.[locale] : undefined;
-      if (!copy) report('uncurated_code', { code: c.code, raw: c.raw });  // 原文只进上报
-      return copy ?? generic;
-    }
-    case 'unknown': report('unknown_error', { raw: c.raw }); return generic;
-    default: { const _x: never = c; return generic; }
-  }
-}
-```
-
-乐观更新（TanStack Query）：
-
-```ts
-useMutation({
-  mutationFn: api.post.like,
-  onMutate: async (id) => {
-    await qc.cancelQueries({ queryKey: ['post', id] });
-    const prev = qc.getQueryData(['post', id]);
-    qc.setQueryData(['post', id], (p) => ({ ...p, liked: true }));
-    return { prev };
-  },
-  onError: (e, id, ctx) => {
-    qc.setQueryData(['post', id], ctx?.prev);                  // 回滚
-    toast(formatUserFacingError(e, t('errors.requestFailed'), locale)); // 提示
-  },
-  onSettled: (_d, _e, id) => qc.invalidateQueries({ queryKey: ['post', id] }),
-});
-```
-
-RN 里 `toast` 换成项目的 Toast/Snackbar 组件，规则不变。
-
-## uniapp 落地
-
-api-client 封装层（`uni.request` 的 `success`/`fail`）直接产出同一份 `ClassifiedError`：`fail` 里根据 `errMsg`（含 `timeout`、`request:fail`）归 `timeout` / `network`，`success` 里按 `statusCode` 与信封 `code` 归其余几类；`classify` 与 `formatUserFacingError` 可与 React 项目共用同一份纯 TS 源（放进可共享包），只有「如何弹提示」是平台相关的：
-
-```ts
-// 页面/store 里只调用统一入口
-const msg = formatUserFacingError(err, t('errors.requestFailed'), i18n.global.locale.value);
-if (msg) uni.showToast({ title: msg, icon: 'none' });
-```
-
-Pinia 里的乐观更新（点赞、置顶、静音）：
-
-```ts
-export const usePostStore = defineStore('post', () => {
-  const liked = ref<Record<string, boolean>>({});
-  async function like(id: string) {
-    const prev = liked.value[id];
-    liked.value[id] = true;                         // 乐观写入
-    try {
-      await api.post.like(id);
-    } catch (e) {
-      liked.value[id] = prev;                       // 回滚
-      uni.showToast({ title: formatUserFacingError(e, t('errors.requestFailed'), locale()), icon: 'none' });
-    }
-  }
-  return { liked, like };
-});
-```
-
-对应的 AST 检查针对「store action 里在 `await` 之前写了状态、`catch` 里没有 toast/showToast」这一形态；Vuex 的 `commit` 同理。`.vue` 与 `.ts` 的 locale 目录要有一份「已支持 locale」的单一来源，curated 齐全性测试读它，而不是另抄一份。
+uniapp 项目查 [uniapp 实现](references/uniapp.md)。

@@ -1,13 +1,11 @@
 ---
 name: coding-discipline
-description: Use when writing or reviewing production code that adds nil/null checks, validation, error handling, recover/try-catch, readiness probes or bootstrap wiring, or when writing rules that tell agents to be strict or fail closed.
+description: "Use for projects enforcing Kit hygiene, explicit coding-discipline reviews or fixes to validation, recovery and composition-root violations."
 ---
 
 # 编码纪律:在边界校验一次,在内部信任
 
-AI 写代码最常见的失败模式不是"不够小心",而是**处处小心**:每个函数入口判 nil,每个错误都换成
-同一个哨兵,每个 handler 自己 `recover`,每个响应都按字段集合严格比对。单看每一处都"更安全",
-合起来就是噪音淹没逻辑、错误原因丢失、协议无法演进,而且真正的 bug 照样藏在里面。
+先核对项目启用的规则与语言。普通判空或异常处理无需单独触发本入口。Go 的 nil、recover 等示例仅适用于对应语言。
 
 这个 skill 规定**防御放在哪里、放多少**。它和 [backend-layering](../backend-layering/SKILL.md)
 (代码放在哪一层)互补;存量债务用 [backend-governance-ratchets](../backend-governance-ratchets/SKILL.md)
@@ -45,7 +43,7 @@ AI 写代码最常见的失败模式不是"不够小心",而是**处处小心**:
 | R10 | 组装根要薄 | `bootstrap/` 里写 SQL、业务分支、领域适配 | 组装根只 `new` 与连线;适配器归 service/provider/adapter 层 |
 | R11 | 生命周期复用 | 每个后台任务都手写一组 `mu/cancel/done/stopped` | 一个通用 Worker/Lifecycle 组件,各功能持有实例 |
 | R12 | 条件可读 | 一个 `if` 串十几个 `\|\|` | 拆成具名谓词;能移到构造期的不变量移走 |
-| R13 | 格式与行长 | 未格式化、单行几百字符 | 语言官方 formatter 必过;行长上限(默认 160) |
+| R13 | 格式与行长 | 未格式化、单行几百字符 | 按项目 formatter 和已配置的行长规则检查 |
 | R14 | 按行为命名 | `closure_v11_x_test.go`、注释写交付过程 | 测试名描述行为;注释写"做什么/为什么",不写"哪一轮任务加的" |
 
 每条的多语言正反例见 [references/examples.md](references/examples.md)。
