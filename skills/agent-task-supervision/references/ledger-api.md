@@ -324,7 +324,7 @@ When there is an explicit agent plan, record `agentPlan: { parentThreadId, planI
 
 ## Recording orchestration snapshots
 
-For each v2 wake, read the [snapshot and writer contract](references/ledger-api.md#orchestration-snapshot).
+For each v2 wake, read the [snapshot and writer contract](#orchestration-snapshot).
 Record `orchestration.before` and `orchestration.after` actual `activeAgents`, observation time and evidence before/after coordination; use unknown when unobserved, not accepted-dispatch counts. Record blocked tasks and known Owner intervention
 in that wake's optional Kit `orchestration` metadata, not a parallel plugin record. For an explicit plan,
 record trusted `agentPlan` identity and update its revision when allocation changes. Unknown stays unknown;
