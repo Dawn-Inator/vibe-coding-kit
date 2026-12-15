@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Delivery quality configuration",
+  "type": "object",
+  "required": ["version", "project", "modules"],
+  "properties": {
+    "version": { "const": 1 },
+    "project": { "$ref": "#/$defs/id" },
+    "modules": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/module" } }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$" },
+    "module": {
+      "type": "object", "required": ["id", "inputs", "tasks"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "inputs": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        "reuse": { "type": "object", "required": ["safe", "trustDomain", "environment"], "properties": { "safe": { "type": "boolean" }, "trustDomain": { "type": "string", "minLength": 1 }, "environment": { "type": "string", "minLength": 1 } } },
+        "tasks": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/task" } }
+      }
+    },
+    "task": {
+      "type": "object", "required": ["id", "command", "requires", "timeoutMs", "report"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" }, "command": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        "requires": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+        "timeoutMs": { "type": "integer", "minimum": 1, "maximum": 86400000 }, "report": { "const": "counts" },
+        "resources": { "type": "object" }
+      }
+    }
+  }
+}

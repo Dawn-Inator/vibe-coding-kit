@@ -1,0 +1,27 @@
+# Release evidence and adapters
+
+The optional release component is local and has no live deployment adapter by default. Configure `.vibe-coding/delivery/release.json` with a project, required integration commands and their complete project-relative input closures, environment policies, and optional deploy/readback/rollback command arrays. Commands run directly without a shell in the project root. Integration commands receive only PATH, Windows system paths, and temporary-directory variables from the parent environment; supply any additional dependencies through an explicit trusted wrapper. Raw command output is not stored or returned. Inputs and evidence paths cannot escape the root or traverse symlinks. Only run trusted configuration and adapters.
+
+A scenario can run as soon as its inputs are available, independently of module runs:
+
+```sh
+node cli.mjs delivery release integration --project-root . --integration contract --revision demo-1
+node cli.mjs delivery release integration --project-root . --integration checkout --revision demo-1
+```
+
+Each command must exit zero and print a final JSON line such as `{"passed":1,"failed":0,"skipped":0}`. An empty, skipped, timed out or failed result fails the check. Immutable scenario evidence is stored under `.kit-delivery/integrations`. An integration command may perform real cross-service tests; the supplied demo exercises the stock, orders and client implementations locally. Operators are responsible for listing all files and external state the scenario depends on. The default examples do not provide a temporary server or real cloud environment.
+
+After quality runs finish, create a candidate (replace the run ID with the quality result):
+
+```sh
+node cli.mjs delivery release check --project-root . --revision demo-1 --run-id r-REPLACE
+node cli.mjs delivery release check --project-root . --revision demo-1 --runs '{"orders":"r-ORDER","stock":"r-STOCK","client":"r-CLIENT"}'
+```
+
+`--runs` must cover exactly the configured modules. Candidate checking verifies every task, its receipt, source input digest, revision and execution key, runs all required integration checks and writes an immutable candidate even when a scenario fails. Any missing, partial, failed, changed or mismatched evidence blocks the candidate. Task keys bind the stored execution environment digest to the current task definition and input digest. A remote receipt can be checked without reproducing its execution environment locally; the trusted operator must decide whether that environment is acceptable. Scenario-only evidence is informative: candidate checks rerun every scenario and bind the new results to the candidate.
+
+Pass `--environment stg --artifact ARTIFACT-ID` for artifact-required environments. The artifact manifest must match project, revision and environment and its local file must match SHA-256. Production additionally requires a non-synthetic artifact (and a signed artifact for Android or iOS), a matching artifact environment and a clean Git checkout at a full, exact HEAD SHA. Artifact availability in a remote registry is not established by the local digest.
+
+`plan` displays policy without deployment. `deploy --check` checks the current candidate inputs without running adapters. To deploy, supply the same revision, environment, runs and artifact used by `check`, the resulting `--candidate .kit-delivery/candidates/FILE.json`, and `--approve yes`. The candidate is checked again immediately before the adapter runs. Both deploy and readback commands must be explicitly configured. Their standard input is JSON; deploy receives `{candidate, approval}`, while readback receives `{candidate, response}`. Each adapter must exit zero and print a JSON object on its final stdout line. Readback must include `environment`, `revision`, and `artifactSha256` (null without an artifact) matching the candidate. Adapter output must not contain secrets; only these readback fields are persisted. Each approved attempt first creates an exclusive per-environment intent and append-only operation event. A failed adapter, failed readback, interrupted process, or failed evidence write leaves that environment blocked because external state may have changed. Inspect actual state, then run `node cli.mjs delivery release reconcile --project-root . --environment dev --approve yes`. The configured readback must return the actual environment, revision and artifact digest; the resulting reconciliation evidence records that observation and clears the block. This action does not retry or reverse a deployment. A subsequent deployment requires a fresh explicit approval.
+
+To restore a previous verified deployment, use `rollback --deployment .kit-delivery/deployments/FILE.json --environment dev --approve yes`. Rollback requires explicitly configured rollback and readback adapters; it requires the current release configuration to match the original candidate, revalidates the prior deployment record and its artifact bytes, sends `{candidate, approval}` to rollback and validates readback. Add `--check` for preview. There is no automatic rollback, automatic approval, migration orchestration, traffic switch, external state discovery or live default. Use a separate migration plan and inspect actual state when an operation fails. Evidence files are append-only by convention in the trusted operator's filesystem, not signed or protected from a malicious local operator.

@@ -1,0 +1,483 @@
+{
+  "version": 1,
+  "project": "demo",
+  "nodes": [
+    {
+      "id": "client",
+      "environment": "shared",
+      "role": "client",
+      "trust": "public",
+      "public": true,
+      "owner": "platform-team"
+    },
+    {
+      "id": "dns",
+      "environment": "shared",
+      "role": "dns",
+      "trust": "public",
+      "public": true,
+      "owner": "platform-team"
+    },
+    {
+      "id": "cdn",
+      "environment": "shared",
+      "role": "cdn",
+      "trust": "public",
+      "public": true,
+      "owner": "platform-team"
+    },
+    {
+      "id": "source",
+      "environment": "shared",
+      "role": "source",
+      "trust": "external",
+      "public": true,
+      "owner": "platform-team"
+    },
+    {
+      "id": "external-api",
+      "environment": "shared",
+      "role": "external-api",
+      "trust": "external",
+      "public": true,
+      "owner": "platform-team"
+    },
+    {
+      "id": "identity",
+      "environment": "shared",
+      "role": "identity",
+      "trust": "management",
+      "public": false,
+      "owner": "platform-team"
+    },
+    {
+      "id": "controller",
+      "environment": "shared",
+      "role": "controller",
+      "trust": "management",
+      "public": false,
+      "owner": "platform-team"
+    },
+    {
+      "id": "runner",
+      "environment": "shared",
+      "role": "runner",
+      "trust": "execution",
+      "public": false,
+      "owner": "platform-team"
+    },
+    {
+      "id": "builder",
+      "environment": "shared",
+      "role": "builder",
+      "trust": "execution",
+      "public": false,
+      "owner": "platform-team"
+    },
+    {
+      "id": "artifacts",
+      "environment": "shared",
+      "role": "artifact-store",
+      "trust": "management",
+      "public": false,
+      "owner": "platform-team"
+    },
+    {
+      "id": "release",
+      "environment": "shared",
+      "role": "release",
+      "trust": "management",
+      "public": false,
+      "owner": "platform-team"
+    },
+    {
+      "id": "observability",
+      "environment": "shared",
+      "role": "observability",
+      "trust": "management",
+      "public": false,
+      "owner": "platform-team"
+    },
+    {
+      "id": "budget",
+      "environment": "shared",
+      "role": "budget",
+      "trust": "management",
+      "public": false,
+      "owner": "platform-team"
+    },
+    {
+      "id": "local-entry",
+      "environment": "local",
+      "role": "load-balancer",
+      "trust": "edge",
+      "public": true,
+      "owner": "platform-team"
+    },
+    {
+      "id": "local-proxy",
+      "environment": "local",
+      "role": "proxy",
+      "trust": "edge",
+      "public": false,
+      "owner": "platform-team"
+    },
+    {
+      "id": "local-gateway",
+      "environment": "local",
+      "role": "gateway",
+      "trust": "application",
+      "public": false,
+      "owner": "platform-team"
+    },
+    {
+      "id": "local-service",
+      "environment": "local",
+      "role": "service",
+      "trust": "application",
+      "public": false,
+      "owner": "platform-team"
+    },
+    {
+      "id": "local-worker",
+      "environment": "local",
+      "role": "worker",
+      "trust": "application",
+      "public": false,
+      "owner": "platform-team"
+    },
+    {
+      "id": "local-db",
+      "environment": "local",
+      "role": "database",
+      "trust": "data",
+      "public": false,
+      "owner": "platform-team"
+    },
+    {
+      "id": "local-cache",
+      "environment": "local",
+      "role": "cache",
+      "trust": "data",
+      "public": false,
+      "owner": "platform-team"
+    },
+    {
+      "id": "local-queue",
+      "environment": "local",
+      "role": "queue",
+      "trust": "data",
+      "public": false,
+      "owner": "platform-team"
+    },
+    {
+      "id": "local-objects",
+      "environment": "local",
+      "role": "object-store",
+      "trust": "data",
+      "public": false,
+      "owner": "platform-team"
+    }
+  ],
+  "edges": [
+    {
+      "id": "client-dns",
+      "from": "client",
+      "to": "dns",
+      "environment": "shared",
+      "protocol": "dns",
+      "port": 53,
+      "direction": "outbound",
+      "public": true,
+      "identity": "configured-workload-identity",
+      "probe": "operator-verified-health-check",
+      "owner": "platform-team"
+    },
+    {
+      "id": "client-cdn",
+      "from": "client",
+      "to": "cdn",
+      "environment": "shared",
+      "protocol": "https",
+      "port": 443,
+      "direction": "outbound",
+      "public": true,
+      "identity": "configured-workload-identity",
+      "probe": "operator-verified-health-check",
+      "owner": "platform-team"
+    },
+    {
+      "id": "runner-source",
+      "from": "runner",
+      "to": "source",
+      "environment": "shared",
+      "protocol": "https",
+      "port": 443,
+      "direction": "outbound",
+      "public": true,
+      "identity": "configured-workload-identity",
+      "probe": "operator-verified-health-check",
+      "owner": "platform-team"
+    },
+    {
+      "id": "builder-source",
+      "from": "builder",
+      "to": "source",
+      "environment": "shared",
+      "protocol": "https",
+      "port": 443,
+      "direction": "outbound",
+      "public": true,
+      "identity": "configured-workload-identity",
+      "probe": "operator-verified-health-check",
+      "owner": "platform-team"
+    },
+    {
+      "id": "runner-artifacts",
+      "from": "runner",
+      "to": "artifacts",
+      "environment": "shared",
+      "protocol": "https",
+      "port": 443,
+      "direction": "outbound",
+      "public": false,
+      "identity": "configured-workload-identity",
+      "probe": "operator-verified-health-check",
+      "owner": "platform-team"
+    },
+    {
+      "id": "builder-artifacts",
+      "from": "builder",
+      "to": "artifacts",
+      "environment": "shared",
+      "protocol": "https",
+      "port": 443,
+      "direction": "outbound",
+      "public": false,
+      "identity": "configured-workload-identity",
+      "probe": "operator-verified-health-check",
+      "owner": "platform-team"
+    },
+    {
+      "id": "release-artifacts",
+      "from": "release",
+      "to": "artifacts",
+      "environment": "shared",
+      "protocol": "https",
+      "port": 443,
+      "direction": "outbound",
+      "public": false,
+      "identity": "configured-workload-identity",
+      "probe": "operator-verified-health-check",
+      "owner": "platform-team"
+    },
+    {
+      "id": "controller-identity",
+      "from": "controller",
+      "to": "identity",
+      "environment": "shared",
+      "protocol": "https",
+      "port": 443,
+      "direction": "outbound",
+      "public": false,
+      "identity": "configured-workload-identity",
+      "probe": "operator-verified-health-check",
+      "owner": "platform-team"
+    },
+    {
+      "id": "controller-source",
+      "from": "controller",
+      "to": "source",
+      "environment": "shared",
+      "protocol": "https",
+      "port": 443,
+      "direction": "outbound",
+      "public": true,
+      "identity": "configured-workload-identity",
+      "probe": "operator-verified-health-check",
+      "owner": "platform-team"
+    },
+    {
+      "id": "controller-observability",
+      "from": "controller",
+      "to": "observability",
+      "environment": "shared",
+      "protocol": "https",
+      "port": 443,
+      "direction": "outbound",
+      "public": false,
+      "identity": "configured-workload-identity",
+      "probe": "operator-verified-health-check",
+      "owner": "platform-team"
+    },
+    {
+      "id": "controller-budget",
+      "from": "controller",
+      "to": "budget",
+      "environment": "shared",
+      "protocol": "https",
+      "port": 443,
+      "direction": "outbound",
+      "public": false,
+      "identity": "configured-workload-identity",
+      "probe": "operator-verified-health-check",
+      "owner": "platform-team"
+    },
+    {
+      "id": "local-cdn-entry",
+      "from": "cdn",
+      "to": "local-entry",
+      "environment": "local",
+      "protocol": "https",
+      "port": 443,
+      "direction": "outbound",
+      "public": true,
+      "identity": "configured-workload-identity",
+      "probe": "operator-verified-health-check",
+      "owner": "platform-team"
+    },
+    {
+      "id": "local-entry-proxy",
+      "from": "local-entry",
+      "to": "local-proxy",
+      "environment": "local",
+      "protocol": "https",
+      "port": 443,
+      "direction": "outbound",
+      "public": false,
+      "identity": "configured-workload-identity",
+      "probe": "operator-verified-health-check",
+      "owner": "platform-team"
+    },
+    {
+      "id": "local-proxy-gateway",
+      "from": "local-proxy",
+      "to": "local-gateway",
+      "environment": "local",
+      "protocol": "https",
+      "port": 443,
+      "direction": "outbound",
+      "public": false,
+      "identity": "configured-workload-identity",
+      "probe": "operator-verified-health-check",
+      "owner": "platform-team"
+    },
+    {
+      "id": "local-gateway-service",
+      "from": "local-gateway",
+      "to": "local-service",
+      "environment": "local",
+      "protocol": "https",
+      "port": 443,
+      "direction": "outbound",
+      "public": false,
+      "identity": "configured-workload-identity",
+      "probe": "operator-verified-health-check",
+      "owner": "platform-team"
+    },
+    {
+      "id": "local-service-db",
+      "from": "local-service",
+      "to": "local-db",
+      "environment": "local",
+      "protocol": "tcp",
+      "port": 5432,
+      "direction": "outbound",
+      "public": false,
+      "identity": "configured-workload-identity",
+      "probe": "operator-verified-health-check",
+      "owner": "platform-team"
+    },
+    {
+      "id": "local-service-cache",
+      "from": "local-service",
+      "to": "local-cache",
+      "environment": "local",
+      "protocol": "tcp",
+      "port": 6379,
+      "direction": "outbound",
+      "public": false,
+      "identity": "configured-workload-identity",
+      "probe": "operator-verified-health-check",
+      "owner": "platform-team"
+    },
+    {
+      "id": "local-service-queue",
+      "from": "local-service",
+      "to": "local-queue",
+      "environment": "local",
+      "protocol": "tcp",
+      "port": 5671,
+      "direction": "outbound",
+      "public": false,
+      "identity": "configured-workload-identity",
+      "probe": "operator-verified-health-check",
+      "owner": "platform-team"
+    },
+    {
+      "id": "local-worker-queue",
+      "from": "local-worker",
+      "to": "local-queue",
+      "environment": "local",
+      "protocol": "tcp",
+      "port": 5671,
+      "direction": "outbound",
+      "public": false,
+      "identity": "configured-workload-identity",
+      "probe": "operator-verified-health-check",
+      "owner": "platform-team"
+    },
+    {
+      "id": "local-worker-objects",
+      "from": "local-worker",
+      "to": "local-objects",
+      "environment": "local",
+      "protocol": "https",
+      "port": 443,
+      "direction": "outbound",
+      "public": false,
+      "identity": "configured-workload-identity",
+      "probe": "operator-verified-health-check",
+      "owner": "platform-team"
+    },
+    {
+      "id": "local-service-api",
+      "from": "local-service",
+      "to": "external-api",
+      "environment": "local",
+      "protocol": "https",
+      "port": 443,
+      "direction": "outbound",
+      "public": true,
+      "identity": "configured-workload-identity",
+      "probe": "operator-verified-health-check",
+      "owner": "platform-team"
+    },
+    {
+      "id": "local-service-monitor",
+      "from": "local-service",
+      "to": "observability",
+      "environment": "local",
+      "protocol": "https",
+      "port": 443,
+      "direction": "outbound",
+      "public": false,
+      "identity": "configured-workload-identity",
+      "probe": "operator-verified-health-check",
+      "owner": "platform-team"
+    },
+    {
+      "id": "local-release-service",
+      "from": "release",
+      "to": "local-service",
+      "environment": "local",
+      "protocol": "https",
+      "port": 443,
+      "direction": "outbound",
+      "public": false,
+      "identity": "configured-workload-identity",
+      "probe": "operator-verified-health-check",
+      "owner": "platform-team"
+    }
+  ]
+}

@@ -150,5 +150,19 @@
         "export": "installOptionalComponent"
       }
     }
+  },
+  "delivery": {
+    "version": 1,
+    "entry": "src/delivery/index.mjs",
+    "components": [
+      "quality",
+      "pool",
+      "coordinator",
+      "build",
+      "release",
+      "topology"
+    ],
+    "defaultEnabled": false,
+    "githubWorkflows": "explicit-opt-in"
   }
 }

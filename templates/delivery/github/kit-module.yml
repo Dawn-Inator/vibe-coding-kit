@@ -1,0 +1,87 @@
+name: Kit manual module acceptance
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Full 40-character commit SHA reachable from main
+        required: true
+        type: string
+      module:
+        description: Module ID
+        required: true
+        type: string
+      runner:
+        description: Key in KIT_TRUSTED_RUNNERS
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  select:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, kit-control]
+    outputs:
+      labels: ${{ steps.select.outputs.labels }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: control
+          ref: ${{ github.sha }}
+          submodules: recursive
+          persist-credentials: false
+      - id: select
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KIT_TRUSTED_REPOSITORIES: ${{ vars.KIT_TRUSTED_REPOSITORIES }}
+          KIT_TRUSTED_RUNNERS: ${{ vars.KIT_TRUSTED_RUNNERS }}
+          INPUT_REVISION: ${{ inputs.revision }}
+          INPUT_RUNNER: ${{ inputs.runner }}
+          INPUT_CLASS: module
+        run: node control/.vibe-coding/kit/src/github-delivery/cli.mjs select
+  module:
+    needs: select
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ${{ fromJSON(needs.select.outputs.labels) }}
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: control
+          ref: ${{ github.sha }}
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: source
+          ref: ${{ inputs.revision }}
+          submodules: recursive
+          persist-credentials: false
+      - id: quality
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KIT_TRUSTED_REPOSITORIES: ${{ vars.KIT_TRUSTED_REPOSITORIES }}
+          KIT_TRUSTED_RUNNERS: ${{ vars.KIT_TRUSTED_RUNNERS }}
+          INPUT_REVISION: ${{ inputs.revision }}
+          INPUT_RUNNER: ${{ inputs.runner }}
+          INPUT_CLASS: module
+          INPUT_MODULE: ${{ inputs.module }}
+          SOURCE_ROOT: source
+        run: node control/.vibe-coding/kit/src/github-delivery/cli.mjs quality
+      - name: Upload immutable module receipt
+        if: always() && steps.quality.outputs.run_id != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: module-receipt-${{ steps.quality.outputs.run_id }}
+          path: source/.kit-delivery/receipts/${{ steps.quality.outputs.run_id }}/
+          if-no-files-found: error
+          include-hidden-files: true
+      - name: Report module and notification outcomes
+        if: always()
+        env:
+          PASSED: ${{ steps.quality.outputs.passed }}
+          NOTIFICATION_ERROR: ${{ steps.quality.outputs.notification_error }}
+        run: |
+          if [ -n "$NOTIFICATION_ERROR" ]; then printf '%s\n' "GitHub notification failed: $NOTIFICATION_ERROR"; fi
+          [ "$PASSED" = true ]

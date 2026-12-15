@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "project": "demo",
+  "integrations": [
+    {"id":"contract", "command":["node","integration/contract.mjs"], "inputs":["integration/contract.mjs","client","stock","shared"], "timeoutMs":30000},
+    {"id":"checkout", "command":["node","integration/checkout.mjs"], "inputs":["integration","orders","stock","client","shared"], "timeoutMs":30000}
+  ],
+  "environments": {
+    "dev": {"requireArtifact":false},
+    "stg": {"requireArtifact":true},
+    "prod": {"requireArtifact":true}
+  },
+  "adapters": {}
+}

@@ -263,3 +263,5 @@ Kit checkout 中的 `src/`、`skills/`、`tutorial/`、`schemas/` 是 Kit 提供
 `templates/` 只供首次脚手架生成。后续 `prepare`、skill 同步和 Kit 升级不会将模板复制到项目中；初始化后生成的配置与 adapter 由项目维护。
 
 Kit 要求 Node.js 20+ 和 Git。Windows worktree 检查使用系统 PowerShell 5.1 及原生进程/文件句柄能力；Kit 不引入 npm 运行时依赖。被系统策略阻止时相关操作会失败关闭。Windows 清理也会拒绝 junction / symlink；若信号排空失败，Kit 会保留恢复锁，确认 Kit 管理的 Git 操作已全部停止前不要移除该锁。
+
+For the optional local delivery example, see the [delivery quickstart](tutorial/delivery/quickstart.md).

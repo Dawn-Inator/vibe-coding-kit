@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "project": "demo",
+  "recipes": [
+    {"id":"android-apk","app":"demo-app","channel":"internal","environment":"dev","platform":"android","format":"apk","mode":"synthetic"},
+    {"id":"android-aab","app":"demo-app","channel":"internal","environment":"dev","platform":"android","format":"aab","mode":"synthetic"},
+    {"id":"ios-archive","app":"demo-ios","channel":"internal","environment":"dev","platform":"ios","format":"archive","mode":"synthetic"},
+    {"id":"ios-ipa","app":"demo-ios","channel":"internal","environment":"dev","platform":"ios","format":"ipa","mode":"synthetic"},
+    {"id":"docker-image","app":"demo-service","channel":"internal","environment":"dev","platform":"docker","format":"image","mode":"synthetic"}
+  ]
+}

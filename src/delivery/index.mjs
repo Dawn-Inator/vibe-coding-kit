@@ -1,0 +1,379 @@
+import { createHash, randomBytes } from 'node:crypto';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmdirSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createInterface } from 'node:readline/promises';
+
+const kit = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const templateRoot = join(kit, 'templates/delivery');
+const names = ['quality', 'pool', 'coordinator', 'build', 'release', 'topology'];
+const statePath = '.vibe-coding/delivery/install.json';
+const workflows = { quality: '.github/workflows/kit-module.yml', build: '.github/workflows/kit-build.yml' };
+const ignoreLine = '/.kit-delivery/';
+const digest = (data) => createHash('sha256').update(data).digest('hex');
+const json = (data) => Buffer.from(`${JSON.stringify(data, null, 2)}\n`);
+const safe = (p) =>
+  typeof p === 'string' &&
+  p &&
+  !isAbsolute(p) &&
+  !p.includes('\\') &&
+  p.split('/').every((x) => x && x !== '.' && x !== '..');
+function target(root, path) {
+  if (!safe(path)) throw new Error(`Unsafe path: ${path}`);
+  const absolute = resolve(root, path);
+  const rel = relative(root, absolute);
+  if (rel.startsWith(`..${sep}`) || rel === '..' || isAbsolute(rel))
+    throw new Error(`Path escapes project: ${path}`);
+  let current = root;
+  if (lstatSync(root).isSymbolicLink() || !lstatSync(root).isDirectory())
+    throw new Error('Project root must be a real directory');
+  for (const part of path.split('/')) {
+    current = join(current, part);
+    try {
+      if (lstatSync(current).isSymbolicLink()) throw new Error(`Symlink is not allowed: ${current}`);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+  return absolute;
+}
+function read(root, path) {
+  const full = target(root, path);
+  try {
+    return readFileSync(full);
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+function loadState(root) {
+  const content = read(root, statePath);
+  if (!content) return null;
+  let state;
+  try {
+    state = JSON.parse(content.toString());
+  } catch {
+    throw new Error('Invalid delivery install state');
+  }
+  if (
+    state.version !== 1 ||
+    !Array.isArray(state.components) ||
+    state.components.some((x) => !names.includes(x)) ||
+    !state.files ||
+    typeof state.files !== 'object' ||
+    Array.isArray(state.files) ||
+    Object.entries(state.files).some(([p, h]) => !safe(p) || !/^[a-f0-9]{64}$/.test(h))
+  )
+    throw new Error('Invalid delivery install state');
+  for (const path of Object.keys(state.files)) {
+    if (path.startsWith('.github/workflows/') && !Object.values(workflows).includes(path))
+      throw new Error(`Unrecognized managed workflow: ${path}`);
+  }
+  return state;
+}
+function tree(src, destination, entries) {
+  if (!existsSync(src)) throw new Error(`Missing template: ${src}`);
+  if (lstatSync(src).isSymbolicLink()) throw new Error(`Symlink template: ${src}`);
+  if (lstatSync(src).isDirectory()) {
+    for (const name of readdirSync(src).sort()) tree(join(src, name), `${destination}/${name}`, entries);
+  } else if (lstatSync(src).isFile())
+    entries.set(destination, { data: readFileSync(src), mode: lstatSync(src).mode & 0o777 });
+  else throw new Error(`Unsupported template: ${src}`);
+}
+function template(entries, source, dest) {
+  tree(join(templateRoot, source), dest, entries);
+}
+function selections(value) {
+  const parts =
+    typeof value === 'string'
+      ? value
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+  if (new Set(parts).size !== parts.length || parts.some((s) => !names.includes(s)))
+    throw new Error(`--components must be a comma-separated selection of ${names.join(', ')}`);
+  return parts;
+}
+function yesNo(value, flag, fallback = false) {
+  if (value === undefined) return fallback;
+  if (value === 'yes') return true;
+  if (value === 'no') return false;
+  throw new Error(`--${flag} must be yes or no`);
+}
+async function choose(options) {
+  if (options.components !== undefined) return selections(options.components);
+  if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Pass --components in non-interactive mode');
+  const prompt = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return selections(
+      await prompt.question(`Select components (${names.join(', ')}), comma separated; empty for none: `),
+    );
+  } finally {
+    prompt.close();
+  }
+}
+function planTemplates(components, pool, example, github) {
+  const entries = new Map();
+  if (components.includes('quality')) template(entries, 'quality.json', '.vibe-coding/delivery/quality.json');
+  if (components.includes('pool')) template(entries, `pool/${pool}.json`, '.vibe-coding/delivery/pool.json');
+  if (components.includes('build')) template(entries, 'build', '.vibe-coding/delivery/build');
+  if (components.includes('release')) template(entries, 'release.json', '.vibe-coding/delivery/release.json');
+  if (components.includes('topology')) template(entries, 'network', '.vibe-coding/delivery/network');
+  if (example) template(entries, 'example', '');
+  if (github)
+    for (const component of components) {
+      const path = workflows[component];
+      if (path) template(entries, `github/${path.split('/').at(-1)}`, path);
+    }
+  return new Map([...entries].map(([key, value]) => [key.replace(/^\//, ''), value]));
+}
+function difference(current, desired) {
+  const a = current.toString('utf8').split('\n');
+  const b = desired.toString('utf8').split('\n');
+  const lines = [];
+  for (let i = 0; i < Math.max(a.length, b.length) && lines.length < 8; i++) if (a[i] !== b[i]) lines.push(i + 1);
+  return { currentSha256: digest(current), proposedSha256: digest(desired), differingLines: lines };
+}
+// Preflight all paths before any mutation, and roll back writes if a later write fails.
+export function applyTransaction(root, writes, { beforeCommit = () => {} } = {}) {
+  const staged = [];
+  const committed = [];
+  const directories = [];
+  try {
+    for (const [path, content, before, requestedMode] of writes) {
+      const full = target(root, path);
+      let dir = dirname(full);
+      const pending = [];
+      while (dir !== root && !existsSync(dir)) {
+        pending.push(dir);
+        dir = dirname(dir);
+      }
+      for (const item of pending.reverse()) {
+        mkdirSync(item);
+        directories.push(item);
+      }
+      target(root, path);
+      const tmp = `${full}.kit-tmp-${randomBytes(8).toString('hex')}`;
+      const mode = before === null ? (requestedMode ?? 0o644) : lstatSync(full).mode & 0o777;
+      if (content !== null) writeFileSync(tmp, content, { flag: 'wx', mode });
+      staged.push({ path, full, tmp, before, content, mode });
+    }
+    for (const item of staged) {
+      beforeCommit(item.path);
+      const actual = read(root, item.path);
+      if ((actual === null) !== (item.before === null) || (actual && !actual.equals(item.before)))
+        throw new Error(`File changed during installation: ${item.path}`);
+      if (item.content === null) unlinkSync(item.full);
+      else renameSync(item.tmp, item.full);
+      committed.push(item);
+    }
+  } catch (error) {
+    const rollbackErrors = [];
+    for (const item of committed.reverse()) {
+      try {
+        target(root, item.path);
+        const actual = read(root, item.path);
+        if (item.content === null ? actual !== null : !actual || !actual.equals(item.content))
+          throw new Error('file changed since commit; manual recovery required');
+        if (item.before === null) unlinkSync(item.full);
+        else {
+          const tmp = `${item.full}.kit-rollback-${randomBytes(8).toString('hex')}`;
+          writeFileSync(tmp, item.before, { flag: 'wx', mode: item.mode });
+          renameSync(tmp, item.full);
+        }
+      } catch (rollbackError) {
+        rollbackErrors.push(`${item.path}: ${rollbackError.message}`);
+      }
+    }
+    for (const item of staged) {
+      try {
+        unlinkSync(item.tmp);
+      } catch (e) {
+        if (e.code !== 'ENOENT') rollbackErrors.push(e.message);
+      }
+    }
+    for (const dir of directories.reverse()) {
+      try {
+        rmdirSync(dir);
+      } catch (e) {
+        if (e.code !== 'ENOTEMPTY' && e.code !== 'ENOENT') rollbackErrors.push(e.message);
+      }
+    }
+    throw new Error(
+      `${error.message}${rollbackErrors.length ? `; rollback incomplete: ${rollbackErrors.join('; ')}` : '; changes rolled back'}`,
+    );
+  }
+}
+async function install(root, action, options) {
+  const previous = loadState(root);
+  if (action === 'upgrade' && !previous) throw new Error('Delivery is not initialized');
+  const components = options.components !== undefined || !previous ? await choose(options) : previous.components;
+  let pool = options.pool || previous?.pool;
+  if (!pool && components.includes('pool') && process.stdin.isTTY && process.stdout.isTTY && !options.check) {
+    const prompt = createInterface({ input: process.stdin, output: process.stdout });
+    try {
+      pool = (await prompt.question('Pool layout (shared/dedicated/mixed) [shared]: ')).trim() || 'shared';
+    } finally {
+      prompt.close();
+    }
+  }
+  pool ||= 'shared';
+  if (!['shared', 'dedicated', 'mixed'].includes(pool))
+    throw new Error('--pool must be shared, dedicated, or mixed');
+  const example = yesNo(options.example, 'example', previous?.example || false);
+  const github = yesNo(options.github, 'github', previous?.github || false);
+  if (previous && previous.components.some((name) => !components.includes(name)))
+    throw new Error('Use delivery disable to deactivate components and their managed workflows before upgrading');
+  if (previous?.github && !github) throw new Error('Use delivery disable to deactivate managed workflows');
+  const entries = planTemplates(components, pool, example, github);
+  const files = { ...(previous?.files || {}) };
+  const conflicts = [];
+  const writes = [];
+  const unmanaged = [];
+  const customized = [];
+  for (const [path, { data, mode }] of entries) {
+    if (path === statePath || path === '.gitignore') throw new Error(`Reserved install path: ${path}`);
+    const current = read(root, path);
+    if (current && !current.equals(data) && (!files[path] || digest(current) !== files[path])) {
+      if (files[path] && digest(data) === files[path]) {
+        customized.push(path);
+        continue;
+      }
+      conflicts.push({ path, ...difference(current, data) });
+      continue;
+    }
+    if (current && !files[path]) {
+      unmanaged.push(path);
+      continue;
+    }
+    files[path] = digest(data);
+    if (!current || !current.equals(data)) writes.push([path, data, current, mode]);
+  }
+  const ignore = read(root, '.gitignore');
+  const ignoreText = ignore?.toString('utf8') || '';
+  if (!ignoreText.split(/\r?\n/).includes(ignoreLine))
+    writes.push([
+      '.gitignore',
+      Buffer.from(`${ignoreText}${ignoreText && !ignoreText.endsWith('\n') ? '\n' : ''}${ignoreLine}\n`),
+      ignore,
+    ]);
+  const state = { version: 1, components, pool, example, github, files };
+  const stateBefore = read(root, statePath);
+  const next = json(state);
+  if (!stateBefore || !stateBefore.equals(next)) writes.push([statePath, next, stateBefore]);
+  if (conflicts.length) return { ok: false, action, conflicts, unmanaged, customized, writes: [] };
+  if (!options.check) applyTransaction(root, writes);
+  return {
+    ok: true,
+    action,
+    check: !!options.check,
+    components,
+    pool,
+    example,
+    github,
+    writes: writes.map(([p]) => p),
+    unmanaged,
+    customized,
+  };
+}
+function doctor(root) {
+  const state = loadState(root);
+  if (!state) return { ok: false, problems: ['Delivery is not initialized'] };
+  const problems = [];
+  for (const [path, expected] of Object.entries(state.files)) {
+    const current = read(root, path);
+    if (!current) problems.push(`${path}: missing`);
+    else if (digest(current) !== expected) problems.push(`${path}: modified`);
+  }
+  if (!(read(root, '.gitignore')?.toString('utf8') || '').split(/\r?\n/).includes(ignoreLine))
+    problems.push('.gitignore: runtime ignore missing');
+  return { ok: !problems.length, components: state.components, problems };
+}
+function disable(root, options) {
+  const state = loadState(root);
+  if (!state) throw new Error('Delivery is not initialized');
+  const disabled = options.components === undefined ? state.components : selections(options.components);
+  const files = { ...state.files };
+  const writes = [];
+  const conflicts = [];
+  // Only workflows belonging to the disabled components may be removed.
+  const disabledWorkflows = new Set(disabled.map((item) => workflows[item]).filter(Boolean));
+  for (const [path, hash] of Object.entries(files)) {
+    if (!disabledWorkflows.has(path)) continue;
+    const current = read(root, path);
+    if (current && digest(current) !== hash) {
+      conflicts.push({ path, currentSha256: digest(current), managedSha256: hash });
+      continue;
+    }
+    if (current) writes.push([path, null, current]);
+    delete files[path];
+  }
+  if (conflicts.length) return { ok: false, conflicts, disabled: [] };
+  const next = {
+    ...state,
+    components: state.components.filter((item) => !disabled.includes(item)),
+    github: state.github,
+    files,
+  };
+  const before = read(root, statePath);
+  const after = json(next);
+  if (!before.equals(after)) writes.push([statePath, after, before]);
+  if (!options.check) applyTransaction(root, writes);
+  return {
+    ok: true,
+    disabled,
+    components: next.components,
+    check: !!options.check,
+    removedWorkflows: writes
+      .filter(([p, content]) => p.startsWith('.github/workflows/') && content === null)
+      .map(([p]) => p),
+    retainedFiles: Object.keys(files),
+  };
+}
+async function locked(root, operation) {
+  const path = '.kit-delivery-install.lock';
+  const full = target(root, path);
+  const token = `${process.pid}:${randomBytes(16).toString('hex')}\n`;
+  try {
+    writeFileSync(full, token, { flag: 'wx', mode: 0o600 });
+  } catch (error) {
+    if (error.code === 'EEXIST')
+      throw new Error('Another delivery install is active or its lock remains: .kit-delivery-install.lock');
+    throw error;
+  }
+  try {
+    return await operation();
+  } finally {
+    const current = read(root, path);
+    if (!current || current.toString() !== token)
+      throw new Error('Delivery install lock changed; inspect it before retrying');
+    unlinkSync(full);
+  }
+}
+export async function run(root, action, options = {}) {
+  root = resolve(root);
+  if (action === 'init' || action === 'upgrade' || action === 'disable') {
+    const operation = () => (action === 'disable' ? disable(root, options) : install(root, action, options));
+    return options.check ? operation() : locked(root, operation);
+  }
+  if (action === 'doctor') return doctor(root);
+  if (!names.includes(action)) throw new Error(`Unknown delivery command: ${action}`);
+  const state = loadState(root);
+  if (!state?.components.includes(action)) throw new Error(`Delivery component '${action}' is not enabled`);
+  const componentAction = options.positional?.[1];
+  if (!componentAction || options.positional.length !== 2)
+    throw new Error(`Usage: delivery ${action} <action> [options]`);
+  const component = await import(`../${action}/index.mjs`);
+  return component.run(root, componentAction, options);
+}

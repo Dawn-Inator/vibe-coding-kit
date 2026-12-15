@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "mode": "shared",
+  "hosts": [
+    {
+      "id": "shared-local",
+      "environment": "local",
+      "capabilities": [
+        "node"
+      ],
+      "slots": 2,
+      "resources": {
+        "cpu": 2,
+        "memoryMb": 8192,
+        "db": 0,
+        "diskMb": 10240
+      },
+      "projects": [
+        "demo"
+      ],
+      "modules": [
+        "orders",
+        "stock",
+        "client"
+      ],
+      "physicalHost": "local-machine",
+      "physicalSlots": 2,
+      "physicalResources": {
+        "cpu": 2,
+        "memoryMb": 8192,
+        "db": 0,
+        "diskMb": 10240
+      }
+    }
+  ]
+}

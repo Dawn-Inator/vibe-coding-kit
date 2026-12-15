@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "mode": "mixed",
+  "hosts": [
+    {
+      "id": "general-local",
+      "environment": "local",
+      "capabilities": [
+        "node"
+      ],
+      "slots": 2,
+      "resources": {
+        "cpu": 2,
+        "memoryMb": 8192,
+        "db": 0,
+        "diskMb": 10240
+      },
+      "projects": [
+        "demo"
+      ],
+      "modules": [
+        "orders",
+        "stock",
+        "client"
+      ],
+      "physicalHost": "local-machine",
+      "physicalSlots": 2,
+      "physicalResources": {
+        "cpu": 2,
+        "memoryMb": 8192,
+        "db": 1,
+        "diskMb": 10240
+      }
+    },
+    {
+      "id": "database-local",
+      "environment": "local",
+      "capabilities": [
+        "node",
+        "isolated-postgres"
+      ],
+      "slots": 1,
+      "resources": {
+        "cpu": 2,
+        "memoryMb": 4096,
+        "db": 1,
+        "diskMb": 5120
+      },
+      "projects": [
+        "demo"
+      ],
+      "modules": [
+        "stock"
+      ],
+      "physicalHost": "local-machine",
+      "physicalSlots": 2,
+      "physicalResources": {
+        "cpu": 2,
+        "memoryMb": 8192,
+        "db": 1,
+        "diskMb": 10240
+      }
+    }
+  ]
+}

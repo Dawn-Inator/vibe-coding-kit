@@ -1,0 +1,141 @@
+{
+  "version": 1,
+  "project": "demo",
+  "recipes": [
+    {
+      "id": "android-apk",
+      "app": "demo-app",
+      "channel": "internal",
+      "environment": "dev",
+      "platform": "android",
+      "format": "apk",
+      "mode": "command",
+      "output": "build-output/app.apk",
+      "signedOutput": "build-output/app-signed.apk",
+      "identityRef": "vault:android-signing",
+      "env": {
+        "build": [
+          "KIT_ANDROID_OUTPUT"
+        ],
+        "sign": [
+          "KIT_ANDROID_KEYSTORE",
+          "KIT_ANDROID_ALIAS",
+          "KIT_ANDROID_STOREPASS"
+        ]
+      },
+      "commands": {
+        "build": [
+          "node",
+          ".vibe-coding/delivery/build/platform/android.mjs",
+          "apk"
+        ],
+        "sign": [
+          "node",
+          ".vibe-coding/delivery/build/platform/android-sign.mjs",
+          "apk"
+        ]
+      }
+    },
+    {
+      "id": "android-aab",
+      "app": "demo-app",
+      "channel": "store",
+      "environment": "prod",
+      "platform": "android",
+      "format": "aab",
+      "mode": "command",
+      "output": "build-output/app.aab",
+      "env": {
+        "build": [
+          "KIT_ANDROID_OUTPUT"
+        ],
+        "sign": [
+          "KIT_ANDROID_KEYSTORE",
+          "KIT_ANDROID_ALIAS",
+          "KIT_ANDROID_STOREPASS"
+        ]
+      },
+      "commands": {
+        "build": [
+          "node",
+          ".vibe-coding/delivery/build/platform/android.mjs",
+          "aab"
+        ],
+        "sign": [
+          "node",
+          ".vibe-coding/delivery/build/platform/android-sign.mjs",
+          "aab"
+        ]
+      },
+      "signedOutput": "build-output/app-signed.aab",
+      "identityRef": "vault:android-signing"
+    },
+    {
+      "id": "ios-archive",
+      "app": "demo-ios",
+      "channel": "testflight",
+      "environment": "stg",
+      "platform": "ios",
+      "format": "archive",
+      "signFormat": "ipa",
+      "mode": "command",
+      "output": "build-output/archive.zip",
+      "signedOutput": "build-output/app.ipa",
+      "identityRef": "vault:ios-signing",
+      "env": {
+        "build": [
+          "KIT_IOS_SCHEME",
+          "KIT_IOS_ARCHIVE_DIR"
+        ],
+        "sign": [
+          "KIT_IOS_EXPORT_OPTIONS",
+          "KIT_IOS_WORK_DIR",
+          "KIT_IOS_IPA_NAME",
+          "KIT_IOS_ARCHIVE_NAME"
+        ],
+        "testflight": [
+          "KIT_APPLE_API_KEY_ID",
+          "KIT_APPLE_API_ISSUER"
+        ]
+      },
+      "commands": {
+        "build": [
+          "node",
+          ".vibe-coding/delivery/build/platform/ios.mjs",
+          "archive"
+        ],
+        "sign": [
+          "node",
+          ".vibe-coding/delivery/build/platform/ios.mjs",
+          "export"
+        ],
+        "testflight": [
+          "node",
+          ".vibe-coding/delivery/build/platform/testflight.mjs"
+        ]
+      }
+    },
+    {
+      "id": "docker-image",
+      "app": "demo-service",
+      "channel": "registry",
+      "environment": "prod",
+      "platform": "docker",
+      "format": "image",
+      "mode": "command",
+      "output": "build-output/image.tar",
+      "env": {
+        "build": [
+          "KIT_IMAGE_TAG",
+          "KIT_IMAGE_PLATFORM"
+        ]
+      },
+      "commands": {
+        "build": [
+          "node",
+          ".vibe-coding/delivery/build/platform/docker.mjs"
+        ]
+      }
+    }
+  ]
+}

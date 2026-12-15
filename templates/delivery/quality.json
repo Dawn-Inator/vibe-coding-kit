@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "project": "demo",
+  "modules": [
+    {
+      "id": "orders",
+      "inputs": [
+        "orders",
+        "shared"
+      ],
+      "tasks": [
+        {
+          "id": "unit",
+          "command": [
+            "node",
+            "orders/check.mjs"
+          ],
+          "requires": [
+            "node"
+          ],
+          "timeoutMs": 30000,
+          "report": "counts"
+        }
+      ],
+      "reuse": {
+        "safe": true,
+        "trustDomain": "local-example",
+        "environment": "node-example-v1"
+      }
+    },
+    {
+      "id": "stock",
+      "inputs": [
+        "stock",
+        "shared"
+      ],
+      "tasks": [
+        {
+          "id": "unit",
+          "command": [
+            "node",
+            "stock/check.mjs"
+          ],
+          "requires": [
+            "node"
+          ],
+          "timeoutMs": 30000,
+          "report": "counts"
+        },
+        {
+          "id": "contract",
+          "command": [
+            "node",
+            "stock/contract.mjs"
+          ],
+          "requires": [
+            "node"
+          ],
+          "timeoutMs": 30000,
+          "report": "counts"
+        }
+      ]
+    },
+    {
+      "id": "client",
+      "inputs": [
+        "client",
+        "shared"
+      ],
+      "tasks": [
+        {
+          "id": "unit",
+          "command": [
+            "node",
+            "client/check.mjs"
+          ],
+          "requires": [
+            "node"
+          ],
+          "timeoutMs": 30000,
+          "report": "counts"
+        }
+      ]
+    }
+  ]
+}

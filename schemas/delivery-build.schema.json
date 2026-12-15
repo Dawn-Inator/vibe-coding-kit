@@ -1,0 +1,157 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Delivery build recipes",
+  "type": "object",
+  "required": [
+    "version",
+    "project",
+    "recipes"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "project": {
+      "$ref": "#/$defs/id"
+    },
+    "recipes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/recipe"
+      }
+    },
+    "allocator": {
+      "type": "object",
+      "required": [
+        "command",
+        "env"
+      ],
+      "properties": {
+        "command": {
+          "$ref": "#/$defs/command"
+        },
+        "env": {
+          "$ref": "#/$defs/envNames"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,62}$"
+    },
+    "command": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "recipe": {
+      "type": "object",
+      "required": [
+        "id",
+        "app",
+        "channel",
+        "environment",
+        "platform",
+        "format",
+        "mode"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "app": {
+          "$ref": "#/$defs/id"
+        },
+        "channel": {
+          "$ref": "#/$defs/id"
+        },
+        "environment": {
+          "$ref": "#/$defs/id"
+        },
+        "platform": {
+          "enum": [
+            "android",
+            "ios",
+            "docker"
+          ]
+        },
+        "format": {
+          "enum": [
+            "apk",
+            "aab",
+            "archive",
+            "ipa",
+            "image"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "synthetic",
+            "command"
+          ]
+        },
+        "signFormat": {
+          "const": "ipa"
+        },
+        "output": {
+          "type": "string"
+        },
+        "signedOutput": {
+          "type": "string"
+        },
+        "identityRef": {
+          "type": "string"
+        },
+        "env": {
+          "type": "object",
+          "properties": {
+            "build": {
+              "$ref": "#/$defs/envNames"
+            },
+            "sign": {
+              "$ref": "#/$defs/envNames"
+            },
+            "upload": {
+              "$ref": "#/$defs/envNames"
+            },
+            "testflight": {
+              "$ref": "#/$defs/envNames"
+            }
+          },
+          "additionalProperties": false
+        },
+        "commands": {
+          "type": "object",
+          "properties": {
+            "build": {
+              "$ref": "#/$defs/command"
+            },
+            "sign": {
+              "$ref": "#/$defs/command"
+            },
+            "upload": {
+              "$ref": "#/$defs/command"
+            },
+            "testflight": {
+              "$ref": "#/$defs/command"
+            }
+          }
+        }
+      }
+    },
+    "envNames": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Z_][A-Z0-9_]*$"
+      }
+    }
+  }
+}

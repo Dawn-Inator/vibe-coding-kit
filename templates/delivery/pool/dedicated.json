@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "mode": "dedicated",
+  "hosts": [
+    {
+      "id": "orders-local",
+      "environment": "local",
+      "capabilities": [
+        "node"
+      ],
+      "slots": 1,
+      "resources": {
+        "cpu": 1,
+        "memoryMb": 4096,
+        "db": 0,
+        "diskMb": 5120
+      },
+      "projects": [
+        "demo"
+      ],
+      "modules": [
+        "orders"
+      ],
+      "physicalHost": "local-machine",
+      "physicalSlots": 3,
+      "physicalResources": {
+        "cpu": 3,
+        "memoryMb": 8192,
+        "db": 0,
+        "diskMb": 10240
+      }
+    },
+    {
+      "id": "stock-local",
+      "environment": "local",
+      "capabilities": [
+        "node"
+      ],
+      "slots": 1,
+      "resources": {
+        "cpu": 1,
+        "memoryMb": 4096,
+        "db": 0,
+        "diskMb": 5120
+      },
+      "projects": [
+        "demo"
+      ],
+      "modules": [
+        "stock"
+      ],
+      "physicalHost": "local-machine",
+      "physicalSlots": 3,
+      "physicalResources": {
+        "cpu": 3,
+        "memoryMb": 8192,
+        "db": 0,
+        "diskMb": 10240
+      }
+    },
+    {
+      "id": "client-local",
+      "environment": "local",
+      "capabilities": [
+        "node"
+      ],
+      "slots": 1,
+      "resources": {
+        "cpu": 1,
+        "memoryMb": 4096,
+        "db": 0,
+        "diskMb": 5120
+      },
+      "projects": [
+        "demo"
+      ],
+      "modules": [
+        "client"
+      ],
+      "physicalHost": "local-machine",
+      "physicalSlots": 3,
+      "physicalResources": {
+        "cpu": 3,
+        "memoryMb": 8192,
+        "db": 0,
+        "diskMb": 10240
+      }
+    }
+  ]
+}

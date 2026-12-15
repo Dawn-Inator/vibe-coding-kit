@@ -1,0 +1,10 @@
+#cloud-config
+# Render through the operator's reviewed provisioning system. This file only
+# records the intended role; it does not install software, fetch secrets, start
+# services, configure firewalls, or grant permissions.
+write_files:
+  - path: /etc/delivery-host.json
+    owner: root:root
+    permissions: '0644'
+    encoding: b64
+    content: ${base64encode(jsonencode({environment = environment, role = role, node_id = node_id}))}

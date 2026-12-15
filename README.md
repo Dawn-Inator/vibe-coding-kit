@@ -103,3 +103,5 @@ map and resolves a known branch or explicit environment. Conflicting or unknown
 inputs fail. The mapping selects configuration only: it grants no deployment
 permission and does not verify a release candidate. Projects must keep their own
 admission checks and special candidate rules.
+
+The optional local module acceptance example is described in the [delivery quickstart](tutorial/delivery/quickstart.md).

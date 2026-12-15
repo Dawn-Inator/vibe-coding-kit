@@ -787,6 +787,16 @@ async function main() {
   const root = projectRoot(options);
 
   switch (options.command) {
+    case 'delivery': {
+      const action = options.positional[0];
+      if (!action) throw new Error('Usage: cli.mjs delivery <init|upgrade|doctor|disable|component> [action] [options]');
+      if (['init', 'upgrade', 'doctor', 'disable'].includes(action) && options.positional.length !== 1) throw new Error(`Unexpected delivery arguments: ${options.positional.slice(1).join(' ')}`);
+      const { run } = await import('./src/delivery/index.mjs');
+      const result = await run(root, action, options);
+      console.log(JSON.stringify(result, null, 2));
+      if (!result.ok) process.exitCode = 1;
+      return;
+    }
     case 'reuse-catalog': {
       const allowed = new Set(['command', 'positional', 'skill', 'optional', 'projectRoot']);
       if (Object.keys(options).some((key) => !allowed.has(key)) || options.skill.length || options.optional.length || options.positional.length !== 1 || !['check', 'regen'].includes(options.positional[0])) throw new Error('Usage: cli.mjs reuse-catalog <check|regen> --project-root <path>');
@@ -908,7 +918,7 @@ async function main() {
       return;
     }
     case 'help':
-      console.log(`Usage: vibe-coding-kit install --project-root <path> --identity-name <name> --identity-email <email> [--url <git-url>] [--ref <tag-or-commit>] [--skill <selection>] [--optional <group>=on|off] [--mirror-policy local|tracked] [--secrets github|vault] [--check]\n       node cli.mjs <init|check|prepare|inspect|secrets|skills|optional configure|worktree|backend-check|hygiene|reuse-catalog> --project-root <path> [options]\nOptional groups: ${OPTIONAL_GROUPS.join(', ')}. Backend: --config <project-relative JSON path>`);
+      console.log(`Usage: vibe-coding-kit install --project-root <path> --identity-name <name> --identity-email <email> [--url <git-url>] [--ref <tag-or-commit>] [--skill <selection>] [--optional <group>=on|off] [--mirror-policy local|tracked] [--secrets github|vault] [--check]\n       node cli.mjs <init|check|prepare|inspect|secrets|skills|optional configure|worktree|backend-check|hygiene|reuse-catalog|delivery> --project-root <path> [options]\nOptional groups: ${OPTIONAL_GROUPS.join(', ')}. Backend: --config <project-relative JSON path>`);
       return;
     default: throw new Error(`Unknown command: ${options.command}`);
   }
