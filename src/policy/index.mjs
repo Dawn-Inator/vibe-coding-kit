@@ -147,6 +147,13 @@ async function evaluate(root, c, components, options) {
   ensure(p.release || (!reuse && !options.artifact), 'Only a release gate accepts existing evidence or artifacts');
   ensure(!p.artifactRequired || options.artifact, 'This environment requires --artifact');
   const result = { ok: false, admitted: false, plan: p };
+  if (p.scope.startsWith('affected') && !p.release) {
+    const checkedModules = p.modules.map((module) => module.id);
+    const unverifiedModules = c.quality.modules
+      .map((module) => module.id)
+      .filter((id) => !checkedModules.includes(id));
+    if (unverifiedModules.length) Object.assign(result, { feedbackOnly: true, checkedModules, unverifiedModules });
+  }
   if (p.architecture) {
     ensure(components.includes('architecture'), 'Architecture component is required for this gate');
     result.architecture = await audit(root, components);
@@ -204,6 +211,7 @@ async function evaluate(root, c, components, options) {
     writeFileSync(target(root, path), JSON.stringify(record, null, 2) + '\n', { flag: 'wx' });
     result.admissionPath = path;
   }
+  if (result.feedbackOnly) return { ...result, ok: true };
   return { ...result, ok: true, admitted: true, admittedFor: p.gate };
 }
 

@@ -546,3 +546,56 @@ test('custom checks and quality tasks share a one-slot pool', async (t) => {
   assert.equal(result.dynamic[0].status, 'passed');
   assert.equal(result.quality.receipts.length, 3);
 });
+
+test('a later successful affected push remains feedback after an earlier module failure', async (t) => {
+  const root = await fixture(t, { components: 'quality,policy', trigger: 'push' });
+  const initial = repo(root, 'develop');
+  writeFileSync(join(root, 'orders/check.mjs'), 'console.log(JSON.stringify({passed:0,failed:1,skipped:0}));\n');
+  const ordersRevision = commit(root);
+  const eventPath = join(root, '.git', 'policy-event.json');
+  const repoInfo = { full_name: 'org/project' };
+  const env = {
+    GITHUB_ACTIONS: 'true',
+    GITHUB_EVENT_NAME: 'push',
+    GITHUB_EVENT_PATH: eventPath,
+    GITHUB_REF: 'refs/heads/develop',
+    GITHUB_REPOSITORY: repoInfo.full_name,
+    GITHUB_SHA: ordersRevision,
+  };
+  for (const [key, value] of Object.entries(env)) {
+    const previous = process.env[key];
+    t.after(() => (previous === undefined ? delete process.env[key] : (process.env[key] = previous)));
+    process.env[key] = value;
+  }
+  writeFileSync(
+    eventPath,
+    JSON.stringify({ repository: repoInfo, ref: env.GITHUB_REF, before: initial, after: ordersRevision }),
+  );
+  const failed = await invoke(root, { event: 'push' });
+  assert.equal(failed.ok, false, JSON.stringify(failed));
+  assert.deepEqual(
+    failed.plan.modules.map((m) => m.id),
+    ['orders'],
+  );
+  assert.equal(failed.quality.receipts[0].status, 'failed');
+  appendFileSync(join(root, 'stock/service.mjs'), '\n// independent change');
+  const stockRevision = commit(root);
+  process.env.GITHUB_SHA = stockRevision;
+  writeFileSync(
+    eventPath,
+    JSON.stringify({ repository: repoInfo, ref: env.GITHUB_REF, before: ordersRevision, after: stockRevision }),
+  );
+  const stock = await invoke(root, { event: 'push' });
+  assert.equal(stock.ok, true, JSON.stringify(stock));
+  assert.equal(stock.admitted, false);
+  assert.equal(stock.feedbackOnly, true);
+  assert.deepEqual(stock.checkedModules, ['stock']);
+  assert.deepEqual(stock.unverifiedModules, ['orders', 'client']);
+  assert.equal(stock.admittedFor, undefined);
+  assert.equal(stock.admissionPath, undefined);
+  assert.deepEqual(
+    stock.quality.receipts.map((receipt) => receipt.module),
+    ['stock'],
+  );
+  assert.equal(stock.quality.receipts[0].status, 'passed');
+});
