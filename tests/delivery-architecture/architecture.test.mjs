@@ -170,3 +170,51 @@ test('canonical Python layout with directory discovery and foreign import', asyn
   change(root, registry, (r) => (r.modules[0].suites[0].kind = 'contract'));
   await expectFinding(root, 'wrong-kind');
 });
+
+test('a registered package can publish a narrow input to two consumers without exposing private files', async (t) => {
+  const root = await fixture(t, 'quality,architecture');
+  write(root, 'packages/pricing/public/price.mjs', 'export const price=12;');
+  write(root, 'packages/pricing/private.mjs', 'export const secret=42;');
+  write(root, 'packages/pricing/tests/unit/pricing.test.mjs', "import {price} from '../../public/price.mjs';");
+  change(root, registry, (r) => {
+    r.scanRoots.push('packages');
+    r.modules.push({
+      id: 'pricing',
+      root: 'packages/pricing',
+      owner: 'prices',
+      publicInputs: ['packages/pricing/public'],
+      suites: [{ task: 'unit', kind: 'unit', files: ['packages/pricing/tests/unit/pricing.test.mjs'] }],
+    });
+  });
+  change(root, quality, (q) => {
+    q.modules.push({
+      id: 'pricing',
+      inputs: ['packages/pricing'],
+      tasks: [
+        {
+          id: 'unit',
+          command: ['node', 'packages/pricing/tests/unit/pricing.test.mjs'],
+          requires: ['node'],
+          timeoutMs: 10000,
+          report: 'counts',
+        },
+      ],
+    });
+    for (const consumer of q.modules.slice(0, 2)) {
+      consumer.inputs.push('packages/pricing/public');
+      write(
+        root,
+        consumer.id + '/check.mjs',
+        "import {price} from '../packages/pricing/public/price.mjs';\n// " + consumer.id,
+      );
+    }
+  });
+  const allowed = await check(root);
+  assert.equal(allowed.ok, true, JSON.stringify(allowed));
+  write(root, 'packages/pricing/public/price.mjs', "export {secret} from '../private.mjs'");
+  await expectFinding(root, 'cross-module-import');
+  change(root, quality, (q) => q.modules[0].inputs.push('packages/pricing'));
+  await expectFinding(root, 'cross-module-input');
+  change(root, registry, (r) => (r.modules.at(-1).publicInputs = ['packages/pricing']));
+  await expectFinding(root, 'invalid-configuration');
+});

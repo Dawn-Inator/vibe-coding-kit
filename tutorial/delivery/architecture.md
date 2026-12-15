@@ -88,6 +88,10 @@ console.log(JSON.stringify({ passed: 1, failed: 0, skipped: 0 }));
 {"integration":"checkout","kind":"e2e","owner":"checkout-team","files":["engineering/testing/e2e/checkout.spec.ts"]}
 ```
 
+### 独立验收的共享包
+
+如果 `packages/pricing` 本身也登记为模块，默认它的所有文件都是私有的。维护者可在该模块的登记中增加 `"publicInputs": ["packages/pricing/public"]`。这里用项目相对路径，必须指向自身根目录下实际存在的文件或子目录。提供方的 `inputs` 要覆盖它。订单和库存两个消费者各自将 `packages/pricing/public` 添加到自己的 `inputs`，即可导入其中的公开文件。将 `packages` 加入 `scanRoots`。整个包根目录、未公开的子目录或转引的私有文件仍不能供消费者读取。
+
 ## 3. 如何读检查结果
 
 [登记表 Schema](../../schemas/delivery-architecture.schema.json)描述字段。`findings` 中的每项包含 `code`、`path`、`message`，会阻断本次静态检查。`warnings` 供评审核对。报告不会改写已有验收回执。

@@ -20,6 +20,7 @@
       "required": ["id", "root", "owner", "suites"],
       "properties": {
         "id": { "$ref": "#/$defs/id" }, "root": { "$ref": "#/$defs/path" }, "owner": { "$ref": "#/$defs/owner" },
+        "publicInputs": { "$ref": "#/$defs/paths" },
         "suites": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/suite" } }
       }
     },

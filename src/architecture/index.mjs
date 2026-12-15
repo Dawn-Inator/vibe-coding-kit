@@ -79,10 +79,20 @@ function validateRegistry(r) {
   list(r.scanRoots, 'scanRoots').forEach(validPath);
   requireValue(new Set(r.scanRoots).size === r.scanRoots.length, 'duplicate scanRoots');
   for (const m of list(r.modules, 'modules')) {
-    fields(m, ['id', 'root', 'owner', 'suites'], 'module');
+    const names = ['id', 'root', 'owner', 'suites'];
+    if (m && Object.hasOwn(m, 'publicInputs')) names.push('publicInputs');
+    fields(m, names, 'module');
     id(m.id);
     validPath(m.root);
     owner(m.owner);
+    if (m.publicInputs !== undefined) {
+      const paths = list(m.publicInputs, 'publicInputs');
+      requireValue(new Set(paths).size === paths.length, 'duplicate publicInputs');
+      for (const path of paths) {
+        validPath(path);
+        requireValue(path.startsWith(m.root + '/'), 'public input outside module or entire root ' + path);
+      }
+    }
     for (const s of list(m.suites, 'suites')) {
       fields(s, ['task', 'kind', 'files'], 'module suite');
       id(s.task);
@@ -192,6 +202,12 @@ export async function audit(root, components) {
       if (moduleRoots.has(m.id)) report('duplicate-module', m.root, m.id);
       for (const other of moduleRoots.values()) if (overlap(m.root, other)) report('overlap', m.root, other);
       moduleRoots.set(m.id, m.root);
+      for (const path of m.publicInputs ?? []) {
+        const stat = lstatSync(target(root, path), { throwIfNoEntry: false });
+        if (!stat || (!stat.isDirectory() && !stat.isFile())) report('missing-path', path, m.id);
+        const producer = q.modules.find((module) => module.id === m.id);
+        if (!matches(path, producer?.inputs ?? [])) report('missing-input', path, m.id);
+      }
       if (!matches(m.root, r.scanRoots)) report('outside-scan', m.root, m.id);
       if (!lstatSync(target(root, m.root)).isDirectory()) report('invalid-module-root', m.root, m.id);
     }
@@ -206,7 +222,8 @@ export async function audit(root, components) {
         if (python && !resolved && !matches(ref, r.scanRoots)) continue;
         const dependency = resolved || ref;
         const other = m && foreign(dependency, m.id);
-        if (other) report('cross-module-import', file, dependency);
+        if (other && !matches(dependency, other.publicInputs ?? []))
+          report('cross-module-import', file, dependency);
         else if (!matches(dependency, inputs)) report('missing-input', file, dependency);
         else if (files.has(dependency)) checkImports(dependency, m, inputs, visited);
         else warnings.push({ code: 'unresolved-reference', path: file, message: dependency });
@@ -287,7 +304,7 @@ export async function audit(root, components) {
       for (const input of m?.inputs ?? []) {
         if (!lstatSync(target(root, input), { throwIfNoEntry: false })) report('missing-path', input, spec.id);
         const other = r.modules.find((other) => other.id !== spec.id && overlap(input, other.root));
-        if (other) report('cross-module-input', spec.root, input);
+        if (other && !matches(input, other.publicInputs ?? [])) report('cross-module-input', spec.root, input);
       }
       checkTasks(spec.suites, m?.tasks ?? [], { ...spec, inputs: m?.inputs ?? [] });
     }
