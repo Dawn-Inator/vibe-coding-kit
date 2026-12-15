@@ -4,6 +4,11 @@
 name: Project test policy
 on:
   workflow_dispatch:
+    inputs:
+      artifact:
+        description: Trusted artifact ID; required for production release gates, blank for feedback gates
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
@@ -23,5 +28,52 @@ jobs:
           persist-credentials: false
       - name: Verify trusted dispatch commit
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      # The runner administrator provisions KIT_POLICY_ARTIFACT_STORE outside the
+      # workspace, with trusted immutable artifacts/<id>.json and files/<name>.
+      # Trusted provenance is an operator responsibility; checksums alone do not prove it.
+      - name: Stage the selected trusted artifact
+        if: inputs.artifact != ''
+        env:
+          ARTIFACT_ID: ${{ inputs.artifact }}
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const crypto = require('node:crypto');
+          const fail = message => { throw new Error(message); };
+          const id = process.env.ARTIFACT_ID;
+          if (!/^[a-z][a-z0-9-]{0,62}$/.test(id || '')) fail('Invalid artifact ID');
+          const store = process.env.KIT_POLICY_ARTIFACT_STORE;
+          if (!store || !path.isAbsolute(store) || path.resolve(store) !== store || fs.realpathSync(store) !== store) fail('Provision an absolute real KIT_POLICY_ARTIFACT_STORE');
+          const root = fs.realpathSync(process.cwd());
+          if (store === root || store.startsWith(root + path.sep)) fail('Artifact store must be outside the checkout');
+          const st = fs.lstatSync(store);
+          if (!st.isDirectory() || st.uid !== process.getuid() || (st.mode & 0o022)) fail('Artifact store must be administrator-provisioned, runner-owned and not group/world writable');
+          function trusted(relative) {
+            const full = path.join(store, relative);
+            if (fs.realpathSync(full) !== full) fail('Artifact store path must not contain symlinks');
+            return full;
+          }
+          const manifestBytes = fs.readFileSync(trusted(`artifacts/${id}.json`));
+          const manifest = JSON.parse(manifestBytes);
+          if (manifest.id !== id || manifest.revision !== process.env.GITHUB_SHA || !/^[a-f0-9]{64}$/.test(manifest.sha256 || '')) fail('Artifact ID, revision or digest does not match dispatch');
+          const pattern = new RegExp(`^\\.kit-delivery/files/${id}\\.[a-z0-9]+$`);
+          if (typeof manifest.file !== 'string' || !pattern.test(manifest.file)) fail('Unexpected artifact file path');
+          const data = fs.readFileSync(trusted(`files/${path.basename(manifest.file)}`));
+          if (crypto.createHash('sha256').update(data).digest('hex') !== manifest.sha256) fail('Artifact digest mismatch');
+          const runtime = path.join(root, '.kit-delivery');
+          for (const dir of [runtime, path.join(runtime, 'artifacts'), path.join(runtime, 'files')]) {
+            fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+            if (fs.realpathSync(dir) !== dir) fail('Runtime path must not contain symlinks');
+          }
+          fs.writeFileSync(path.join(runtime, 'files', path.basename(manifest.file)), data, { flag: 'wx', mode: 0o600 });
+          fs.writeFileSync(path.join(runtime, 'artifacts', `${id}.json`), manifestBytes, { flag: 'wx', mode: 0o600 });
+          NODE
       # Install project dependencies here using the project's pinned toolchain.
-      - run: node .vibe-coding/kit/cli.mjs delivery policy run --event manual --execute yes
+      - name: Run the branch policy
+        env:
+          ARTIFACT_ID: ${{ inputs.artifact }}
+        run: |
+          set -- delivery policy run --event manual --execute yes
+          if [ -n "$ARTIFACT_ID" ]; then set -- "$@" --artifact "$ARTIFACT_ID"; fi
+          node .vibe-coding/kit/cli.mjs "$@"

@@ -109,6 +109,15 @@ node "$KIT/cli.mjs" delivery policy run --project-root . --execute yes --artifac
 
 - **提交前**。选择相应触发方式后，把 `node .vibe-coding/delivery/triggers/pre-commit.mjs` 加入现有 Git pre-commit 钩子，并透传失败退出码。检查要求工作区与暂存区一致，存在部分暂存、未跟踪文件、冲突或备用索引会拒绝。不会自动暂存文件。
 - **GitHub 事件**。先在受信仓库审查[工作流示例](../../templates/delivery/policy/workflow.example.yml)。示例默认仅在受信 `main` 上手动触发，使用带 `self-hosted`、`linux`、`kit-policy` 标签的可信自托管 Runner，并直接运行手动策略命令。调整为 push 或 PR 前须审查分支、事件、权限、依赖和成本，并按项目接入 `.vibe-coding/delivery/triggers/github.mjs`。Kit 不会自动装入活跃策略工作流、改写 Git 钩子或回退到 GitHub 托管机器。原有 `--github yes` 的模块和构建模板仍仅手动派发。
+- **手动模板制品**。标准策略的 `main` 属于正式发布阶段，派发时必须填写可信 `artifact` ID；`rapid` 非发布反馈阶段留空。Runner 管理员须事先在工作区外准备受信制品库，并在 Runner 服务环境设置 `KIT_POLICY_ARTIFACT_STORE` 为该目录的规范绝对路径。目录须为实际目录、由 Runner 用户拥有且不可由组或其他用户写入；路径不得经过符号链接。按如下布局存放不可变清单及文件：
+
+  ```text
+  KIT_POLICY_ARTIFACT_STORE/
+  ├── artifacts/<artifact-id>.json
+  └── files/<artifact-id>.<扩展名>
+  ```
+
+  清单中的 `id`、`revision`、`sha256` 和 `file` 必须分别匹配输入 ID、派发提交、文件摘要和 `.kit-delivery/files/<artifact-id>.<扩展名>` 路径。模板在检出后校验这些内容并将清单及文件复制到工作区的 `.kit-delivery/`，再交由策略和发布检查核验项目、目标环境及候选证据。若路径、身份、摘要或文件不符合要求，步骤失败；已有同名目标也不会覆盖。管理员仍须保证来源可信，摘要本身不能证明来源，模板不会自行创建或远程下载制品。详见[发布指南](release.md)。
 - **可信来源**。push 核对事件、分支引用和提交，PR 使用同仓库合并提交并按目标分支规划。拒绝 fork、未知事件、版本错配和 `pull_request_target`。PR 不生成部署准入记录。不要在有生产凭据或持久自托管机器上执行不可信代码。由项目保护策略、工作流和 Kit 版本，外部环境变量不能作为不可伪造的身份凭据。正式阶段需由受信上游提供同版本制品和清单，GitHub 适配器从 `KIT_POLICY_ARTIFACT` 读取本地制品 ID。
 
 ## 6. 准入、部署与冒烟
