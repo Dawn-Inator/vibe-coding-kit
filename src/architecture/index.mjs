@@ -186,6 +186,12 @@ export async function audit(root, components) {
         registryPath,
         'Registry and active configurations must refer to the same project',
       );
+    if (release && release.maxParallel === 1 && release.integrations.length > 1)
+      warnings.push({
+        code: 'serial-release',
+        path: '.vibe-coding/delivery/release.json',
+        message: 'Multiple integration scenarios share a single execution slot',
+      });
     const files = inventory(root, r.scanRoots, report);
     for (const integration of release?.integrations ?? []) {
       for (const input of integration.inputs) {
@@ -242,10 +248,70 @@ export async function audit(root, components) {
       });
       if (active && !definition) report('missing-command', registryPath, key);
       if (active && definition) {
-        const signature = JSON.stringify(definition.command);
+        const signature = JSON.stringify([definition.command, definition.shardFiles ?? null]);
         if (commands.has(signature))
           report('duplicate-command', registryPath, commands.get(signature) + ' and ' + key);
         commands.set(signature, key);
+      }
+      const sharded = m && definition && definition.shardFiles !== undefined;
+      if (m && definition) {
+        const placeholders = definition.command.filter((arg) => arg === '{files}').length;
+        if (sharded) {
+          const shardFiles = definition.shardFiles;
+          if (
+            !Array.isArray(shardFiles) ||
+            !shardFiles.length ||
+            shardFiles.some((f) => typeof f !== 'string') ||
+            new Set(shardFiles).size !== shardFiles.length ||
+            placeholders !== 1 ||
+            (definition.shardCount !== undefined &&
+              (!Number.isInteger(definition.shardCount) || definition.shardCount < 1)) ||
+            (Array.isArray(shardFiles) &&
+              (shardFiles.length !== s.files.length || shardFiles.some((f) => !s.files.includes(f))))
+          )
+            report(
+              'shard-mismatch',
+              registryPath,
+              key + ': suite files, shard files and placeholder must match exactly',
+            );
+        } else if (placeholders || definition.shardCount !== undefined) {
+          report('shard-mismatch', registryPath, key + ': shardFiles required for sharding');
+        }
+        if (
+          sharded &&
+          definition.shardCount === 1 &&
+          Array.isArray(definition.shardFiles) &&
+          definition.shardFiles.length > 1 &&
+          !(typeof definition.reason === 'string' && definition.reason.trim())
+        )
+          warnings.push({
+            code: 'serial-shards',
+            path: key,
+            message: 'Multiple files are assigned to one shard without a reason',
+          });
+      }
+      if (active && definition) {
+        const command = definition.command;
+        const serial = command.some(
+          (arg, index) =>
+            /^(?:--runInBand|--run-in-band|--no-file-parallelism|-n=0|--(?:test-concurrency|workers|maxWorkers|max-workers|numprocesses)=1)$/.test(
+              arg,
+            ) ||
+            (/^(?:--test-concurrency|--workers|--maxWorkers|--max-workers|--numprocesses|-n)$/.test(arg) &&
+              command[index + 1] === '1'),
+        );
+        if (serial && !(typeof definition.reason === 'string' && definition.reason.trim()))
+          warnings.push({
+            code: 'serial-execution',
+            path: key,
+            message: 'Explicit single-worker execution lacks a reason',
+          });
+        if (s.files.length > 50 || command.some((arg) => ['.', './', 'tests', 'test'].includes(arg)))
+          warnings.push({
+            code: 'broad-suite',
+            path: key,
+            message: 'Review broad discovery or a suite exceeding 50 files',
+          });
       }
       const visited = new Set();
       for (const file of s.files) {
@@ -267,6 +333,16 @@ export async function audit(root, components) {
         }
         const source = readSource(root, file);
         if (!source.trim()) report('empty-file', file, key);
+        if (
+          /\.listen\s*\(\s*[1-9][0-9]{1,4}\b|\b(?:listen|bind)\s*\(\s*['\"][^'\"]+['\"]\s*,\s*[1-9][0-9]{1,4}\b/.test(
+            source,
+          )
+        )
+          warnings.push({
+            code: 'fixed-listener',
+            path: file,
+            message: 'Review fixed network listener for parallel collisions',
+          });
         const digest = createHash('sha256').update(source).digest('hex');
         if (content.has(digest) && content.get(digest) !== file)
           warnings.push({ code: 'identical-content', path: file, message: content.get(digest) });
@@ -278,7 +354,8 @@ export async function audit(root, components) {
           const p = arg.replace(/^\.\//, '').replace(/\/$/, '');
           return p && !p.startsWith('-') && (file === p || (index > 0 && within(file, p)));
         });
-        if (!wired) report('unwired-file', file, key);
+        if (!wired && !(sharded && Array.isArray(definition.shardFiles) && definition.shardFiles.includes(file)))
+          report('unwired-file', file, key);
         checkImports(file, m, inputs, visited);
       }
     }

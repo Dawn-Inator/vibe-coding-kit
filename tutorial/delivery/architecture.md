@@ -114,3 +114,36 @@ console.log(JSON.stringify({ passed: 1, failed: 0, skipped: 0 }));
 - 路径用项目相对路径，禁止绝对路径、反斜线、上跳和符号链接。跳过 `.git`、`.vibe-coding`、`.kit-delivery`、`.venv`、`node_modules`、`__pycache__`、`coverage`、`dist`、`.next`。登记表、单个受检查的源码文件上限为 2 MiB。
 - 对 JS/TS 的常见单行字面量相对 import、export、require 以及能映射到项目路径的 Python 导入做静态检查，可沿已扫描文件递归。多行、注释、路径别名、动态计算、包解析、其他语言可能漏报或误报。保留语言原生的依赖边界检查和运行证明。
 - 文件路径出现在命令中只说明声明关联。守卫不执行框架收集，不判断断言语义或数据库隔离。零用例、失败、跳过、超时和缺失报告由质量或发布运行器判定。
+
+### 文件分片与并行警告
+
+同一个质量任务可按文件分片；登记表中对应 suite 的 `files` 必须与任务的
+`shardFiles` 完全一致，各文件只能出现一次，且全部受模块 `inputs` 覆盖。
+`command` 使用一个独立的 `{files}` 参数，由质量运行器替换为该分片的文件路径。
+例如已有两个独立的 Node 测试文件时：
+
+```json
+{
+  "id": "unit",
+  "command": ["node", ".vibe-coding/kit/src/quality/counts-adapter.mjs", "node-test", "{files}"],
+  "shardFiles": ["apps/orders/tests/unit/total.test.mjs", "apps/orders/tests/unit/tax.test.mjs"],
+  "shardCount": 2,
+  "requires": ["node"],
+  "timeoutMs": 30000,
+  "report": "counts"
+}
+```
+
+把相同两个路径登记到该模块 `unit` suite 的 `files`。文件内容、导入和其他依赖
+也要包含在模块输入中。分片不适用于依赖共享进程状态或固定端口的测试；先改为
+独立临时资源。框架适配器与 worker 限额见[计数适配器](reporters.md)。
+
+检查器对明显的单 worker 参数（除非任务附有非空 `reason`）、过宽发现或超过
+50 个文件的套件、源码中可见的固定端口监听给出 `serial-execution`、
+`broad-suite`、`fixed-listener` 警告。这些警告不阻断检查，也不能穷举动态配置
+或证明测试安全并行。依赖与独占约束由质量运行器的任务校验负责。
+
+多文件任务设置 `shardCount: 1` 且没有填写非空 `reason` 时，检查器给出
+`serial-shards`。发布场景命令中的明显单 worker 参数也会按相同方式给出
+`serial-execution`；多个发布场景设置 `maxParallel: 1` 会给出 `serial-release`，
+提醒复核全局限制。这些均为提示，不会改变执行配置或阻断检查。

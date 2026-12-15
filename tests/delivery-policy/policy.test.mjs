@@ -98,13 +98,17 @@ test('single, dual, strict and custom choices persist, lightweight selection nev
   assert.equal((await plan(root, 'develop')).plan.scope, 'all');
   assert.equal((await plan(root, 'staging')).ok, false);
   await run(root, 'upgrade', { branchMode: 'standard', testMode: 'light' });
-  assert.equal((await plan(root, 'feature/fix')).plan.modules.length, 0);
+  assert.equal((await plan(root, 'feature/fix')).plan.modules.length, 3);
   edit(root, 'test-policy', (p) => (p.lightTaskIds = ['unit']));
   const p = await plan(root, 'develop');
   assert.deepEqual(p.plan.deferred, ['stock']);
   assert.deepEqual(
     p.plan.modules.map((m) => m.id),
     ['orders', 'client'],
+  );
+  assert.equal(
+    p.plan.modules.some((m) => m.id === 'stock'),
+    false,
   );
   const custom = await fixture(t, { branchMode: 'custom', testMode: 'custom' });
   assert.equal((await policy(custom, 'check')).ok, false);
@@ -147,7 +151,7 @@ test('affected plans expand for shared and unowned paths, ignore no unknown chan
   assert.equal((await plan(root, 'develop', { base, revision })).plan.reason, 'unknown-impact');
   assert.equal((await plan(root, 'main', { base, revision })).ok, false);
 });
-test('dynamic zero counts and failing static checks block before module execution', async (t) => {
+test('custom failures block admission but independent modules still collect evidence', async (t) => {
   for (const type of ['static', 'dynamic']) {
     const root = await fixture(t);
     edit(root, 'test-policy', (p) =>
@@ -168,7 +172,8 @@ test('dynamic zero counts and failing static checks block before module executio
     const result = await invoke(root);
     assert.equal(result.blockedAt, type, JSON.stringify(result));
     assert.equal(result.admitted, false);
-    assert.equal(existsSync(join(root, '.kit-delivery/runs')), false);
+    assert.ok(result.quality, JSON.stringify(result));
+    assert.equal(result.quality.receipts.length, 3);
   }
 });
 test('precommit cannot issue release evidence, dirty checkout and branch spoofing fail', async (t) => {
@@ -197,7 +202,9 @@ test('actual release gate binds its decision to the candidate and policy, reject
   for (const file of [
     'cli.mjs',
     'src/git-environment.mjs',
-    ...['architecture', 'delivery', 'policy', 'env-config', 'quality', 'pool', 'release'].map((x) => 'src/' + x),
+    ...['architecture', 'delivery', 'policy', 'env-config', 'quality', 'pool', 'release', 'parallel'].map(
+      (x) => 'src/' + x,
+    ),
   ]) {
     cpSync(new URL('../../' + file, import.meta.url), join(external, file), { recursive: true });
   }
@@ -282,4 +289,204 @@ test('GitHub events use the trusted target and PR evidence cannot admit deployme
     JSON.stringify({ repository: repoInfo, ref: process.env.GITHUB_REF, after: '0'.repeat(40) }),
   );
   assert.equal((await invoke(root, { event: 'push' })).ok, false);
+});
+
+test('dynamic-only defaults need quality but not architecture or registry', async (t) => {
+  const root = await fixture(t, { components: 'quality,policy', testMode: 'light' });
+  assert.equal(existsSync(join(root, 'engineering/testing/registry/suites.json')), false);
+  const preview = await plan(root, 'develop');
+  assert.equal(preview.ok, true, JSON.stringify(preview));
+  assert.equal(preview.plan.scope, 'affected-light');
+  assert.deepEqual(preview.plan.static, []);
+  assert.equal(preview.plan.modules.length, 3);
+  assert.equal((await plan(root, 'develop', { event: 'pre-commit' })).ok, false);
+  assert.equal((await plan(root, 'main')).ok, false);
+});
+
+test('formal release cannot disable architecture and missing component blocks release execution', async (t) => {
+  const root = await fixture(t, { components: 'quality,policy,release' });
+  edit(root, 'gates', (p) => (p.gates.production.architecture = false));
+  assert.equal((await policy(root, 'check')).ok, false);
+  edit(root, 'gates', (p) => delete p.gates.production.architecture);
+  edit(root, 'release', (r) => (r.environments.stg.requireArtifact = false));
+  repo(root, 'staging');
+  const result = await invoke(root);
+  assert.match(result.error, /Architecture component is required/);
+});
+
+test('manual run derives HEAD parent and selects impacted module', async (t) => {
+  const root = await fixture(t, { components: 'quality,policy' });
+  repo(root, 'develop');
+  appendFileSync(join(root, 'orders/service.mjs'), '\n// changed');
+  const revision = commit(root);
+  const result = await invoke(root);
+  assert.equal(result.plan.revision, revision);
+  assert.equal(result.plan.reason, 'declared-inputs');
+  assert.deepEqual(
+    result.plan.modules.map((m) => m.id),
+    ['orders'],
+  );
+});
+
+test('custom checks reject cross-group dependencies and collect independent results', async (t) => {
+  const root = await fixture(t, { components: 'quality,policy' });
+  edit(root, 'test-policy', (p) => {
+    p.maxParallel = 2;
+    p.checks.push(
+      {
+        id: 'fails',
+        type: 'dynamic',
+        weight: 'light',
+        command: ['node', '-e', 'process.exit(1)'],
+        timeoutMs: 5000,
+      },
+      {
+        id: 'dependent',
+        type: 'dynamic',
+        weight: 'light',
+        command: ['node', '-e', 'process.exit(0)'],
+        timeoutMs: 5000,
+        dependsOn: ['fails'],
+        reason: 'requires first result',
+      },
+      {
+        id: 'independent',
+        type: 'dynamic',
+        weight: 'light',
+        command: ['node', '-e', 'console.log(JSON.stringify({passed:1,failed:0,skipped:0}))'],
+        timeoutMs: 5000,
+      },
+    );
+  });
+  edit(root, 'gates', (p) => (p.gates.develop.checks = ['fails', 'dependent', 'independent']));
+  repo(root, 'develop');
+  const result = await invoke(root);
+  assert.deepEqual(
+    result.dynamic.map((x) => x.status),
+    ['failed', 'blocked', 'passed'],
+  );
+  assert.equal(result.quality.receipts.length, 3);
+  edit(root, 'gates', (p) => (p.gates.develop.checks = ['dependent']));
+  assert.equal((await policy(root, 'check')).ok, false);
+});
+
+test('push before and PR base select affected modules, absent baselines expand safely', async (t) => {
+  const root = await fixture(t, { components: 'quality,policy', trigger: 'mixed' });
+  const base = repo(root, 'develop');
+  appendFileSync(join(root, 'orders/service.mjs'), '\n// changed');
+  const revision = commit(root);
+  const eventPath = join(root, '.git', 'policy-event.json');
+  const repoInfo = { full_name: 'org/project' };
+  const env = {
+    GITHUB_ACTIONS: 'true',
+    GITHUB_SHA: revision,
+    GITHUB_EVENT_NAME: 'push',
+    GITHUB_EVENT_PATH: eventPath,
+    GITHUB_REF: 'refs/heads/develop',
+    GITHUB_REPOSITORY: repoInfo.full_name,
+  };
+  for (const [key, value] of Object.entries(env)) {
+    const previous = process.env[key];
+    t.after(() => (previous === undefined ? delete process.env[key] : (process.env[key] = previous)));
+    process.env[key] = value;
+  }
+  writeFileSync(
+    eventPath,
+    JSON.stringify({ repository: repoInfo, ref: env.GITHUB_REF, before: base, after: revision }),
+  );
+  let result = await invoke(root, { event: 'push' });
+  assert.deepEqual(
+    result.plan.modules.map((m) => m.id),
+    ['orders'],
+  );
+  writeFileSync(
+    eventPath,
+    JSON.stringify({ repository: repoInfo, ref: env.GITHUB_REF, before: '0'.repeat(40), after: revision }),
+  );
+  result = await invoke(root, { event: 'push' });
+  assert.equal(result.plan.modules.length, 3);
+  process.env.GITHUB_EVENT_NAME = 'pull_request';
+  process.env.GITHUB_REF = 'refs/pull/1/merge';
+  const previousBaseRef = process.env.GITHUB_BASE_REF;
+  t.after(() =>
+    previousBaseRef === undefined
+      ? delete process.env.GITHUB_BASE_REF
+      : (process.env.GITHUB_BASE_REF = previousBaseRef),
+  );
+  process.env.GITHUB_BASE_REF = 'develop';
+  writeFileSync(
+    eventPath,
+    JSON.stringify({
+      repository: repoInfo,
+      pull_request: {
+        base: { ref: 'develop', sha: base, repo: repoInfo },
+        head: { repo: repoInfo },
+        merge_commit_sha: revision,
+      },
+    }),
+  );
+  result = await invoke(root, { event: 'pr' });
+  assert.deepEqual(
+    result.plan.modules.map((m) => m.id),
+    ['orders'],
+  );
+});
+
+test('cross-type dependencies share scheduler and cross-domain exclusive resources reject before execution', async (t) => {
+  const root = await fixture(t, { components: 'quality,policy' });
+  edit(root, 'test-policy', (p) => {
+    p.maxParallel = 1;
+    p.checks.push(
+      {
+        id: 'compile',
+        type: 'static',
+        weight: 'light',
+        command: ['node', '-e', 'process.exit(0)'],
+        timeoutMs: 5000,
+      },
+      {
+        id: 'probe',
+        type: 'dynamic',
+        weight: 'light',
+        command: ['node', '-e', 'console.log(JSON.stringify({passed:1,failed:0,skipped:0}))'],
+        timeoutMs: 5000,
+        dependsOn: ['compile'],
+        reason: 'probe requires compilation',
+      },
+    );
+  });
+  edit(root, 'gates', (p) => (p.gates.develop.checks = ['compile', 'probe']));
+  repo(root, 'develop');
+  const result = await invoke(root);
+  assert.equal(result.static[0].status, 'passed');
+  assert.equal(result.dynamic[0].status, 'passed');
+  edit(root, 'test-policy', (p) =>
+    Object.assign(p.checks[0], { execution: 'exclusive', exclusiveResource: 'fixture-db', reason: 'uses db' }),
+  );
+  edit(root, 'quality', (p) =>
+    Object.assign(p.modules[0].tasks[0], {
+      execution: 'exclusive',
+      exclusiveResource: 'fixture-db',
+      reason: 'uses db',
+    }),
+  );
+  commit(root);
+  const conflict = await invoke(root);
+  assert.match(conflict.error, /shared by custom checks and module tests/);
+});
+
+test('standard includes mixed-weight modules while light defers them without partial receipts', async (t) => {
+  const root = await fixture(t, { components: 'quality,policy', testMode: 'standard' });
+  edit(root, 'test-policy', (p) => (p.lightTaskIds = ['unit']));
+  let preview = await plan(root, 'develop');
+  assert.equal(preview.plan.scope, 'affected');
+  assert.deepEqual(preview.plan.modules.find((m) => m.id === 'stock').tasks, ['unit', 'contract']);
+  await run(root, 'upgrade', { testMode: 'light' });
+  preview = await plan(root, 'develop');
+  assert.deepEqual(preview.plan.deferred, ['stock']);
+  assert.ok(!preview.plan.modules.some((m) => m.id === 'stock'));
+  repo(root, 'develop');
+  const outcome = await invoke(root);
+  assert.equal(outcome.ok, true, JSON.stringify(outcome));
+  assert.ok(!outcome.quality.receipts.some((receipt) => receipt.module === 'stock'));
 });

@@ -241,8 +241,7 @@ async function install(root, action, options) {
   const entries = planTemplates(components, pool, example, github);
   let policy = previous?.policy;
   if (components.includes('policy')) {
-    if (!components.includes('quality') || !components.includes('architecture'))
-      throw new Error('Select quality and architecture with policy');
+    if (!components.includes('quality')) throw new Error('Select quality with policy');
     const { selectPolicy } = await import('../policy/selection.mjs');
     policy = await selectPolicy(options, policy);
     for (const [name, data] of Object.entries(policy.files)) {
@@ -338,11 +337,7 @@ function disable(root, options) {
   const state = loadState(root);
   if (!state) throw new Error('Delivery is not initialized');
   const disabled = options.components === undefined ? state.components : selections(options.components);
-  if (
-    state.components.includes('policy') &&
-    !disabled.includes('policy') &&
-    disabled.some((name) => ['quality', 'architecture'].includes(name))
-  )
+  if (state.components.includes('policy') && !disabled.includes('policy') && disabled.includes('quality'))
     throw new Error('Disable policy with its required components');
   const files = { ...state.files };
   const writes = [];

@@ -254,3 +254,133 @@ test('assigned host is re-resolved and cannot override capabilities or health', 
   assert.throws(() => createPool(root, { assignedHost: { id: 'absent' } }), /absent/);
   assert.throws(() => createPool(setup(t), { assignedHost: { id: 'local' } }), /Cannot read pool config/);
 });
+
+test('DAG runs unrelated tasks and blocks only failed descendants', async () => {
+  const { runTasks } = await import('../../src/parallel/index.mjs');
+  const calls = [],
+    callbacks = [];
+  const tasks = [
+    { id: 'fail' },
+    { id: 'other' },
+    { id: 'child', dependsOn: ['fail'], reason: 'Needs its input' },
+    { id: 'other-child', dependsOn: ['other'], reason: 'Needs other input' },
+  ];
+  const results = await runTasks(
+    tasks,
+    async (item) => {
+      calls.push(item.id);
+      return { id: item.id, status: item.id === 'fail' ? 'failed' : 'passed', evidence: item.id };
+    },
+    {
+      limit: 2,
+      onResult: async (item) => {
+        await Promise.resolve();
+        callbacks.push(item.id);
+      },
+    },
+  );
+  assert.deepEqual(
+    results.map((r) => r.status),
+    ['failed', 'passed', 'blocked', 'passed'],
+  );
+  assert.equal(results[1].evidence, 'other');
+  assert.ok(!calls.includes('child'));
+  assert.deepEqual([...callbacks].sort(), tasks.map((x) => x.id).sort());
+});
+
+test('DAG rejects invalid dependencies, cycles and global locks', async () => {
+  const { validateTasks } = await import('../../src/parallel/index.mjs');
+  assert.throws(() => validateTasks([{ id: 'a' }, { id: 'a' }]), /Duplicate/);
+  assert.throws(() => validateTasks([{ id: 'a', dependsOn: ['b'], reason: 'required' }]), /dependency/);
+  assert.throws(
+    () =>
+      validateTasks([
+        { id: 'a', dependsOn: ['b'], reason: 'x' },
+        { id: 'b', dependsOn: ['a'], reason: 'x' },
+      ]),
+    /cycle/,
+  );
+  assert.throws(() => validateTasks([{ id: 'a', execution: 'exclusive', reason: 'x' }]), /resource/);
+  assert.throws(
+    () => validateTasks([{ id: 'a', execution: 'exclusive', exclusiveResource: 'global', reason: 'x' }]),
+    /resource/,
+  );
+  assert.throws(() => validateTasks([{ id: 'a' }, { id: 'b', dependsOn: ['a'] }]), /Reason/);
+});
+
+test('DAG resource locks permit unrelated work and cancellation closes pending items', async () => {
+  const { runTasks } = await import('../../src/parallel/index.mjs');
+  const gate = deferred(),
+    started = deferred(),
+    other = deferred();
+  const controller = new AbortController();
+  const calls = [];
+  const tasks = [
+    { id: 'first', execution: 'exclusive', exclusiveResource: 'database', reason: 'shared schema' },
+    { id: 'second', execution: 'exclusive', exclusiveResource: 'database', reason: 'shared schema' },
+    { id: 'other' },
+  ];
+  const running = runTasks(
+    tasks,
+    async ({ id }) => {
+      calls.push(id);
+      if (id === 'first') {
+        started.resolve();
+        await gate.promise;
+      }
+      if (id === 'other') other.resolve();
+      return { id, status: 'passed' };
+    },
+    { signal: controller.signal, limit: 3 },
+  );
+  await started.promise;
+  await other.promise;
+  controller.abort();
+  gate.resolve();
+  const result = await running;
+  assert.deepEqual(
+    result.map((x) => x.status),
+    ['passed', 'cancelled', 'passed'],
+  );
+  assert.ok(!calls.includes('second'));
+});
+
+test('pool exclusive resources serialize across modules but leave other resources runnable', async (t) => {
+  const pool = createPool(
+    setup(t, {
+      version: 1,
+      mode: 'shared',
+      hosts: [
+        host('one', 'orders', {
+          modules: ['orders', 'stock', 'client'],
+          slots: 3,
+          resources: { cpu: 3, memoryMb: 100, db: 0, diskMb: 100 },
+        }),
+      ],
+    }),
+  );
+  const gate = deferred(),
+    entered = deferred(),
+    other = deferred();
+  let second = false;
+  const first = pool.schedule(task('orders', { exclusiveResource: 'database' }), async () => {
+    entered.resolve();
+    await gate.promise;
+  });
+  await entered.promise;
+  const blocked = pool.schedule(task('stock', { exclusiveResource: 'database' }), () => {
+    second = true;
+  });
+  const independent = pool.schedule(task('client', { exclusiveResource: 'cache' }), () => {
+    other.resolve();
+  });
+  await other.promise;
+  assert.equal(second, false);
+  gate.resolve();
+  await Promise.all([first, blocked, independent]);
+  assert.equal(second, true);
+  await assert.rejects(
+    pool.schedule(task('orders', { exclusiveResource: 'global' }), () => true),
+    /Global/,
+  );
+});

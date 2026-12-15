@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { availableParallelism } from 'node:os';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const testRoot = join(root, 'tests');
@@ -56,7 +57,20 @@ const selected = actual.filter((file) => {
   return !gate || GATES[gate].runsOn(process.platform);
 });
 if (selected.length !== actual.length) console.log(`[tests] ${actual.length - selected.length} platform-routed file(s) are not for ${process.platform}`);
-const result = spawnSync(process.execPath, ['--test', '--test-concurrency=1', ...selected.map((file) => join('tests', file))], {
+const cpus = availableParallelism();
+const requested = process.env.KIT_TEST_CONCURRENCY;
+if (requested !== undefined && (!/^[1-9][0-9]*$/u.test(requested) || Number(requested) > 256)) {
+  console.error('[tests] KIT_TEST_CONCURRENCY must be an integer from 1 to 256');
+  process.exit(1);
+}
+const concurrency = requested === undefined ? Math.min(cpus, 4) : Number(requested);
+if (cpus > 1 && concurrency === 1 && !process.env.KIT_TEST_SERIAL_REASON?.trim()) {
+  console.error('[tests] KIT_TEST_SERIAL_REASON is required when serializing the suite on a multi-CPU host');
+  process.exit(1);
+}
+if (concurrency === 1 && cpus > 1) console.log(`[tests] serial execution reason: ${process.env.KIT_TEST_SERIAL_REASON.trim()}`);
+console.log(`[tests] file concurrency: ${concurrency} (available CPUs: ${cpus})`);
+const result = spawnSync(process.execPath, ['--test', `--test-concurrency=${concurrency}`, ...selected.map((file) => join('tests', file))], {
   cwd: root,
   stdio: 'inherit',
 });

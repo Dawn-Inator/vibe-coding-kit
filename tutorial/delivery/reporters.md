@@ -38,3 +38,17 @@ timeout and process lifecycle. Playwright's flaky count is treated as failed;
 skips remain visible and block passing even if the underlying runner exits zero.
 These adapters are not substitutes for integration environment, coverage,
 security or toolchain equivalence checks.
+
+When a trusted scheduler explicitly sets `KIT_DELIVERY_WORKERS=1`, the Node
+adapter passes `--test-concurrency=1`, Vitest passes `--maxWorkers=1` and
+`--minWorkers=1`, and Playwright passes `--workers=1`. Conflicting worker flags
+are rejected rather than silently overriding the scheduler. With the variable
+absent, existing runner behavior is unchanged. Only the value `1` is supported.
+Pytest core runs serially; plugin/configured parallelism is not constrained by
+this switch, so configure those plugins separately and review project settings.
+`KIT_DELIVERY_WORKERS` is a process-level limit, not isolation of fixed ports,
+shared databases or other external resources.
+
+For file-level shards, see the exact `shardFiles`, `shardCount` and `{files}`
+recipe in [the architecture tutorial](architecture.md). The adapter runs once
+for each file shard; the quality runner aggregates and validates its evidence.

@@ -107,3 +107,5 @@ permission and does not verify a release candidate. Projects must keep their own
 admission checks and special candidate rules.
 
 The optional local module acceptance example is described in the [delivery quickstart](tutorial/delivery/quickstart.md).
+
+Kit's own `npm test` runs test files with CPU-aware concurrency capped at four by default. Set `KIT_TEST_CONCURRENCY` to a positive integer (maximum 256) to override it. On a multi-CPU host, a full-suite override of `1` requires a nonempty `KIT_TEST_SERIAL_REASON`. See [test parallelism guidance](guidance/test-parallelism.md). The optional delivery policy requires quality for development, defaults to affected dynamic checks, and makes architecture optional in development but mandatory for formal releases; file sharding is opt-in.

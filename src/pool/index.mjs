@@ -1,10 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { spawn } from 'node:child_process';
 
 const ID = /^[a-z][a-z0-9-]{0,62}$/;
 const KEYS = ['cpu', 'memoryMb', 'db', 'diskMb'];
 const pools = new Map();
+const localSlots = Math.max(
+  1,
+  Math.min(4, (typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length) || 1),
+);
 const local = {
   version: 1,
   mode: 'shared',
@@ -13,8 +18,8 @@ const local = {
       id: 'local',
       environment: 'local',
       capabilities: ['node'],
-      slots: 2,
-      resources: { cpu: 2, memoryMb: 8192, db: 0, diskMb: 10240 },
+      slots: localSlots,
+      resources: { cpu: localSlots, memoryMb: 8192, db: 0, diskMb: 10240 },
       projects: ['*'],
       modules: ['*'],
     },
@@ -130,6 +135,10 @@ function readConfig(root, requested, requireConfigured = false) {
 function requestData(request) {
   if (!request || typeof request !== 'object') throw new Error('Invalid request');
   for (const key of ['project', 'module', 'task', 'runId']) id(request[key], key);
+  if (request.exclusiveResource !== undefined) {
+    id(request.exclusiveResource, 'exclusive resource');
+    if (request.exclusiveResource === 'global') throw new Error('Global exclusive resource is not permitted');
+  }
   const requires =
     request.requires === undefined || request.requires.length === 0 ? [] : names(request.requires, 'requirements');
   return { ...request, requires, resources: resource(request.resources, 'request', { cpu: 1 }) };
@@ -169,6 +178,11 @@ function usage(state, host) {
 }
 function available(state, host, req) {
   const u = usage(state, host);
+  if (
+    req.exclusiveResource &&
+    [...state.active.values()].some((x) => x.request.exclusiveResource === req.exclusiveResource)
+  )
+    return false;
   const physical = [...state.active.values()].filter((x) => x.host.physicalHost === host.physicalHost);
   return (
     u.slots < host.slots &&

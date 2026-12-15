@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { parsePytest, parseVitest, parsePlaywright } from './parsers.mjs';
+import { workerArgs } from './workers.mjs';
 
 const MAX_BYTES = 4 * 1024 * 1024;
 const adapters = {
@@ -40,12 +41,13 @@ async function main() {
     )
   )
     throw new Error('Reporter, output and config override flags are not permitted');
+  const workers = workerArgs(runner, args);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'delivery-reporter-'));
   const file = path.join(dir, 'report.json');
   try {
     const env = { ...process.env };
     if (runner === 'playwright') env.PLAYWRIGHT_JSON_OUTPUT_NAME = file;
-    const child = spawn(adapter.command, [...adapter.base, ...args, ...adapter.output(file)], {
+    const child = spawn(adapter.command, [...adapter.base, ...args, ...workers, ...adapter.output(file)], {
       cwd: process.cwd(),
       env,
       stdio: ['ignore', 'pipe', 'pipe'],

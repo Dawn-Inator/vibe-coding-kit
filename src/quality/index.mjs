@@ -7,6 +7,8 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { realpath } from 'node:fs/promises';
 import { createPool } from '../pool/index.mjs';
+import { validateTasks, runTasks } from '../parallel/index.mjs';
+import { availableParallelism, cpus } from 'node:os';
 
 const ID = /^[a-z][a-z0-9-]{0,62}$/;
 const hash = (value) => createHash('sha256').update(value).digest('hex');
@@ -88,9 +90,32 @@ export function validateModule(m) {
   if (!Array.isArray(m.inputs) || !m.inputs.length || !Array.isArray(m.tasks) || !m.tasks.length)
     throw new Error(`Module ${m.id} needs inputs and tasks`);
   m.inputs.forEach(relative);
+  validateTasks(m.tasks);
   const seen = new Set();
   for (const t of m.tasks) {
     id(t.id, 'task');
+    if (
+      t.resources?.cpu !== undefined &&
+      (typeof t.resources.cpu !== 'number' || !Number.isFinite(t.resources.cpu) || t.resources.cpu < 1)
+    )
+      throw new Error(`Invalid CPU request for ${t.id}`);
+    if (t.shardFiles !== undefined) {
+      if (
+        !Array.isArray(t.shardFiles) ||
+        !t.shardFiles.length ||
+        new Set(t.shardFiles).size !== t.shardFiles.length ||
+        t.command?.filter((x) => x === '{files}').length !== 1 ||
+        (t.shardCount !== undefined &&
+          (!Number.isInteger(t.shardCount) || t.shardCount < 1 || t.shardCount > 1024))
+      )
+        throw new Error(`Invalid shards for ${t.id}`);
+      for (const file of t.shardFiles) {
+        relative(file);
+        if (!m.inputs.some((input) => file === input || file.startsWith(input + '/')))
+          throw new Error(`Shard file outside inputs: ${file}`);
+      }
+    } else if (t.shardCount !== undefined || t.command?.includes('{files}'))
+      throw new Error(`Invalid shards for ${t.id}`);
     if (seen.has(t.id)) throw new Error(`Duplicate task ${t.id}`);
     seen.add(t.id);
     if (
@@ -137,7 +162,18 @@ async function digestInputs(root, m) {
       records.push(['command', arg, null]);
     }
   }
-  return hash(stable({ module: m, records }));
+  for (const t of m.tasks)
+    for (const file of t.shardFiles ?? []) {
+      const stat = await lstat(await safe(root, file));
+      if (!stat.isFile()) throw new Error(`Shard input is not a file: ${file}`);
+    }
+  return hash(
+    stable({
+      module: m,
+      records,
+      scheduler: hash(await readFile(new URL('../parallel/index.mjs', import.meta.url))),
+    }),
+  );
 }
 export async function listModules(root) {
   return (await config(await realpath(path.resolve(root)))).modules.map((m) => m.id);
@@ -248,6 +284,11 @@ async function execute(root, task, host, scratch, signal, inputs, restricted) {
       TEMP: scratch,
       TMP: scratch,
       KIT_DELIVERY_TASK_DIR: scratch,
+      KIT_DELIVERY_MAX_WORKERS: '1',
+      KIT_DELIVERY_WORKERS: '1',
+      VITEST_MAX_THREADS: '1',
+      VITEST_MIN_THREADS: '1',
+      UV_THREADPOOL_SIZE: '1',
     };
     let out = '';
     let err = '';
@@ -346,21 +387,36 @@ async function moduleRun(root, cfg, m, runId, revision, options, pool) {
     completed: 0,
     reused: 0,
     running: null,
+    runningTasks: [],
+    peakParallelism: 0,
     status: 'running',
     tasks: [],
   };
   let inputDigest = null;
-  async function update(event) {
-    state.lastEvent = event;
-    await atomic(root, `${base}/status.json`, state);
-    notify(options, {
-      ...event,
-      project: cfg.project,
-      runId,
-      module: m.id,
-      completed: state.completed,
-      total: state.total,
+  let progress = Promise.resolve();
+  let sequence = 0;
+  const active = new Map();
+  function update(event, mutate = () => {}) {
+    progress = progress.then(async () => {
+      mutate();
+      state.runningTasks = [...active.keys()].sort();
+      state.running = state.runningTasks[0] ?? null;
+      state.peakParallelism = Math.max(
+        state.peakParallelism,
+        [...active.values()].reduce((a, b) => a + b, 0),
+      );
+      state.lastEvent = { ...event, sequence: ++sequence };
+      await atomic(root, `${base}/status.json`, state);
+      notify(options, {
+        ...state.lastEvent,
+        project: cfg.project,
+        runId,
+        module: m.id,
+        completed: state.completed,
+        total: state.total,
+      });
     });
+    return progress;
   }
   const controller = new AbortController();
   const externalAbort = () => controller.abort();
@@ -394,7 +450,10 @@ async function moduleRun(root, cfg, m, runId, revision, options, pool) {
       } catch (e) {
         if (e.code !== 'ENOENT') throw e;
       }
-      if (previous && (previous.project !== cfg.project || previous.module !== m.id))
+      if (
+        previous &&
+        (previous.project !== cfg.project || previous.module !== m.id || previous.runId !== options.retry)
+      )
         throw new Error('Retry receipt does not match module');
       if (!previous && !options.retryOptional) throw new Error('Retry receipt not found for module');
     }
@@ -407,73 +466,82 @@ async function moduleRun(root, cfg, m, runId, revision, options, pool) {
       m.reuse.environment.length > 0;
     const environmentDigest = await currentEnvironmentDigest(m);
     state.environmentDigest = environmentDigest;
-    for (const task of m.tasks) {
-      const key = receiptTaskKey(cfg.project, m.id, inputDigest, task, environmentDigest);
-      const restricted = canRestrict(root, m, task, reuseSafe);
-      const old =
-        restricted &&
-        ['passed', 'failed'].includes(previous?.status) &&
-        previous?.inputDigest === inputDigest &&
-        !previous?.reason &&
-        previous?.tasks?.find(
-          (t) =>
-            t.id === task.id &&
-            t.status === 'passed' &&
-            t.dependencyClosureVerified === true &&
-            t.key === key &&
-            t.counts?.passed > 0 &&
-            t.counts?.failed === 0 &&
-            t.counts?.skipped === 0,
-        );
-      if (controller.signal.aborted) {
-        state.tasks.push({ id: task.id, key, status: 'cancelled', reason: 'Cancelled before execution' });
-        state.completed++;
-        await update({ type: 'task-cancelled', task: task.id });
-        continue;
-      }
-      if (old) {
-        state.tasks.push({
-          ...old,
-          key,
-          reusedFrom: { runId: previous.runId, revision: previous.revision, task: task.id },
-          reuseReason: 'Explicitly safe; matching input, task, trust, runtime and environment digests',
-        });
-        state.completed++;
-        state.reused++;
-        await update({ type: 'task-reused', task: task.id });
-        continue;
-      }
-      state.running = task.id;
-      await update({ type: 'queued', task: task.id });
-      const scratchRel = `${base}/tasks/${task.id}`;
+    const retryableBaseline =
+      previous &&
+      ['passed', 'failed', 'blocked'].includes(previous.status) &&
+      previous.inputDigest === inputDigest &&
+      previous.environmentDigest === environmentDigest &&
+      !previous.reason &&
+      Array.isArray(previous.tasks) &&
+      previous.tasks.length === m.tasks.length &&
+      m.tasks.every((task) => previous.tasks.filter((result) => result.id === task.id).length === 1) &&
+      (previous.status !== 'blocked' ||
+        (previous.tasks.some((result) => result.status === 'blocked') &&
+          previous.tasks
+            .filter((result) => result.status === 'blocked')
+            .every((result) => {
+              const task = m.tasks.find((item) => item.id === result.id);
+              return (task?.dependsOn ?? []).some(
+                (dep) =>
+                  result.reason === `Dependency ${dep} did not pass` &&
+                  previous.tasks.some((item) => item.id === dep && item.status !== 'passed'),
+              );
+            })));
+    const cpuCap = Math.max(
+      1,
+      typeof availableParallelism === 'function' ? availableParallelism() : cpus().length,
+    );
+    const keyFor = (task) => receiptTaskKey(cfg.project, m.id, inputDigest, task, environmentDigest);
+    const runOne = async (task, command, suffix, restricted) => {
+      const queuedAt = new Date().toISOString();
+      const scratchRel = `${base}/tasks/${task.id}${suffix ? `/${suffix}` : ''}`;
       await directory(root, scratchRel);
+      await update({ type: 'queued', task: task.id, shard: suffix || undefined });
       let result;
       try {
         result = await pool.schedule(
           {
             project: cfg.project,
             module: m.id,
-            task: task.id,
+            task: suffix ? `s-${hash(`${task.id}/${suffix}`).slice(0, 24)}` : task.id,
             requires: task.requires,
             runId,
             signal: controller.signal,
-            resources: task.resources,
+            resources: { ...task.resources, cpu: task.resources?.cpu ?? 1 },
+            exclusiveResource: task.exclusiveResource,
           },
           async (host) => {
-            await update({ type: 'task-started', task: task.id, host: host?.id });
-            return execute(root, task, host, path.join(root, scratchRel), controller.signal, m.inputs, restricted);
+            const scheduledAt = new Date().toISOString();
+            await update({ type: 'task-started', task: task.id, shard: suffix || undefined, host: host?.id }, () =>
+              active.set(task.id, (active.get(task.id) ?? 0) + 1),
+            );
+            try {
+              const output = await execute(
+                root,
+                { ...task, command },
+                host,
+                path.join(root, scratchRel),
+                controller.signal,
+                m.inputs,
+                restricted,
+              );
+              return {
+                ...output,
+                queuedAt,
+                scheduledAt,
+                queueMs: Math.max(0, Date.parse(scheduledAt) - Date.parse(queuedAt)),
+                durationMs: Math.max(0, Date.parse(output.finishedAt) - Date.parse(output.startedAt)),
+              };
+            } finally {
+              await update({ type: 'execution-finished', task: task.id, shard: suffix || undefined }, () => {
+                const count = (active.get(task.id) ?? 1) - 1;
+                if (count) active.set(task.id, count);
+                else active.delete(task.id);
+              });
+            }
           },
           (reason) => {
-            notify(options, {
-              type: 'waiting',
-              project: cfg.project,
-              runId,
-              module: m.id,
-              task: task.id,
-              reason,
-              completed: state.completed,
-              total: state.total,
-            });
+            void update({ type: 'waiting', task: task.id, reason }).catch(() => {});
           },
         );
       } catch (e) {
@@ -482,6 +550,8 @@ async function moduleRun(root, cfg, m, runId, revision, options, pool) {
           status: controller.signal.aborted ? 'cancelled' : 'blocked',
           reason: String(e?.message ?? e),
           counts: null,
+          queuedAt,
+          finishedAt: new Date().toISOString(),
         };
       }
       const { stdout, stderr, ...summary } = result;
@@ -490,11 +560,103 @@ async function moduleRun(root, cfg, m, runId, revision, options, pool) {
         await atomic(root, `${scratchRel}/log.json`, { stdout: stdout ?? '', stderr: stderr ?? '' }, true);
         summary.log = `${scratchRel}/log.json`;
       }
-      state.tasks.push({ ...summary, key });
-      state.completed++;
-      state.running = null;
-      await update({ type: 'task-finished', task: task.id, status: result.status });
-    }
+      return summary;
+    };
+    const executeTask = async (task) => {
+      const key = keyFor(task);
+      const taskQueuedAt = new Date().toISOString();
+      const restricted = !task.shardFiles && canRestrict(root, m, task, reuseSafe);
+      const old =
+        restricted &&
+        retryableBaseline &&
+        previous.tasks.find(
+          (t) =>
+            t.id === task.id &&
+            t.status === 'passed' &&
+            t.dependencyClosureVerified === true &&
+            t.key === key &&
+            Number.isSafeInteger(t.counts?.passed) &&
+            t.counts.passed > 0 &&
+            t.counts?.failed === 0 &&
+            t.counts?.skipped === 0,
+        );
+      if (controller.signal.aborted)
+        return { id: task.id, key, status: 'cancelled', reason: 'Cancelled before execution' };
+      if (old)
+        return {
+          ...old,
+          key,
+          reusedFrom: { runId: previous.runId, revision: previous.revision, task: task.id },
+          reuseReason: 'Matching restricted evidence',
+        };
+      if (!task.shardFiles) return { ...(await runOne(task, task.command, '', restricted)), id: task.id, key };
+      const count = Math.min(task.shardFiles.length, task.shardCount ?? cpuCap, cpuCap);
+      const groups = Array.from({ length: count }, () => []);
+      task.shardFiles.forEach((file, index) => groups[index % count].push(file));
+      const settled = await Promise.allSettled(
+        groups.map((files, index) =>
+          runOne(
+            task,
+            task.command.flatMap((arg) => (arg === '{files}' ? files : [arg])),
+            `shard-${index + 1}`,
+            false,
+          ),
+        ),
+      );
+      const shards = settled.map((result, index) =>
+        result.status === 'fulfilled'
+          ? result.value
+          : {
+              id: task.id,
+              shard: `shard-${index + 1}`,
+              status: 'infra',
+              reason: String(result.reason?.message ?? result.reason),
+              counts: null,
+            },
+      );
+      const status =
+        ['cancelled', 'infra', 'blocked', 'failed', 'incomplete'].find((s) =>
+          shards.some((shard) => shard.status === s),
+        ) ?? 'passed';
+      const counts = shards.every((shard) => shard.counts)
+        ? Object.fromEntries(
+            ['passed', 'failed', 'skipped'].map((k) => [k, shards.reduce((n, shard) => n + shard.counts[k], 0)]),
+          )
+        : null;
+      const finishedAt = new Date().toISOString();
+      return {
+        id: task.id,
+        key,
+        status,
+        counts,
+        shards,
+        queuedAt: taskQueuedAt,
+        finishedAt,
+        queueMs: shards.some((s) => s.queueMs !== undefined)
+          ? Math.min(...shards.filter((s) => s.queueMs !== undefined).map((s) => s.queueMs))
+          : null,
+        durationMs: Math.max(0, Date.parse(finishedAt) - Date.parse(taskQueuedAt)),
+        dependencyClosureVerified: false,
+      };
+    };
+    const ordered = await runTasks(m.tasks, executeTask, {
+      signal: controller.signal,
+      limit: m.tasks.length,
+      onResult: async (task, result) => {
+        const normalized = { queueMs: null, durationMs: 0, ...result, id: task.id, key: keyFor(task) };
+        await update({ type: 'task-finished', task: task.id, status: normalized.status }, () => {
+          state.tasks.push(normalized);
+          state.tasks.sort(
+            (a, b) => m.tasks.findIndex((t) => t.id === a.id) - m.tasks.findIndex((t) => t.id === b.id),
+          );
+          state.completed = state.tasks.length;
+          if (normalized.reusedFrom) state.reused++;
+        });
+      },
+    });
+    // The scheduler includes blocked/cancelled tasks in its ordered result.
+    if (ordered.length !== m.tasks.length || state.tasks.length !== m.tasks.length)
+      throw new Error('Scheduler returned incomplete task results');
     state.dependencyClosureVerified =
       state.tasks.length === m.tasks.length &&
       state.tasks.every((task) => task.dependencyClosureVerified === true);
@@ -515,7 +677,9 @@ async function moduleRun(root, cfg, m, runId, revision, options, pool) {
     clearInterval(poll);
     options.signal?.removeEventListener('abort', externalAbort);
   }
+  await progress;
   state.finishedAt = new Date().toISOString();
+  state.durationMs = Math.max(0, Date.parse(state.finishedAt) - Date.parse(startedAt));
   state.inputDigest = inputDigest;
   const receipt = { ...state };
   delete receipt.running;

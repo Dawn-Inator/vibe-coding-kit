@@ -47,6 +47,7 @@
 | [07-adopting-in-a-new-project](07-adopting-in-a-new-project/) | 分阶段落地 checklist、按模块的复用清单表、可直接复制的初始文件模板 | **准备在一个全新项目里落地这套方法论时,从这个模块开始看** |
 | [分支与测试准入策略](delivery/policy.md) | 静态检查、动态测试、分支预设、事件接线与阶段证据 | 决定什么时间运行哪些检查，以及失败阻断哪个阶段时 |
 | [自动化测试架构规范](../guidance/test-architecture.md) · [接入与审计](delivery/architecture.md) | 目录、所有权、任务登记、独立验收与防腐检查 | 新项目建测试体系或既有项目新增模块时 |
+| [测试并行与隔离](../guidance/test-parallelism.md) | 默认并行、依赖和资源声明、分片及失败恢复 | 缩短动态测试等待并防止共享状态污染时 |
 | [08-test-architecture-governance](08-test-architecture-governance/) | 测试 L0-L3 四层模型、测试架构腐烂的坑点目录、防止"测一次修一次"串行链路的方法 | 测试/门禁开始变多、或者发布链路每跑一轮只暴露一个新问题时——**新项目在搭发布链路之前就该读** |
 
 ## 怎么用这份说明书

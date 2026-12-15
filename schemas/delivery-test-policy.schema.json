@@ -3,7 +3,13 @@
   "title": "Test events, task weight and custom checks",
   "type": "object",
   "additionalProperties": false,
-  "required": ["version", "events", "lightTaskIds", "checks", "smoke"],
+  "required": [
+    "version",
+    "events",
+    "lightTaskIds",
+    "checks",
+    "smoke"
+  ],
   "properties": {
     "version": {
       "const": 1
@@ -13,7 +19,12 @@
       "uniqueItems": true,
       "minItems": 1,
       "items": {
-        "enum": ["manual", "pre-commit", "push", "pr"]
+        "enum": [
+          "manual",
+          "pre-commit",
+          "push",
+          "pr"
+        ]
       }
     },
     "lightTaskIds": {
@@ -39,6 +50,11 @@
       "items": {
         "$ref": "#/$defs/id"
       }
+    },
+    "maxParallel": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 32
     }
   },
   "$defs": {
@@ -49,16 +65,28 @@
     "check": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "type", "weight", "command", "timeoutMs"],
+      "required": [
+        "id",
+        "type",
+        "weight",
+        "command",
+        "timeoutMs"
+      ],
       "properties": {
         "id": {
           "$ref": "#/$defs/id"
         },
         "type": {
-          "enum": ["static", "dynamic"]
+          "enum": [
+            "static",
+            "dynamic"
+          ]
         },
         "weight": {
-          "enum": ["light", "heavy"]
+          "enum": [
+            "light",
+            "heavy"
+          ]
         },
         "command": {
           "type": "array",
@@ -72,6 +100,26 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 3600000
+        },
+        "dependsOn": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "execution": {
+          "enum": [
+            "parallel",
+            "exclusive"
+          ]
+        },
+        "exclusiveResource": {
+          "$ref": "#/$defs/id"
+        },
+        "reason": {
+          "type": "string",
+          "pattern": "\\S"
         }
       }
     }

@@ -40,8 +40,9 @@ export async function selectPolicy(options, previous) {
   }
   if (trigger !== 'manual') tests.events.push(...(trigger === 'mixed' ? ['pre-commit', 'push', 'pr'] : [trigger]));
   if (testMode === 'light') {
-    gates.gates.feedback.scope = 'none';
-    gates.gates.landing.scope = 'none';
+    gates.gates.feedback.scope = 'affected-light';
+    gates.gates.landing.scope = 'affected-light';
+    gates.gates.develop.scope = 'affected-light';
   } else if (testMode === 'strict') {
     gates.gates.feedback.scope = 'affected';
     gates.gates.landing.scope = 'affected';

@@ -199,3 +199,20 @@ test('GitHub opt-in installs no workflow for unrelated components', async (t) =>
   assert.equal(existsSync(join(root, '.github/workflows/kit-module.yml')), false);
   assert.equal(existsSync(join(root, '.github/workflows/kit-build.yml')), false);
 });
+
+test('policy requires quality but architecture stays optional and independently removable', async (t) => {
+  const root = fixture(t);
+  const installed = await run(root, 'init', {
+    components: 'quality,policy',
+    testMode: 'light',
+    trigger: 'manual',
+  });
+  assert.equal(installed.ok, true);
+  assert.equal(existsSync(join(root, 'engineering/testing/registry/suites.json')), false);
+  assert.equal(existsSync(join(root, '.vibe-coding/delivery/triggers/pre-commit.mjs')), false);
+  await run(root, 'upgrade', { components: 'quality,policy,architecture' });
+  const result = await run(root, 'disable', { components: 'architecture' });
+  assert.equal(result.ok, true);
+  assert.ok(result.components.includes('policy'));
+  await assert.rejects(run(root, 'disable', { components: 'quality' }), /Disable policy/);
+});

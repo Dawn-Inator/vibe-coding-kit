@@ -218,3 +218,69 @@ test('a registered package can publish a narrow input to two consumers without e
   change(root, registry, (r) => (r.modules.at(-1).publicInputs = ['packages/pricing']));
   await expectFinding(root, 'invalid-configuration');
 });
+
+test('shards must exactly match the registered suite and preserve input coverage', async (t) => {
+  const root = await fixture(t, 'quality,architecture');
+  const file = 'orders/tests/unit/another.test.mjs';
+  write(root, file, "import assert from 'node:assert/strict'; assert.ok(true);");
+  change(root, registry, (r) => r.modules[0].suites[0].files.push(file));
+  change(root, quality, (q) => {
+    const task = q.modules[0].tasks[0];
+    task.command = ['node', '.vibe-coding/kit/src/quality/counts-adapter.mjs', 'node-test', '{files}'];
+    task.shardFiles = ['orders/check.mjs', file];
+    task.shardCount = 2;
+  });
+  const good = await check(root);
+  assert.equal(good.ok, true, JSON.stringify(good));
+  change(root, quality, (q) => {
+    q.modules[0].tasks[0].shardFiles = ['orders/check.mjs'];
+  });
+  await expectFinding(root, 'shard-mismatch');
+});
+
+test('serial commands and fixed listeners generate advisory warnings', async (t) => {
+  const root = await fixture(t, 'quality,architecture');
+  change(root, quality, (q) => q.modules[0].tasks[0].command.push('--test-concurrency=1'));
+  write(root, 'orders/check.mjs', 'const server = {}; server.listen(3000);');
+  let result = await check(root);
+  assert.ok(result.warnings.some((w) => w.code === 'serial-execution'));
+  assert.ok(result.warnings.some((w) => w.code === 'fixed-listener'));
+  change(root, quality, (q) => {
+    q.modules[0].tasks[0].reason = 'Fixed fixture requires exclusive execution';
+  });
+  result = await check(root);
+  assert.ok(!result.warnings.some((w) => w.code === 'serial-execution'));
+});
+
+test('serial shards and release execution limits are advisory and justified flags are acknowledged', async (t) => {
+  const root = await fixture(t);
+  const file = 'orders/tests/unit/another.test.mjs';
+  write(root, file, "import assert from 'node:assert/strict'; assert.ok(true);");
+  change(root, registry, (r) => r.modules[0].suites[0].files.push(file));
+  change(root, quality, (q) => {
+    const task = q.modules[0].tasks[0];
+    task.command = ['node', '.vibe-coding/kit/src/quality/counts-adapter.mjs', 'node-test', '{files}'];
+    task.shardFiles = ['orders/check.mjs', file];
+    task.shardCount = 1;
+  });
+  change(root, release, (r) => {
+    r.maxParallel = 1;
+    r.integrations[0].command.push('--workers=1');
+  });
+  let result = await check(root);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.ok(result.warnings.some((w) => w.code === 'serial-shards' && w.path === 'quality/orders/unit'));
+  assert.ok(result.warnings.some((w) => w.code === 'serial-release'));
+  assert.ok(result.warnings.some((w) => w.code === 'serial-execution' && w.path === 'release/contract'));
+  change(root, quality, (q) => {
+    q.modules[0].tasks[0].reason = 'Files use a shared fixture';
+  });
+  change(root, release, (r) => {
+    r.integrations[0].reason = 'Scenario uses an exclusive fixture';
+  });
+  result = await check(root);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.ok(!result.warnings.some((w) => w.code === 'serial-shards'));
+  assert.ok(!result.warnings.some((w) => w.code === 'serial-execution' && w.path === 'release/contract'));
+  assert.ok(result.warnings.some((w) => w.code === 'serial-release'));
+});

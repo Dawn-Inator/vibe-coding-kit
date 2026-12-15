@@ -29,3 +29,22 @@ test('Playwright flaky cases fail and skipped cases remain visible', () => {
   );
   assert.throws(() => parsePlaywright(JSON.stringify({ stats: { expected: 4, unexpected: 0, skipped: 0 } })));
 });
+
+test('scheduler worker contract bounds supported adapters and rejects overrides', async () => {
+  const { workerArgs } = await import('../../src/reporters/workers.mjs');
+  const env = { KIT_DELIVERY_WORKERS: '1' };
+  assert.deepEqual(workerArgs('node', [], env), ['--test-concurrency=1']);
+  assert.deepEqual(workerArgs('vitest', [], env), ['--maxWorkers=1', '--minWorkers=1']);
+  assert.deepEqual(workerArgs('playwright', [], env), ['--workers=1']);
+  assert.deepEqual(workerArgs('pytest', [], env), []);
+  assert.deepEqual(workerArgs('node', ['--test-concurrency=4'], {}), []);
+  for (const [runner, flag] of [
+    ['node', '--test-concurrency=4'],
+    ['vitest', '--maxWorkers=4'],
+    ['playwright', '--workers=4'],
+    ['pytest', '-n4'],
+  ]) {
+    assert.throws(() => workerArgs(runner, [flag], env));
+  }
+  assert.throws(() => workerArgs('node', [], { KIT_DELIVERY_WORKERS: '2' }));
+});

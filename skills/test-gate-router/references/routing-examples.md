@@ -30,11 +30,11 @@ Once the selector exists, make it fail closed rather than quietly widen:
 
 Make your default, everyday commands selector-first (they consult the selector rather than always running the full suite), and reserve any "run everything" command for an explicit trigger — a developer literally asking for full/pre-release validation, or a rule in your own gate contract that requires it.
 
-For routine day-to-day work, keep checks local, focused, and serial by default. A routine "deploy to a dev environment" or "commit this" action should not silently imply a full cloud gate, a full end-to-end suite, device automation, or waking up a remote pool of test machines.
+For routine day-to-day work, keep dynamic tests for affected business modules focused and parallel by default, within local resource budgets. A routine "deploy to a dev environment" or "commit this" action should not silently imply a full cloud gate, a full end-to-end suite, device automation, or waking up a remote pool of test machines.
 
 ## Always add these when applicable — fill in for your project
 
-If your project has lightweight, fast, structural checks that should run whenever certain kinds of files change — for example, syncing generated skill/doc indexes, or checking for stray whitespace before a commit — list them here as an explicit checklist so they aren't forgotten. Example shape:
+If your project explicitly opts into lightweight, fast, structural checks for certain kinds of files — for example, syncing generated skill/doc indexes, or checking for stray whitespace before a commit — list them here as an explicit checklist so they aren't forgotten. Example shape:
 
 ```bash
 your-skill-sync-check      # run when a skill/agent-instruction source file changed
@@ -45,3 +45,5 @@ git diff --check           # catch whitespace errors before committing
 Keep pure knowledge edits to relevant sync, structure, reference, command-validity and diff checks. Do not add wording assertions or selector mappings merely for prose edits; classify command/permission/release changes by their behavior. Once relevant checks pass with no unresolved risk, repeat or expand only when effective inputs change, a check fails or a concrete new concern arises. Exact-SHA release evidence keeps its own binding requirements.
 
 Do not substitute a broad gate for the changed-surface selector described above. Serialize test runs only for real shared-resource, dependency or release-state contention.
+
+The independent architecture audit is optional and, when enabled, mandatory for formal release only. Pre-commit checks are explicit opt-in. Declare dependencies and resource locks with reasons; do not infer cross-process or physical-host exclusion from a process-local mutex. See `.vibe-coding/kit/guidance/test-parallelism.md`.

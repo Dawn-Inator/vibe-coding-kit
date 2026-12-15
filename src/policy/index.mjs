@@ -5,6 +5,7 @@ import { runQuality } from '../quality/index.mjs';
 import { execute, integrationResult, run as release } from '../release/index.mjs';
 import { digest, ensure, load, resolveGate } from './config.mjs';
 import { affectedPaths, checkout } from './checkout.mjs';
+import { runTasks } from '../parallel/index.mjs';
 
 const read = (root, file) => JSON.parse(readFileSync(target(root, file), 'utf8'));
 const gatePath = (path) => {
@@ -26,7 +27,10 @@ export async function inspectPolicy(root, components) {
       routes: config.branches.map((row) => ({
         ...row,
         ...config.gates[row.gate],
-        available: !config.gates[row.gate].release || !!config.release,
+        available:
+          (!config.gates[row.gate].release || !!config.release) &&
+          (!(config.gates[row.gate].release || config.gates[row.gate].architecture === true) ||
+            components.includes('architecture')),
       })),
     };
   } catch (e) {
@@ -37,24 +41,25 @@ export async function inspectPolicy(root, components) {
 function select(root, c, rule, base, revision) {
   let modules = c.quality.modules;
   let reason = rule.scope === 'all' ? 'all-required' : 'no-base';
-  const deferred = [];
-  if (rule.scope === 'none') return { modules: [], deferred, reason: 'static-only' };
-  if (base) {
-    ensure(
-      rule.scope.startsWith('affected') && rule.event === 'manual',
-      'Base is only allowed for manual affected scope',
-    );
-    const paths = affectedPaths(root, base, revision);
-    const owners = paths.map((path) =>
-      modules.filter((m) => m.inputs.some((input) => path === input || path.startsWith(input + '/'))),
-    );
-    if (owners.length && owners.every((group) => group.length)) {
-      const selected = new Set(owners.flat());
-      modules = modules.filter((m) => selected.has(m));
-      reason = 'declared-inputs';
-    } else reason = 'unknown-impact';
+  if (rule.scope === 'none') return { modules: [], deferred: [], reason: 'no-modules' };
+  if (base && rule.scope.startsWith('affected')) {
+    try {
+      const paths = affectedPaths(root, base, revision);
+      const owners = paths.map((path) =>
+        modules.filter((m) => m.inputs.some((input) => path === input || path.startsWith(input + '/'))),
+      );
+      if (owners.every((group) => group.length)) {
+        const selected = new Set(owners.flat());
+        modules = modules.filter((m) => selected.has(m));
+        reason = 'declared-inputs';
+      } else reason = 'unknown-impact';
+    } catch {
+      reason = 'unavailable-base';
+    }
   }
+  // Light mode defers a mixed module as a unit; a receipt must never cover a partial task list.
   const selected = [];
+  const deferred = [];
   for (const m of modules) {
     const weight = m.tasks.every((t) => c.tests.lightTaskIds.includes(t.id)) ? 'light' : 'heavy';
     if (rule.scope === 'affected-light' && weight === 'heavy') deferred.push(m.id);
@@ -68,18 +73,20 @@ function plan(root, c, options, state) {
   const branch = state?.branch ?? options.branch;
   const rule = resolveGate(c, branch, event, options.environment);
   ensure(!options.base || rule.scope !== 'none', 'Static checks do not take a base');
-  const scope = select(root, c, rule, options.base, state?.revision ?? options.revision);
+  ensure(!options.base || rule.scope.startsWith('affected'), 'Base is only allowed for affected scope');
+  const base = options.base ?? state?.base ?? null;
+  const scope = select(root, c, rule, base, state?.revision ?? options.revision);
   const checks = rule.checks.map((id) => c.checks.get(id));
   const describe = (type) => checks.filter((x) => x.type === type).map(({ id, weight }) => ({ id, weight }));
   return {
     project: c.quality.project,
     revision: state?.revision ?? options.revision ?? null,
-    base: options.base ?? null,
+    base,
     ...rule,
     ...scope,
     policyDigest: c.policyDigest,
     kitDigest: c.kitDigest,
-    static: [{ id: 'architecture', weight: 'light' }, ...describe('static')],
+    static: [...(rule.architecture ? [{ id: 'architecture', weight: 'light' }] : []), ...describe('static')],
     dynamic: [
       ...describe('dynamic').map((item) => ({ ...item, source: 'check' })),
       ...scope.modules.map(({ id, weight }) => ({ id, weight, source: 'module' })),
@@ -92,15 +99,17 @@ function plan(root, c, options, state) {
 }
 
 async function custom(root, c, names, payload) {
-  const outcomes = [];
-  for (const name of names) {
-    const item = c.checks.get(name);
-    const r = await execute(item.command, root, payload, item.timeoutMs, true);
-    const ok =
-      item.type === 'static' ? r.code === 0 && !r.timedOut : integrationResult(item, r).status === 'passed';
-    outcomes.push({ id: name, ok, exitCode: r.code ?? null, timedOut: r.timedOut });
-  }
-  return outcomes;
+  const items = names.map((name) => c.checks.get(name));
+  return runTasks(
+    items,
+    async (item) => {
+      const r = await execute(item.command, root, payload, item.timeoutMs, true);
+      const ok =
+        item.type === 'static' ? r.code === 0 && !r.timedOut : integrationResult(item, r).status === 'passed';
+      return { id: item.id, status: ok ? 'passed' : 'failed', ok, exitCode: r.code ?? null, timedOut: r.timedOut };
+    },
+    { limit: c.tests.maxParallel },
+  );
 }
 
 async function unchanged(root, components, c, state, event) {
@@ -118,29 +127,45 @@ async function evaluate(root, c, components, options) {
   ensure(p.release || (!reuse && !options.artifact), 'Only a release gate accepts existing evidence or artifacts');
   ensure(!p.artifactRequired || options.artifact, 'This environment requires --artifact');
   const result = { ok: false, admitted: false, plan: p };
-  result.architecture = await audit(root, components);
-  if (!result.architecture.ok) return { ...result, blockedAt: 'architecture' };
-  result.static = await custom(
-    root,
-    c,
-    p.static.slice(1).map((x) => x.id),
-    p,
-  );
-  if (result.static.some((r) => !r.ok)) return { ...result, blockedAt: 'static' };
-  result.dynamic = await custom(
-    root,
-    c,
-    p.dynamic.filter((x) => x.source === 'check').map((x) => x.id),
-    p,
-  );
-  if (result.dynamic.some((r) => !r.ok)) return { ...result, blockedAt: 'dynamic' };
-  let runId = options.runId;
-  if (!reuse && p.modules.length) {
-    const outcome = await runQuality(root, { revision: state.revision, modules: p.modules.map((m) => m.id) });
-    result.quality = outcome;
-    if (!outcome.ok || outcome.receipts.length !== p.modules.length) return { ...result, blockedAt: 'modules' };
-    runId = outcome.runId;
+  if (p.architecture) {
+    ensure(components.includes('architecture'), 'Architecture component is required for this gate');
+    result.architecture = await audit(root, components);
   }
+  const staticIds = p.static.filter((x) => x.id !== 'architecture').map((x) => x.id);
+  const dynamicIds = p.dynamic.filter((x) => x.source === 'check').map((x) => x.id);
+  const customResources = new Set(
+    [...staticIds, ...dynamicIds].map((id) => c.checks.get(id).exclusiveResource).filter(Boolean),
+  );
+  const moduleResources = new Set(
+    c.quality.modules
+      .filter((m) => p.modules.some((selected) => selected.id === m.id))
+      .flatMap((m) => m.tasks.map((task) => task.exclusiveResource).filter(Boolean)),
+  );
+  const conflict = [...customResources].find((resource) => moduleResources.has(resource));
+  ensure(
+    !conflict,
+    `Exclusive resource '${conflict}' is shared by custom checks and module tests; use distinct resources or separate gates`,
+  );
+  const [checkResults, outcome] = await Promise.all([
+    custom(root, c, [...staticIds, ...dynamicIds], p),
+    !reuse && p.modules.length
+      ? runQuality(root, { revision: state.revision, modules: p.modules.map((m) => m.id) }).catch((e) => ({
+          ok: false,
+          receipts: [],
+          error: e.message,
+        }))
+      : null,
+  ]);
+  result.static = checkResults.filter((item) => staticIds.includes(item.id));
+  result.dynamic = checkResults.filter((item) => dynamicIds.includes(item.id));
+  if (outcome) result.quality = outcome;
+  let runId = options.runId;
+  if (outcome) runId = outcome.runId;
+  if (result.architecture && !result.architecture.ok) return { ...result, blockedAt: 'architecture' };
+  if (result.static.some((r) => r.status !== 'passed')) return { ...result, blockedAt: 'static' };
+  if (result.dynamic.some((r) => r.status !== 'passed')) return { ...result, blockedAt: 'dynamic' };
+  if (outcome && (!outcome.ok || outcome.receipts.length !== p.modules.length))
+    return { ...result, blockedAt: 'modules' };
   if (p.release) {
     const candidate = await release(root, 'check', {
       revision: state.revision,
@@ -233,7 +258,7 @@ async function smoke(root, c, components, options) {
     'Deployment candidate mismatch',
   );
   const results = await custom(root, c, c.tests.smoke, record.readback);
-  return { ok: results.every((r) => r.ok), results, readback: record.readback };
+  return { ok: results.every((r) => r.status === 'passed'), results, readback: record.readback };
 }
 
 export async function run(root, action, options, components) {

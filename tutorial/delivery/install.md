@@ -28,4 +28,4 @@ Install, upgrade, and disable serialize with `.kit-delivery-install.lock` in the
 
 The optional [architecture audit](architecture.md) requires quality for validation. It installs `engineering/testing/registry/suites.json` and adds a read-only check to `doctor`. Use `delivery architecture check` to audit ownership separately from template drift. Disabling architecture retains the registry.
 
-[Branch policy](policy.md) is opt-in and requires quality and architecture. Release gates also need release. Select triggers separately and connect them in the project. The policy installer never installs a live workflow or replaces Git hooks.
+[Branch policy](policy.md) is opt-in and requires quality. Architecture is independently optional for development; formal release gates require both architecture and release. Select triggers separately and connect them in the project. The policy installer never installs a live workflow or replaces Git hooks.

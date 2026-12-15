@@ -7,17 +7,17 @@
       "release": false
     },
     "feedback": {
-      "scope": "affected-light",
+      "scope": "affected",
       "checks": [],
       "release": false
     },
     "landing": {
-      "scope": "affected-light",
+      "scope": "affected",
       "checks": [],
       "release": false
     },
     "develop": {
-      "scope": "affected-light",
+      "scope": "affected",
       "checks": [],
       "release": false
     },

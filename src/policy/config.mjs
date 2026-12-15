@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
+import { validateTasks } from '../parallel/index.mjs';
 import { createHash } from 'node:crypto';
 import { target } from '../delivery/index.mjs';
 import { resolveBranchEnvironment } from '../env-config/index.mjs';
@@ -18,6 +19,7 @@ const engineFiles = [
   '../delivery/index.mjs',
   '../env-config/index.mjs',
   '../pool/index.mjs',
+  '../parallel/index.mjs',
   '../quality/index.mjs',
   '../release/index.mjs',
 ];
@@ -63,9 +65,9 @@ export function validBranch(value, pattern = false) {
       )
   );
 }
-function read(root, name, keys, editable = false) {
+function read(root, name, keys, editable = false, extra = []) {
   const data = JSON.parse(readFileSync(target(root, '.vibe-coding/delivery/' + name + '.json'), 'utf8'));
-  fields(data, ['version', ...keys], name, editable ? ['configured'] : []);
+  fields(data, ['version', ...keys], name, [...(editable ? ['configured'] : []), ...extra]);
   ensure(
     data.version === 1 && (!Object.hasOwn(data, 'configured') || data.configured === true),
     'Review and configure ' + name + '.json first',
@@ -73,11 +75,10 @@ function read(root, name, keys, editable = false) {
   return data;
 }
 export async function load(root, components) {
-  for (const component of ['quality', 'architecture'])
-    ensure(components.includes(component), 'Policy requires ' + component);
+  for (const component of ['quality']) ensure(components.includes(component), 'Policy requires ' + component);
   const { branches } = read(root, 'branch-policy', ['branches'], true);
   const { gates } = read(root, 'gates', ['gates'], true);
-  const tests = read(root, 'test-policy', ['events', 'lightTaskIds', 'checks', 'smoke']);
+  const tests = read(root, 'test-policy', ['events', 'lightTaskIds', 'checks', 'smoke'], false, ['maxParallel']);
   ensure(
     unique(tests.events, (e) => ['manual', 'pre-commit', 'push', 'pr'].includes(e)) && tests.events.length,
     'Invalid events',
@@ -86,9 +87,19 @@ export async function load(root, components) {
     unique(tests.lightTaskIds, id) && Array.isArray(tests.checks) && unique(tests.smoke, id),
     'Invalid test classification',
   );
+  ensure(
+    tests.maxParallel === undefined ||
+      (Number.isInteger(tests.maxParallel) && tests.maxParallel >= 1 && tests.maxParallel <= 32),
+    'Invalid maxParallel',
+  );
   const checks = new Map();
   for (const c of tests.checks) {
-    fields(c, ['id', 'type', 'weight', 'command', 'timeoutMs'], 'check');
+    fields(c, ['id', 'type', 'weight', 'command', 'timeoutMs'], 'check', [
+      'dependsOn',
+      'execution',
+      'exclusiveResource',
+      'reason',
+    ]);
     ensure(
       id(c.id) &&
         !checks.has(c.id) &&
@@ -109,9 +120,12 @@ export async function load(root, components) {
     tests.smoke.every((name) => checks.get(name)?.type === 'dynamic'),
     'Smoke checks must reference dynamic checks',
   );
+  validateTasks(tests.smoke.map((key) => checks.get(key)));
   ensure(gates && !Array.isArray(gates) && Object.hasOwn(gates, 'precommit'), 'Missing precommit gate');
   for (const [name, g] of Object.entries(gates)) {
-    fields(g, ['scope', 'checks', 'release'], name);
+    fields(g, ['scope', 'checks', 'release'], name, ['architecture']);
+    ensure(g.architecture === undefined || typeof g.architecture === 'boolean', 'Invalid architecture setting');
+    ensure(!g.release || g.architecture !== false, 'Formal release requires architecture');
     ensure(
       id(name) &&
         ['none', 'affected-light', 'affected', 'all'].includes(g.scope) &&
@@ -119,6 +133,7 @@ export async function load(root, components) {
         typeof g.release === 'boolean',
       'Invalid gate ' + name,
     );
+    validateTasks(g.checks.map((key) => checks.get(key)));
     ensure(!g.release || g.scope === 'all', 'Release gates require every module');
     if (name === 'precommit')
       ensure(
@@ -168,7 +183,10 @@ export async function load(root, components) {
     tests,
     quality,
     release,
-    registry: readFileSync(target(root, 'engineering/testing/registry/suites.json'), 'utf8'),
+    registry:
+      components.includes('architecture') && existsSync(target(root, 'engineering/testing/registry/suites.json'))
+        ? readFileSync(target(root, 'engineering/testing/registry/suites.json'), 'utf8')
+        : null,
   });
   return { branches, gates, tests, quality, release, checks, policyDigest, kitDigest };
 }
@@ -195,5 +213,5 @@ export function resolveGate(config, branch, event, requestedEnvironment) {
   const gate = event === 'pre-commit' ? 'precommit' : row.gate;
   const rule = config.gates[gate];
   ensure(!rule.release || config.release, 'Enable release for this branch');
-  return { branch, event, environment, gate, ...rule };
+  return { branch, event, environment, gate, ...rule, architecture: rule.release || rule.architecture === true };
 }

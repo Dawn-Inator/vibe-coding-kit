@@ -1,6 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
+import { performance } from 'node:perf_hooks';
+import { validateTasks, runTasks } from '../parallel/index.mjs';
 import { spawn } from 'node:child_process';
 import { getInputs, listModules, receiptTaskKey } from '../quality/index.mjs';
 
@@ -85,6 +88,9 @@ export async function config(root) {
     item.inputs.forEach(relative);
     seen.add(item.id);
   }
+  if (c.maxParallel !== undefined && (!Number.isInteger(c.maxParallel) || c.maxParallel < 1 || c.maxParallel > 32))
+    throw new Error('Invalid maxParallel');
+  validateTasks(c.integrations);
   for (const [name, policy] of Object.entries(c.environments)) {
     id(name, 'environment');
     if (!policy || typeof policy.requireArtifact !== 'boolean') throw new Error('Invalid environment policy');
@@ -94,42 +100,65 @@ export async function config(root) {
       throw new Error('Invalid adapter');
   return c;
 }
-export async function execute(command, root, payload, timeoutMs = 30000, isolated = false) {
+export async function execute(command, root, payload, timeoutMs = 30000, isolated = false, scratchPath) {
+  const ownedScratch = isolated && !scratchPath ? await fs.mkdtemp(path.join(os.tmpdir(), 'kit-delivery-')) : null;
+  const scratch = scratchPath || ownedScratch;
   const env = isolated
     ? Object.fromEntries(
         ['PATH', 'Path', 'SYSTEMROOT', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'TMPDIR']
           .filter((k) => process.env[k] !== undefined)
           .map((k) => [k, process.env[k]]),
       )
-    : process.env;
-  return new Promise((resolve) => {
-    let out = '',
-      err = '',
-      done = false,
-      timedOut = false;
-    const child = spawn(command[0], command.slice(1), { cwd: root, stdio: ['pipe', 'pipe', 'pipe'], env });
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill('SIGKILL');
-    }, timeoutMs);
-    child.stdout.on('data', (x) => {
-      out = (out + x).slice(-1048576);
+    : { ...process.env };
+  if (isolated) env.KIT_DELIVERY_WORKERS = '1';
+  if (scratch)
+    Object.assign(env, { TMPDIR: scratch, TMP: scratch, TEMP: scratch, KIT_DELIVERY_TASK_DIR: scratch });
+  try {
+    return await new Promise((resolve) => {
+      let out = '',
+        err = '',
+        done = false,
+        timedOut = false;
+      const child = spawn(command[0], command.slice(1), {
+        cwd: root,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env,
+        detached: process.platform !== 'win32',
+      });
+      const timer = setTimeout(() => {
+        timedOut = true;
+        try {
+          if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, 'SIGKILL');
+          else child.kill('SIGKILL');
+        } catch {}
+        child.stdout.destroy();
+        child.stderr.destroy();
+        child.stdin.destroy();
+        // Wait for the direct child to close before releasing resources. Destroying
+        // our pipe ends avoids waiting for descendants that inherited them.
+      }, timeoutMs);
+      child.stdout.on('data', (x) => {
+        out = (out + x).slice(-1048576);
+      });
+      child.stderr.on('data', (x) => {
+        err = (err + x).slice(-1048576);
+      });
+      child.on('error', (e) => finish({ error: e.message }));
+      child.on('close', (code, signal) => finish({ code, signal }));
+      child.stdin.on('error', () => {});
+      child.stdin.end(payload === undefined ? '' : JSON.stringify(payload));
+      function finish(result) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve({ ...result, timedOut, stdout: out, stderr: err });
+      }
     });
-    child.stderr.on('data', (x) => {
-      err = (err + x).slice(-1048576);
-    });
-    child.on('error', (e) => finish({ error: e.message }));
-    child.on('close', (code, signal) => finish({ code, signal }));
-    child.stdin.on('error', () => {});
-    child.stdin.end(payload === undefined ? '' : JSON.stringify(payload));
-    function finish(result) {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      resolve({ ...result, timedOut, stdout: out, stderr: err });
-    }
-  });
+  } finally {
+    if (ownedScratch) await fs.rm(ownedScratch, { recursive: true, force: true });
+  }
 }
+
 async function writeEvidence(root, kind, value) {
   const dir = `.kit-delivery/${kind}`;
   const targetDir = await safe(root, dir, true);
@@ -331,11 +360,43 @@ export function integrationResult(item, result, changed = false) {
 }
 async function check(root, c, options) {
   const before = await snapshot(root, c, options);
-  const results = [];
-  for (const item of c.integrations) {
-    const result = await execute(item.command, root, undefined, item.timeoutMs, true);
-    results.push(integrationResult(item, result));
-  }
+  const queuedAt = performance.now();
+  let active = 0,
+    peak = 0;
+  const resultItems = await runTasks(
+    c.integrations,
+    async (item) => {
+      const started = performance.now();
+      active++;
+      peak = Math.max(peak, active);
+      try {
+        const result = await execute(item.command, root, undefined, item.timeoutMs, true);
+        return {
+          ...integrationResult(item, result),
+          queueMs: Math.max(0, started - queuedAt),
+          durationMs: Math.max(0, performance.now() - started),
+        };
+      } finally {
+        active--;
+      }
+    },
+    {
+      limit:
+        c.maxParallel ??
+        Math.max(
+          1,
+          Math.min(
+            4,
+            typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length || 1,
+          ),
+        ),
+    },
+  );
+  const results = resultItems.map((item) => ({
+    ...item,
+    queueMs: item.queueMs ?? Math.max(0, performance.now() - queuedAt),
+    durationMs: item.durationMs ?? 0,
+  }));
   const after = await snapshot(root, await config(root), options);
   if (JSON.stringify(before) !== JSON.stringify(after))
     throw new Error('Candidate changed during integration checks');
@@ -345,6 +406,7 @@ async function check(root, c, options) {
     candidate: before,
     candidateDigest: hash(JSON.stringify(before)),
     results,
+    peakConcurrency: peak,
     ok: results.every((x) => x.status === 'passed'),
     createdAt: new Date().toISOString(),
   };
@@ -422,6 +484,10 @@ export async function run(root, action, options = {}) {
       const integration = c.integrations.find((x) => x.id === id(options.integration, 'integration'));
       if (!integration || typeof options.revision !== 'string' || !options.revision.trim())
         throw new Error('Integration and revision required');
+      if (integration.dependsOn?.length)
+        throw new Error(
+          'Standalone integration requires prerequisites; use release check to execute the dependency graph',
+        );
       const before = await digestInputs(root, integration.inputs);
       const result = await execute(integration.command, root, undefined, integration.timeoutMs, true);
       const after = await digestInputs(root, integration.inputs);

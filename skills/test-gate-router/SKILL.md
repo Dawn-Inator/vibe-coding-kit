@@ -12,6 +12,17 @@ Before adding, moving or changing tests, fixtures, guards or registrations, foll
 [test architecture and authoring checklist](references/test-architecture.md). Keep module acceptance
 independent of cross-service release checks and runner placement.
 
+## Routine execution and parallelism
+
+Default to dynamic tests for affected business modules. Architecture auditing is an optional,
+independent component: when enabled it is mandatory at formal release, not a routine dev gate.
+Pre-commit checks require explicit project opt-in. Run independent modules and tasks in parallel
+within bounded CPU, memory and shared-resource budgets. Declare genuine dependencies or exclusive
+resources with reasons, use isolated reproducible fixtures and cleanup, and avoid nested fan-out.
+Continue unrelated work on failure; retry only safe tasks with eligible evidence. A scheduler's
+in-process mutex is not a cross-process or physical-host lock. Follow
+`.vibe-coding/kit/guidance/test-parallelism.md` and the relevant quality, pool and release docs.
+
 ## Optional branch policy
 
 When the project enables delivery policy, inspect its branch, test and gate JSON files and the

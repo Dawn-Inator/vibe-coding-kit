@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, cp, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, cp, readFile, writeFile, rm, access } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { runQuality } from '../../src/quality/index.mjs';
-import { run } from '../../src/release/index.mjs';
+import { run, execute } from '../../src/release/index.mjs';
 
 const templates = fileURLToPath(new URL('../../templates/delivery/', import.meta.url));
 async function fixture(t) {
@@ -322,3 +322,98 @@ console.log(JSON.stringify({...evidence, verified:true}));
   await writeFile(attestationPath, JSON.stringify(binding));
   assert.equal((await run(root, 'check', options)).ok, false);
 });
+
+test('candidate integrations overlap, honor dependencies and resource exclusion, and continue after failures', async (t) => {
+  const root = await fixture(t);
+  const releasePath = path.join(root, '.vibe-coding/delivery/release.json');
+  const cfg = JSON.parse(await readFile(releasePath, 'utf8'));
+  cfg.maxParallel = 3;
+  const scenario = (id, extra = {}) => ({
+    id,
+    command: ['node', 'integration/parallel-fixture.mjs', id],
+    inputs: ['integration/parallel-fixture.mjs'],
+    timeoutMs: 5000,
+    ...extra,
+  });
+  cfg.integrations = [
+    scenario('one'),
+    scenario('two'),
+    scenario('failure'),
+    scenario('after', { dependsOn: ['one'], reason: 'Consumes one result' }),
+    scenario('blocked', { dependsOn: ['failure'], reason: 'Requires successful predecessor' }),
+    scenario('locked-one', { execution: 'exclusive', exclusiveResource: 'fixture', reason: 'Shared fixture' }),
+    scenario('locked-two', { execution: 'exclusive', exclusiveResource: 'fixture', reason: 'Shared fixture' }),
+  ];
+  await writeFile(releasePath, JSON.stringify(cfg));
+  await writeFile(
+    path.join(root, 'integration/parallel-fixture.mjs'),
+    `
+import {appendFileSync} from 'node:fs';
+const name=process.argv[2];
+if (!process.env.KIT_DELIVERY_TASK_DIR || process.env.KIT_DELIVERY_TASK_DIR !== process.env.TMPDIR || process.env.KIT_DELIVERY_WORKERS !== '1') process.exit(5);
+const record = (event) => appendFileSync('.kit-delivery/parallel-events', JSON.stringify({name,event,time:Date.now(),dir:process.env.TMPDIR})+'\\n');
+record('start'); await new Promise(resolve=>setTimeout(resolve,350)); record('end');
+console.log(JSON.stringify({passed:name === 'failure' ? 0 : 1,failed:name === 'failure' ? 1 : 0,skipped:0}));
+if (name === 'failure') process.exitCode=1;
+`,
+  );
+  const quality = await runQuality(root, { revision: 'demo-1', pool: 'local' });
+  assert.equal(quality.ok, true);
+  const standalone = await run(root, 'integration', { integration: 'after', revision: 'demo-1' });
+  assert.equal(standalone.ok, false);
+  assert.match(standalone.error, /prerequisites/);
+  const result = await run(root, 'check', { revision: 'demo-1', runId: quality.runId });
+  assert.equal(result.ok, false);
+  assert.deepEqual(
+    result.results.map((x) => x.id),
+    cfg.integrations.map((x) => x.id),
+  );
+  const byId = Object.fromEntries(result.results.map((x) => [x.id, x]));
+  assert.equal(byId.one.status, 'passed');
+  assert.equal(byId.two.status, 'passed');
+  assert.equal(byId.failure.status, 'failed');
+  assert.equal(byId.after.status, 'passed');
+  assert.equal(byId.blocked.status, 'blocked');
+  assert.equal(byId['locked-one'].status, 'passed');
+  assert.equal(byId['locked-two'].status, 'passed');
+  assert.ok(result.peakConcurrency >= 2 && result.peakConcurrency <= 3);
+  assert.ok(result.results.every((x) => x.queueMs >= 0 && x.durationMs >= 0));
+  const events = (await readFile(path.join(root, '.kit-delivery/parallel-events'), 'utf8'))
+    .trim()
+    .split('\n')
+    .map(JSON.parse);
+  const event = (name, type) => events.find((e) => e.name === name && e.event === type);
+  assert.ok(
+    event('one', 'start').time < event('two', 'end').time && event('two', 'start').time < event('one', 'end').time,
+  );
+  assert.ok(event('after', 'start').time >= event('one', 'end').time);
+  assert.ok(event('locked-two', 'start').time >= event('locked-one', 'end').time);
+  const dirs = events.filter((e) => e.event === 'start').map((e) => e.dir);
+  assert.equal(new Set(dirs).size, dirs.length);
+});
+
+test(
+  'isolated timeout stops a subprocess tree and cleans its private scratch',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const root = await fixture(t);
+    await writeFile(
+      path.join(root, 'timeout-fixture.mjs'),
+      `
+import {spawn} from 'node:child_process';
+console.log(JSON.stringify({scratch:process.env.KIT_DELIVERY_TASK_DIR, pid:process.pid, workers:process.env.KIT_DELIVERY_WORKERS}));
+spawn(process.execPath, ['-e', "setTimeout(()=>require('fs').writeFileSync('late-child','leaked'),1500)"], {stdio:'ignore'});
+setInterval(()=>{}, 1000);
+`,
+    );
+    const result = await execute(['node', 'timeout-fixture.mjs'], root, undefined, 800, true);
+    assert.equal(result.timedOut, true);
+    const { scratch, pid, workers } = JSON.parse(result.stdout.trim());
+    assert.ok(scratch);
+    assert.equal(workers, '1');
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+    await assert.rejects(access(scratch));
+    await new Promise((resolve) => setTimeout(resolve, 1700));
+    await assert.rejects(access(path.join(root, 'late-child')));
+  },
+);

@@ -1,12 +1,20 @@
 #!/usr/bin/env node
 // Adapt Node's built-in TAP reporter to the quality counts contract.
 import { spawn } from 'node:child_process';
+import { workerArgs } from '../reporters/workers.mjs';
 const args = process.argv.slice(2);
 if (args[0] !== 'node-test' || !args.slice(1).length) {
   process.stderr.write('Usage: node counts-adapter.mjs node-test <test files...>\n');
   process.exitCode = 2;
 } else {
-  const child = spawn(process.execPath, ['--test', '--test-reporter=tap', ...args.slice(1)], {
+  let workers;
+  try {
+    workers = workerArgs('node', args.slice(1));
+  } catch (error) {
+    process.stderr.write(`${error.message}\n`);
+    process.exit(2);
+  }
+  const child = spawn(process.execPath, ['--test', '--test-reporter=tap', ...workers, ...args.slice(1)], {
     stdio: ['ignore', 'pipe', 'inherit'],
     env: process.env,
   });

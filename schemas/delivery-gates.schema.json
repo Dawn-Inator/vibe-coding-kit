@@ -3,7 +3,10 @@
   "title": "Test scope and release evidence by gate",
   "type": "object",
   "additionalProperties": false,
-  "required": ["version", "gates"],
+  "required": [
+    "version",
+    "gates"
+  ],
   "properties": {
     "version": {
       "const": 1
@@ -13,7 +16,9 @@
     },
     "gates": {
       "type": "object",
-      "required": ["precommit"],
+      "required": [
+        "precommit"
+      ],
       "propertyNames": {
         "$ref": "#/$defs/id"
       },
@@ -30,10 +35,19 @@
     "gate": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["scope", "checks", "release"],
+      "required": [
+        "scope",
+        "checks",
+        "release"
+      ],
       "properties": {
         "scope": {
-          "enum": ["none", "affected-light", "affected", "all"]
+          "enum": [
+            "none",
+            "affected-light",
+            "affected",
+            "all"
+          ]
         },
         "checks": {
           "type": "array",
@@ -44,6 +58,9 @@
           }
         },
         "release": {
+          "type": "boolean"
+        },
+        "architecture": {
           "type": "boolean"
         }
       }

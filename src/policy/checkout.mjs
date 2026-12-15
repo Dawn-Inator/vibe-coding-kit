@@ -42,6 +42,7 @@ export function checkout(root, event, expected = {}) {
   }
   const revision = pre ? null : git(root, 'rev-parse', '--verify', 'HEAD').trim();
   let branch;
+  let base = null;
   const env = process.env;
   if (event === 'pr' || event === 'push') {
     const pr = event === 'pr';
@@ -67,6 +68,7 @@ export function checkout(root, event, expected = {}) {
         'Trusted same-repository PR merge checkout required',
       );
       branch = request.base.ref;
+      base = sha.test(request.base.sha || '') ? request.base.sha : null;
     } else {
       ensure(
         payload.ref === env.GITHUB_REF &&
@@ -76,6 +78,7 @@ export function checkout(root, event, expected = {}) {
         'Expected a branch push',
       );
       branch = payload.ref.slice(11);
+      base = sha.test(payload.before || '') && !/^0+$/.test(payload.before) ? payload.before : null;
     }
   } else {
     ensure(
@@ -83,10 +86,17 @@ export function checkout(root, event, expected = {}) {
       'Use the matching event entry point',
     );
     branch = git(root, 'symbolic-ref', '--short', 'HEAD').trim();
+    if (!pre) {
+      try {
+        base = git(root, 'rev-parse', '--verify', 'HEAD^').trim();
+      } catch {
+        base = null;
+      }
+    }
   }
   ensure(!expected.branch || expected.branch === branch, 'Branch does not match checkout');
   ensure(!expected.revision || expected.revision === revision, 'Revision does not match checkout');
-  return { revision, branch, index: pre ? git(root, 'ls-files', '--stage', '-z') : null };
+  return { revision, branch, base, index: pre ? git(root, 'ls-files', '--stage', '-z') : null };
 }
 
 export function affectedPaths(root, base, revision) {
