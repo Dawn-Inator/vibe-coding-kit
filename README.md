@@ -127,3 +127,7 @@ Kit's own `npm test` runs test files with CPU-aware concurrency capped at four b
 ## 目录与平台能力
 
 查看 [Kit 目录与迁移关系](tutorial/kit-layout.md) 和 [Platform 22 个可选模块](tutorial/delivery/platform/README.md)。按需启用，默认不创建云资源或执行部署；项目自有适配器和真实证据仍需由项目接入。
+
+## 通用工程规范
+
+[规范索引](tutorial/standards/README.md) 汇集测试、运行组件、数据安全和协作实践，新项目和已有项目均可按需选择。

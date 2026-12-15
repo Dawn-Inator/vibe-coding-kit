@@ -301,3 +301,7 @@ The optional policy uses quality for development and defaults to affected dynami
 ### 可选 Platform
 
 按需选择基础设施、安全、发布或工程模块，轻量接入可不启用。先读 [Platform 导航](tutorial/delivery/platform/README.md) 和 [目录与迁移关系](tutorial/kit-layout.md)，预览配置后再应用。模板和演示不代表真实资源或验收。
+
+### 按需选择工程规范
+
+基础安装后可按项目规模与风险参考[通用规范索引](tutorial/standards/README.md)；规范不会自动启用组件或改写项目策略。
