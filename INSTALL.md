@@ -319,3 +319,5 @@ The optional policy uses quality for development and defaults to affected dynami
 安装后可按需用 `delivery setup --cloud-agent yes` 预览并接入配置；管理员需完成 broker 与主机接线。见 [Cloud Agent 指南](tutorial/delivery/cloud-agent/README.md)。
 
 测试接入可选择执行器及项目 ID；新远程方案默认 GitHub 手动交接，旧配置保留原有兼容路径。详见 [引导](tutorial/delivery/onboarding.md)。
+
+已有 Delivery setup 可用 `delivery configure` 调整，先预览并审阅用户文件冲突，再按需应用；[引导](tutorial/delivery/onboarding.md#调整已有项目)说明模块、机器与回滚。

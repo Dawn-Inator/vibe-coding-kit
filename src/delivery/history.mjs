@@ -56,6 +56,7 @@ function secretFree(data) {
   const text = data.toString('utf8');
   if (
     !Buffer.from(text).equals(data) ||
+    /\bBearer\s+[A-Za-z0-9._~+\/-]{16,}|\b(?:ghp|github_pat|sk_live|AKIA)[_-]?[A-Za-z0-9_]{16,}/i.test(text) ||
     /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:password|secret|api[_-]?key|access[_-]?token|private[_-]?key|credential)\b\s*["']?\s*[:=]\s*["']?(?!\s*(?:null|false|true|\$\{|<|REPLACE|CHANGE|YOUR|example))[^\s"',}]+/i.test(
       text,
     )

@@ -62,7 +62,7 @@ export function machinePlan(config) {
   const notes = [
     'Host IDs are plan placeholders, not discovered machine identities. Bind real hosts and validate capacity, OS, runtime, isolation, cost and ownership before use.',
     'CPU and memory are draft scheduling budgets, not observed host specifications. Local host capacity must be set to actual available resources.',
-    'Remote health is unknown. The schema-required stopped status and zero timestamps are an ineligible placeholder, not an observation that a host is stopped or a lease exists. An operator must provide fresh evidence before placement.',
+    'Remote health is dynamic and initially unknown. Configure a trusted KIT_POOL_STATE_DIRECTORY and host health adapter, then run delivery pool refresh --host ID; without fresh evidence the remote host is ineligible for placement.',
     'This plan does not create, start, stop, schedule, or probe machines and does not configure credentials or lifecycle adapters.',
   ];
   const hosts = [];
@@ -87,7 +87,6 @@ export function machinePlan(config) {
       resources,
       projects: ['project'],
       modules: bindings,
-      ...(!isLocal ? { health: { status: 'stopped', checkedAt: 0, ttlMs: 1, leaseUntil: 0 } } : {}),
     });
   }
   const buildHosts = [];

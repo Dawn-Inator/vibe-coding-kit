@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { run } from '../../src/delivery/index.mjs';
 import { selectRunner } from '../../src/github-delivery/cli.mjs';
+import { eligibleHosts } from '../../src/pool/index.mjs';
 
 const kit = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 function fixture(t) {
@@ -180,7 +181,19 @@ for (const testing of ['remote', 'hybrid']) {
       }),
       ['self-hosted', 'planned-remote-1'],
     );
-    assert.equal(plan.hosts.find((host) => host.environment === 'remote').health.status, 'stopped');
+    const remote = plan.hosts.find((host) => host.environment === 'remote');
+    const pool = json(root, '.vibe-coding/delivery/pool.json');
+    assert.equal(Object.hasOwn(remote, 'health'), false);
+    assert.equal(Object.hasOwn(pool.hosts.find((host) => host.id === remote.id), 'health'), false);
+    const previousStateDirectory = process.env.KIT_POOL_STATE_DIRECTORY;
+    try {
+      delete process.env.KIT_POOL_STATE_DIRECTORY;
+      const eligible = eligibleHosts(root, {project:'project', module:'app', requires:['node']});
+      assert.equal(eligible.some(host => host.id === remote.id), false);
+    } finally {
+      if (previousStateDirectory === undefined) delete process.env.KIT_POOL_STATE_DIRECTORY;
+      else process.env.KIT_POOL_STATE_DIRECTORY = previousStateDirectory;
+    }
     const workflow = read(root, '.github/workflows/kit-module.yml');
     assert.match(workflow, /self-hosted/);
     assert.match(workflow, /workflow_dispatch/);

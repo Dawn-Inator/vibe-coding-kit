@@ -7,3 +7,5 @@
 非 rapid 且启用测试时，`--acceptance feedback` 只生成模块反馈测试，`integration` 另生成集成测试入口，`release`（默认）还生成发布验收所需的架构注册表。默认测试关闭；这些选择不会自动运行测试或证明发布就绪。详见 [质量指南](quality.md)与[接入指南](onboarding.md)。
 
 分支与验收范围由方案及 acceptance 一起决定：非 rapid 的 feedback / integration 在非 dev 环境也仅提供反馈 / 集成验证，不是正式发布验收；release 需要项目完整证据和授权。分支映射与限制见 [引导](onboarding.md)及[策略](policy.md)。
+
+已有项目可用 `delivery configure --modules a,b` 替换清单，或 `--add-modules x` / `--remove-modules y` 增减；替换和增减选项不能混用。先 `--check`，审阅无冲突后用 `--confirm yes` 应用，见[引导](onboarding.md#调整已有项目)。

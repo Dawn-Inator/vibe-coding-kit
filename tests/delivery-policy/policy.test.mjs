@@ -182,6 +182,8 @@ test('custom failures block admission but independent modules still collect evid
     repo(root, 'develop');
     const result = await invoke(root);
     assert.equal(result.blockedAt, type, JSON.stringify(result));
+    assert.equal(result.gatePassed, false);
+    assert.equal(result.stages.admission, 'not-granted');
     assert.equal(result.admitted, false);
     assert.ok(result.quality, JSON.stringify(result));
     assert.equal(result.quality.receipts.length, 3);
@@ -191,7 +193,10 @@ test('precommit cannot issue release evidence, dirty checkout and branch spoofin
   const root = await fixture(t, { trigger: 'mixed' });
   repo(root, 'main');
   const result = await invoke(root, { event: 'pre-commit' });
-  assert.equal(result.admittedFor, 'precommit', JSON.stringify(result));
+  assert.equal(result.gatePassed, true, JSON.stringify(result));
+  assert.equal(result.gate, 'precommit');
+  assert.equal(result.admitted, false);
+  assert.equal(result.admittedFor, undefined);
   assert.equal(result.admissionPath, undefined);
   assert.equal((await invoke(root, { branch: 'develop' })).ok, false);
   appendFileSync(join(root, 'stock/check.mjs'), '\n// unstaged');
@@ -204,6 +209,8 @@ test('actual release gate binds its decision to the candidate and policy, reject
   const revision = repo(root, 'staging');
   const output = await invoke(root);
   assert.equal(output.admitted, true, JSON.stringify(output));
+  assert.equal(output.gatePassed, true);
+  assert.equal(output.stages.admission, 'granted');
   const candidate = output.candidate.evidencePath;
   const opts = { revision, environment: 'stg', candidate };
   await requireAdmission(root, components.split(','), opts);
@@ -283,6 +290,9 @@ test('GitHub events use the trusted target and PR evidence cannot admit deployme
   writeFileSync(eventPath, JSON.stringify(payload));
   const pr = await invoke(root, { event: 'pr' });
   assert.equal(pr.ok, true, JSON.stringify(pr));
+  assert.equal(pr.gatePassed, true);
+  assert.equal(pr.admitted, false);
+  assert.equal(pr.stages.admission, 'not-granted');
   assert.equal(pr.plan.branch, 'staging');
   assert.equal(pr.admissionPath, undefined);
   assert.equal((await invoke(root)).ok, false);
@@ -587,6 +597,8 @@ test('a later successful affected push remains feedback after an earlier module 
   assert.equal(stock.ok, true, JSON.stringify(stock));
   assert.equal(stock.admitted, false);
   assert.equal(stock.feedbackOnly, true);
+  assert.equal(stock.gatePassed, true);
+  assert.equal(stock.stages.admission, 'not-granted');
   assert.deepEqual(stock.checkedModules, ['stock']);
   assert.deepEqual(stock.unverifiedModules, ['orders', 'client']);
   assert.equal(stock.admittedFor, undefined);
@@ -658,6 +670,7 @@ test('rapid routes are manual feedback only even when every module passes', asyn
   const result = await invoke(root);
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.equal(result.feedbackOnly, true);
+  assert.equal(result.gatePassed, true);
   assert.equal(result.admitted, false);
   assert.equal(result.admissionPath, undefined);
   assert.deepEqual(result.unverifiedModules, []);

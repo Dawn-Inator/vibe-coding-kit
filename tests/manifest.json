@@ -105,6 +105,7 @@
   "platform/security/supply-chain.test.mjs",
   "pool/scheduler.test.mjs",
   "qt/acceptance.test.mjs",
+  "qt/configure.test.mjs",
   "qt/dispatch.test.mjs",
   "qt/history.test.mjs",
   "qt/isolated.test.mjs",

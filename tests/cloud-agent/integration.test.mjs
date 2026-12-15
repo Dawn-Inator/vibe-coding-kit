@@ -64,7 +64,8 @@ test('client to broker grants exact request, persists identity and refreshes saf
   try {
     const first = await f.client.send(request);
     assert.equal(first.state, 'submitted');
-    assert.deepEqual(await f.client.send(request), first);
+    assert.equal(first.replayed, false);
+    assert.deepEqual(await f.client.send(request), {...first,replayed:true});
     await assert.rejects(f.client.send({ ...request, revision: 'b'.repeat(40) }));
     await assert.rejects(f.client.send({ ...request, project: 'other' }));
     await assert.rejects(f.client.status('other', request.requestId));
@@ -104,7 +105,8 @@ test('uncertain provider result is never retried or exposed', async () => {
   try {
     const first = await f.client.send(request);
     assert.equal(first.state, 'unknown');
-    assert.deepEqual(await f.client.send(request), first);
+    assert.equal(first.replayed, false);
+    assert.deepEqual(await f.client.send(request), {...first,replayed:true});
     const stale = await f.client.status('project', request.requestId);
     assert.equal(stale.state, first.state);
     assert.equal(stale.fresh, false);

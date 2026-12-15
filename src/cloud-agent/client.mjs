@@ -52,6 +52,7 @@ function receipt(value) {
     'observedAt',
     'lastRefreshAt',
     'refreshError',
+    'replayed',
   ]);
   if (
     Object.getOwnPropertySymbols(value).length ||
@@ -74,15 +75,21 @@ function receipt(value) {
         !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value.artifactId))) ||
     (Object.hasOwn(value, 'artifactSha256') &&
       (value.operation !== 'host-build' || !digest(value.artifactSha256))) ||
+    (Object.hasOwn(value, 'replayed') && typeof value.replayed !== 'boolean') ||
     (Object.hasOwn(value, 'fresh') && typeof value.fresh !== 'boolean') ||
     ['observedAt', 'lastRefreshAt'].some(
       (k) =>
         Object.hasOwn(value, k) && value[k] !== null && (!Number.isSafeInteger(value[k]) || value[k] < 0),
     ) ||
     (Object.hasOwn(value, 'refreshError') &&
-      ![null, 'not-refreshed', 'unknown-result', 'config-changed', 'refresh-failed'].includes(
-        value.refreshError,
-      )) ||
+      ![
+        null,
+        'not-refreshed',
+        'unknown-result',
+        'config-changed',
+        'refresh-failed',
+        'provider-id-unavailable',
+      ].includes(value.refreshError)) ||
     (Object.hasOwn(value, 'providerId') &&
       (typeof value.providerId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value.providerId)))
   )

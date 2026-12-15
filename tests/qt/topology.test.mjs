@@ -54,3 +54,15 @@ test('project application targets identifiers and leaves business strings alone'
   assert.equal(files['.vibe-coding/delivery/quality.json'].project,'acme');assert.equal(files['.vibe-coding/delivery/quality.json'].modules[0].id,'project');assert.equal(files['custom.json'].project,'business');assert.deepEqual(machines.hosts[0].projects,['acme']);
   const root=mkdtempSync(join(tmpdir(),'project-check-'));try {mkdirSync(join(root,'.vibe-coding/delivery'),{recursive:true});writeFileSync(join(root,'.vibe-coding/delivery/quality.json'),JSON.stringify({project:'demo'}));const state={onboarding:{projectId:'acme'},components:['quality'],files:{'.vibe-coding/delivery/quality.json':'hash'}};assert.match((await checkProject(root,state))[0],/differs/);assert.deepEqual(await checkProject(root,{components:['quality'],files:state.files}),[]);}finally{rmSync(root,{recursive:true,force:true});}
 });
+
+test('new remote inventory leaves health to the dynamic state store', () => {
+  const plan = setupPlan({profile:'standard', testing:'remote', machines:1, topology:true});
+  const inventory = plan.files['.vibe-coding/delivery/machine-plan.json'];
+  const pool = plan.files['.vibe-coding/delivery/pool.json'];
+  for (const host of [...inventory.hosts, ...pool.hosts]) {
+    if (host.environment === 'remote') assert.equal(Object.hasOwn(host, 'health'), false);
+  }
+  assert.match(inventory.notes.join('\n'), /KIT_POOL_STATE_DIRECTORY/);
+  assert.match(plan.files['.vibe-coding/delivery/ONBOARDING.md'], /delivery pool refresh --host ID/);
+  assert.match(plan.files['.vibe-coding/delivery/ONBOARDING.md'], /不调度/);
+});

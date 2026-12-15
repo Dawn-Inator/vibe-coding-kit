@@ -3,7 +3,41 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { validateHostDirectory, acquireHostLease } from './host-lease.mjs';
 const keys = ['cpu', 'memoryMb', 'db', 'diskMb'];
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+function codedError(message, code) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+function abortIfNeeded(signal) {
+  if (signal?.aborted) throw codedError('host queue wait cancelled', 'HOST_QUEUE_CANCELLED');
+}
+function queueTimeout() {
+  return codedError('host queue timeout while waiting for capacity', 'HOST_QUEUE_TIMEOUT');
+}
+function delay(ms, signal) {
+  abortIfNeeded(signal);
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', abort);
+      resolve();
+    }, ms);
+    function abort() {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', abort);
+      reject(codedError('host queue wait cancelled', 'HOST_QUEUE_CANCELLED'));
+    }
+    signal?.addEventListener('abort', abort, { once: true });
+    if (signal?.aborted) abort();
+  });
+}
+function queueWaitMs(value) {
+  if (value !== undefined) return value;
+  const raw = process.env.KIT_HOST_QUEUE_TIMEOUT_MS;
+  if (raw === undefined) return 600000;
+  if (!/^[0-9]+$/.test(raw) || Number(raw) < 1 || Number(raw) > 3600000)
+    throw new Error('invalid KIT_HOST_QUEUE_TIMEOUT_MS');
+  return Number(raw);
+}
 function amounts(value, label) {
   if (
     !value ||
@@ -82,26 +116,41 @@ function readState(file, initial) {
     throw new Error('invalid host budget totals');
   return state;
 }
-async function guard(directory, deadline) {
+async function guard(directory, deadline, signal) {
   const path = join(directory, 'kit-delivery-slots.guard');
   for (;;) {
+    abortIfNeeded(signal);
     try {
       mkdirSync(path, { mode: 0o700 });
       return () => rmdirSync(path);
     } catch (e) {
       if (e.code !== 'EEXIST') throw e;
       if (Date.now() >= deadline)
-        throw new Error('host budget busy or guard requires administrator recovery');
-      await delay(Math.min(100, Math.max(1, deadline - Date.now())));
+        throw codedError('host budget guard busy or requires administrator recovery', 'HOST_GUARD_BUSY');
+      await delay(Math.min(100, Math.max(1, deadline - Date.now())), signal);
     }
   }
 }
 export async function withHostBudget(
-  { directory, slots = 1, exclusive = false, exclusiveResource, resources = {}, waitMs = 30000 },
+  {
+    directory,
+    slots = 1,
+    exclusive = false,
+    exclusiveResource,
+    resources = {},
+    waitMs: requestedWaitMs,
+    signal,
+    onWait,
+  },
   callback,
 ) {
   validateHostDirectory(directory);
+  const waitMs = queueWaitMs(requestedWaitMs);
   if (
+    (signal !== undefined &&
+      (typeof signal?.addEventListener !== 'function' ||
+        typeof signal?.removeEventListener !== 'function')) ||
+    (onWait !== undefined && typeof onWait !== 'function') ||
     !Number.isSafeInteger(slots) ||
     slots < 1 ||
     typeof exclusive !== 'boolean' ||
@@ -122,12 +171,15 @@ export async function withHostBudget(
     const deadline = Date.now() + waitMs;
     let release;
     for (;;) {
+      abortIfNeeded(signal);
       try {
         release = acquireHostLease(directory);
         break;
       } catch (e) {
-        if (!e.message.startsWith('Host is busy') || Date.now() >= deadline) throw e;
-        await delay(Math.min(100, Math.max(1, deadline - Date.now())));
+        if (!e.message.startsWith('Host is busy')) throw e;
+        if (Date.now() >= deadline) throw queueTimeout();
+        if (onWait) await onWait({ elapsedMs: waitMs - Math.max(0, deadline - Date.now()), waitMs });
+        await delay(Math.min(100, Math.max(1, deadline - Date.now())), signal);
       }
     }
     try {
@@ -144,7 +196,8 @@ export async function withHostBudget(
     deadline = Date.now() + waitMs;
   let acquired = false;
   while (!acquired) {
-    const unlock = await guard(directory, deadline);
+    abortIfNeeded(signal);
+    const unlock = await guard(directory, deadline, signal);
     try {
       if (JSON.stringify(capacity(directory)) !== JSON.stringify(initial))
         throw new Error('host capacity changed; administrator recovery required');
@@ -196,15 +249,15 @@ export async function withHostBudget(
       unlock();
     }
     if (!acquired) {
-      if (Date.now() >= deadline)
-        throw new Error('host busy or legacy lease requires administrator recovery');
-      await delay(Math.min(100, Math.max(1, deadline - Date.now())));
+      if (Date.now() >= deadline) throw queueTimeout();
+      if (onWait) await onWait({ elapsedMs: waitMs - Math.max(0, deadline - Date.now()), waitMs });
+      await delay(Math.min(100, Math.max(1, deadline - Date.now())), signal);
     }
   }
   try {
     return await callback();
   } finally {
-    const unlock = await guard(directory, Date.now() + waitMs);
+    const unlock = await guard(directory, Date.now() + Math.max(waitMs, 30000));
     try {
       const state = readState(statePath, initial);
       if (

@@ -8,3 +8,23 @@ export function outcome({
 } = {}) {
   return { execution, acceptance, integration, admission, deployment };
 }
+
+export function executionStatus(state) {
+  if (state === 'succeeded' || state === 'completed') return 'passed';
+  if (state === 'submitted') return 'queued';
+  return [
+    'planned',
+    'queued',
+    'running',
+    'passed',
+    'failed',
+    'blocked',
+    'cancelled',
+    'unknown',
+    'not-run',
+    'simulated',
+    'partial',
+  ].includes(state)
+    ? state
+    : 'unknown';
+}

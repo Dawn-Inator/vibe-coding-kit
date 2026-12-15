@@ -112,7 +112,11 @@ try {
   await run(a, 'migrate', dbopts);
   const one = (await run(a, 'submit', { ...dbopts, revision, module: 'orders' })).job;
   const two = (await run(b, 'submit', { ...dbopts, revision, module: 'stock' })).job;
-  assert.equal((await run(a, 'submit', { ...dbopts, revision, module: 'orders' })).job.id, one.id);
+  const repeated = await run(a, 'submit', { ...dbopts, revision, module: 'orders' });
+  assert.equal(repeated.job.id, one.id);
+  assert.equal(repeated.replayed, true);
+  assert.equal(repeated.job.state, 'queued');
+  await run(a, 'submit', { ...dbopts, revision, module: 'free-one' });
   // Separate Node processes share the budget and contend on one named resource.
   const workerFile = join(temp, 'worker.mjs');
   await writeFile(
@@ -137,10 +141,19 @@ try {
     const t = x.receipt.tasks[0];
     return [Date.parse(t.scheduledAt), Date.parse(t.finishedAt)];
   };
-  const [left, right] = first.map(interval).sort((a, b) => a[0] - b[0]);
-  assert.ok(left[1] <= right[0], 'named resource must serialize across processes');
+  const [left, right] = first.map(interval);
+  assert.ok(
+    Math.max(left[0], right[0]) < Math.min(left[1], right[1]),
+    'conflicting module yields to free module',
+  );
+  assert.ok(first.some((x) => x.receipt.module === 'free-one'));
+  assert.equal((await worker(b, 'worker-b')).receipt.module, 'stock');
+  const done = await run(a, 'submit', { ...dbopts, revision, module: 'orders' });
+  assert.equal(done.replayed, true);
+  assert.equal(done.job.state, 'finished');
+  assert.equal(done.receiptStatus, 'passed');
   for (const module of ['free-one', 'free-two', 'free-three'])
-    await run(a, 'submit', { ...dbopts, revision, module });
+    await run(a, 'submit', { ...dbopts, revision, module, submission: 'parallel-round' });
   const three = await Promise.all([worker(a, 'worker-a'), worker(b, 'worker-b'), worker(a, 'worker-a')]);
   assert.equal(three.filter((x) => x.claimed).length, 2, 'third concurrent worker cannot exceed two slots');
   const [i, j] = three.filter((x) => x.claimed).map(interval);
@@ -150,11 +163,27 @@ try {
     await run(a, 'submit', { ...dbopts, revision, module: 'orders', submission: 'cancel-case' })
   ).job;
   assert.equal((await run(a, 'cancel', { ...dbopts, job: queued.id })).cancelled, true);
+  const cancelledReplay = await run(a, 'submit', {
+    ...dbopts,
+    revision,
+    module: 'orders',
+    submission: 'cancel-case',
+  });
+  assert.equal(cancelledReplay.replayed, true);
+  assert.equal(cancelledReplay.job.state, 'cancelled');
   assert.equal((await run(a, 'retry', { ...dbopts, job: queued.id })).job.state, 'queued');
   // Simulate a dead worker's expired lease. The test does not start such a worker.
   sql(
-    `BEGIN; SET LOCAL kit_coordinator.claim_version='2'; UPDATE kit_coordinator.jobs SET host_reservation='{"exclusive":true}'::jsonb,state='running',attempt=1,token='stale-token',host='worker-a',physical_host='smoke-machine',pool='shared',lease_until=clock_timestamp()-interval '1 second' WHERE id='${queued.id}'; COMMIT;`,
+    `BEGIN; SET LOCAL kit_coordinator.claim_version='3'; UPDATE kit_coordinator.jobs SET host_reservation='{"exclusive":true}'::jsonb,state='running',attempt=1,token='stale-token',host='worker-a',physical_host='smoke-machine',pool='shared',lease_until=clock_timestamp()-interval '1 second' WHERE id='${queued.id}'; COMMIT;`,
   );
+  const runningReplay = await run(a, 'submit', {
+    ...dbopts,
+    revision,
+    module: 'orders',
+    submission: 'cancel-case',
+  });
+  assert.equal(runningReplay.replayed, true);
+  assert.equal(runningReplay.job.state, 'running');
   const reclaimed = await run(b, 'work', { ...dbopts, revision, host: 'worker-b', pool: 'shared' });
   assert.equal(reclaimed.job, queued.id);
   assert.equal(reclaimed.attempt, 2);
@@ -177,7 +206,17 @@ try {
   assert.ok(events.events.some((e) => e.attempt === 2));
   const notifications = await run(a, 'outbox', dbopts);
   assert.ok(notifications.notifications.some((n) => n.job_id === queued.id && n.attempt === 2));
-  assert.ok([one.id, two.id].includes(first.find((x) => x.claimed).job));
+  assert.ok(first.some((x) => [one.id, two.id].includes(x.job)));
+  const fairnessA = (
+    await run(a, 'submit', { ...dbopts, revision, module: 'orders', submission: 'fairness' })
+  ).job;
+  const fairnessB = (await run(a, 'submit', { ...dbopts, revision, module: 'stock', submission: 'fairness' }))
+    .job;
+  sql(
+    `UPDATE kit_coordinator.jobs SET last_served_at=CASE WHEN module='orders' THEN clock_timestamp() ELSE clock_timestamp()-interval '1 day' END WHERE project='${project}' AND module IN ('orders','stock') AND last_served_at IS NOT NULL;`,
+  );
+  assert.equal((await worker(a, 'worker-a')).job, fairnessB.id, 'least recently served module wins');
+  assert.equal((await worker(a, 'worker-a')).job, fairnessA.id);
   const legacy = (
     await run(a, 'submit', { ...dbopts, revision, module: 'orders', submission: 'legacy-check' })
   ).job;
@@ -189,9 +228,21 @@ try {
     /runner upgrade required/,
   );
   const before = sql('SELECT count(*) FROM kit_coordinator.jobs;');
+  assert.equal((await run(a, 'down-v3', { ...dbopts, confirmEmpty: 'yes' })).version, 2);
+  sql(
+    `BEGIN; SET LOCAL kit_coordinator.claim_version='2'; UPDATE kit_coordinator.jobs SET state='running',token='v2-test',host='worker-a',host_reservation='{"exclusive":true}'::jsonb WHERE id='${legacy.id}'; COMMIT;`,
+  );
+  assert.equal(
+    sql(`SELECT state FROM kit_coordinator.jobs WHERE id='${legacy.id}';`),
+    'running',
+    'v2 claim accepted after v3 downgrade',
+  );
+  sql(
+    `UPDATE kit_coordinator.jobs SET state='queued',token=NULL,host=NULL,host_reservation=NULL WHERE id='${legacy.id}';`,
+  );
   assert.equal((await run(a, 'down-v2', { ...dbopts, confirmEmpty: 'yes' })).version, 1);
   assert.equal(sql('SELECT count(*) FROM kit_coordinator.jobs;'), before, 'downgrade preserves jobs');
-  assert.equal((await run(a, 'migrate', dbopts)).version, 2);
+  assert.equal((await run(a, 'migrate', dbopts)).version, 3);
   console.log(
     JSON.stringify({
       ok: true,
@@ -200,8 +251,12 @@ try {
       assertions: [
         'idempotent-submit',
         'shared-capacity-and-overlap',
+        'module-fairness',
+        'submit-replay-states',
+        'resource-conflict-yields',
         'third-worker-denied',
         'legacy-runner-fenced',
+        'v3-down-v2-claim',
         'data-preserving-down-and-up',
         'physical-host-budget-and-named-exclusion',
         'two-clones',

@@ -253,3 +253,43 @@ test('build summary safely distinguishes synthetic, actual and older unknown res
   assert.match(buildSummary('plan', { ok: true, artifact }), /unknown \(plan only\)/);
   assert.match(buildSummary('build', { ok: false, artifact }), /Build type: unknown/);
 });
+
+test('host budget queue reports wait, times out, and cancels without running the callback', async () => {
+  const { mkdtempSync, rmSync, realpathSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { withHostBudget } = await import('../../src/github-delivery/slots.mjs');
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), 'kit-budget-'));
+  let release, ready;
+  const held = new Promise(resolve => { release = resolve; });
+  const started = new Promise(resolve => { ready = resolve; });
+  const holder = withHostBudget({ directory: dir }, async () => { ready(); await held; });
+  try {
+    await started;
+    let invoked = false;
+    await assert.rejects(withHostBudget({ directory: dir, waitMs: 0 }, () => { invoked = true; }), { code: 'HOST_QUEUE_TIMEOUT' });
+    assert.equal(invoked, false);
+    const controller = new AbortController(); let notices = 0;
+    await assert.rejects(withHostBudget({ directory: dir, waitMs: 1000, signal: controller.signal, onWait: () => { notices++; controller.abort(); } }, () => { invoked = true; }), { code: 'HOST_QUEUE_CANCELLED' });
+    assert.equal(notices, 1); assert.equal(invoked, false);
+    release(); await holder;
+    assert.equal(await withHostBudget({ directory: dir, waitMs: 0 }, () => 'acquired'), 'acquired');
+  } finally { release(); await holder; rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('host budget validates queue environment and retains explicit zero override', async () => {
+  const { mkdtempSync, rmSync, realpathSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { withHostBudget } = await import('../../src/github-delivery/slots.mjs');
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), 'kit-budget-env-'));
+  const previous = process.env.KIT_HOST_QUEUE_TIMEOUT_MS;
+  try {
+    process.env.KIT_HOST_QUEUE_TIMEOUT_MS = '0';
+    await assert.rejects(withHostBudget({ directory: dir }, () => {}), /invalid KIT_HOST_QUEUE_TIMEOUT_MS/);
+    assert.equal(await withHostBudget({ directory: dir, waitMs: 0 }, () => 7), 7);
+  } finally {
+    if (previous === undefined) delete process.env.KIT_HOST_QUEUE_TIMEOUT_MS; else process.env.KIT_HOST_QUEUE_TIMEOUT_MS = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -138,3 +138,35 @@ test('managed repair can be rolled back to a missing file', () => {
     assert.equal(f.read(f.root, configPath), null);
   } finally { rmSync(f.root, { recursive: true, force: true }); }
 });
+
+test('rolls back module replacement, coordinator removal, pool and executor changes together', () => {
+  const f = fixture();
+  try {
+    const coordinator = '.vibe-coding/delivery/coordinator.json';
+    const pool = '.vibe-coding/delivery/pool.json';
+    const oldModule = 'engineering/testing/modules/old/unit/check.mjs';
+    const newModule = 'engineering/testing/modules/new/unit/check.mjs';
+    const before = { [coordinator]: enc({ enabled: true }), [pool]: enc({ workers: ['one'] }), [oldModule]: Buffer.from('old module') };
+    const after = { [pool]: enc({ workers: ['two'] }), [newModule]: Buffer.from('new module') };
+    const previous = { version: 1, configVersion: 2, components: ['quality', 'pool', 'coordinator'], onboarding: { executor: 'coordinator', modules: ['old'] }, files: Object.fromEntries(Object.entries(before).map(([k,v]) => [k,hash(v)])) };
+    const state = { version: 1, configVersion: 2, components: ['quality', 'pool'], onboarding: { executor: 'local', modules: ['new'] }, files: Object.fromEntries(Object.entries(after).map(([k,v]) => [k,hash(v)])) };
+    f.applyTransaction(f.root, [...Object.entries(before).map(([p,v]) => [p,v,null]), [statePath,enc(previous),null]]);
+    const writes = [...new Set([...Object.keys(before),...Object.keys(after)])].map(p => [p,after[p] ?? null,before[p] ?? null]);
+    writes.push([statePath,enc(state),enc(previous)]);
+    f.applyTransaction(f.root,[...writes,...recordChange(f.root,writes,previous,state,f.read)]);
+    rollback(f.root,{confirm:'yes'},f);
+    for (const [p,v] of Object.entries(before)) assert.deepEqual(f.read(f.root,p),v);
+    assert.equal(f.read(f.root,newModule),null);
+    assert.deepEqual(f.loadState(),previous);
+  } finally { rmSync(f.root,{recursive:true,force:true}); }
+});
+
+test('history rejects out of scope and never snapshots bearer credentials', () => {
+  const f=fixture();
+  try {
+    const payload=Buffer.from('Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345');
+    const state={version:1,files:{[configPath]:hash(payload)}};
+    assert.deepEqual(recordChange(f.root,[[configPath,payload,null]],null,state,f.read),[]);
+    assert.throws(() => recordChange(f.root,[['../outside',Buffer.from('x'),null]],null,state,f.read),/Unsafe/);
+  } finally { rmSync(f.root,{recursive:true,force:true}); }
+});

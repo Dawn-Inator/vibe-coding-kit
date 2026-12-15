@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { run, runQuality } from '../../src/quality/index.mjs';
+import { run, runQuality, summarizeShardTiming } from '../../src/quality/index.mjs';
 
 async function fixture(t, tasks, reuse) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'quality-parallel-'));
@@ -143,7 +143,7 @@ test('retry reuses an unrelated passed sibling when a failed prerequisite blocke
     file(root, 'child', program(0)),
   ]);
   const first = await runQuality(root, { revision: 'demo', module: 'orders', pool: 'shared' });
-  assert.equal(first.receipts[0].status, 'blocked');
+  assert.equal(first.receipts[0].status, 'failed');
   assert.deepEqual(
     first.receipts[0].tasks.map((item) => item.status),
     ['passed', 'failed', 'blocked'],
@@ -204,4 +204,55 @@ test('file shards aggregate only if every shard contains passing evidence', asyn
     assert.equal(zero.ok, false);
     assert.equal(zero.receipts[0].tasks[0].status, 'incomplete');
   }
+});
+
+test('host queue timeout blocks without executing and remains retryable', async (t) => {
+  const { realpath } = await import('node:fs/promises');
+  const { acquireHostLease } = await import('../../src/github-delivery/host-lease.mjs');
+  const root = await fixture(t, [task('waiting')]);
+  await file(root, 'waiting', program(0));
+  const lock = await realpath(await mkdtemp(path.join(os.tmpdir(), 'quality-lock-')));
+  const priorLock = process.env.KIT_HOST_LOCK_DIRECTORY;
+  const priorTimeout = process.env.KIT_HOST_QUEUE_TIMEOUT_MS;
+  t.after(async () => {
+    if (priorLock === undefined) delete process.env.KIT_HOST_LOCK_DIRECTORY;
+    else process.env.KIT_HOST_LOCK_DIRECTORY = priorLock;
+    if (priorTimeout === undefined) delete process.env.KIT_HOST_QUEUE_TIMEOUT_MS;
+    else process.env.KIT_HOST_QUEUE_TIMEOUT_MS = priorTimeout;
+    await rm(lock, { recursive: true, force: true });
+  });
+  process.env.KIT_HOST_LOCK_DIRECTORY = lock;
+  process.env.KIT_HOST_QUEUE_TIMEOUT_MS = '20';
+  if (typeof process.getuid !== 'function') {
+    assert.throws(() => acquireHostLease(lock), /host directory/i);
+    return;
+  }
+  const release = acquireHostLease(lock);
+  let first;
+  try { first = await runQuality(root, { revision: 'demo', module: 'orders', pool: 'shared' }); }
+  finally { release(); }
+  const receipt = first.receipts[0], waiting = receipt.tasks[0];
+  assert.equal(first.ok, false);
+  assert.equal(receipt.status, 'blocked');
+  assert.equal(waiting.status, 'blocked');
+  assert.equal(waiting.reasonCode, 'HOST_QUEUE_TIMEOUT');
+  assert.equal(waiting.counts, null);
+  assert.equal(waiting.durationMs, 0);
+  assert.equal(waiting.startedAt, undefined);
+  assert.ok(waiting.queueMs >= 0);
+  const next = await runQuality(root, { revision:'demo', module:'orders', pool:'shared', retry:first.runId });
+  assert.equal(next.ok, true);
+  assert.equal(next.receipts[0].tasks[0].status, 'passed');
+});
+
+test('shard execution duration is union of intervals and work is sum', () => {
+  const at = (ms) => new Date(ms).toISOString();
+  const shards = [
+    { startedAt: at(1000), finishedAt: at(4000) },
+    { startedAt: at(2000), finishedAt: at(5000) },
+    { startedAt: at(7000), finishedAt: at(8000) },
+    { queuedAt: at(0), finishedAt: at(9000), reasonCode: 'HOST_QUEUE_TIMEOUT' },
+  ];
+  assert.deepEqual(summarizeShardTiming(shards), { durationMs: 5000, workMs: 7000 });
+  assert.deepEqual(summarizeShardTiming([{ queuedAt: at(0), finishedAt: at(1000) }]), { durationMs: 0, workMs: 0 });
 });

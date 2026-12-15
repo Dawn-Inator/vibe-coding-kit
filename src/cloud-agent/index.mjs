@@ -1,4 +1,4 @@
-import { outcome } from '../outcome.mjs';
+import { outcome, executionStatus } from '../outcome.mjs';
 import { readFileSync, realpathSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -39,7 +39,7 @@ export function executionProjection(result) {
     if (result.buildMode === 'synthetic') return 'simulated';
     if (result.buildMode !== 'command' || !result.artifactId || !result.artifactSha256) return 'unknown';
   }
-  return result.state;
+  return executionStatus(result.state);
 }
 const allowed = {
   bootstrap: ['check'],
@@ -136,7 +136,13 @@ export async function run(root, action, options = {}) {
     return {
       ok: true,
       action,
-      status: 'response-received',
+      status:
+        result.replayed === true
+          ? 'replayed'
+          : result.replayed === false
+            ? 'response-received'
+            : 'response-received-replay-unknown',
+      replayed: result.replayed ?? null,
       stages: outcome({ execution: executionProjection(result) }),
       request,
       digest,

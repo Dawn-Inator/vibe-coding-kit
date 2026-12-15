@@ -32,7 +32,8 @@ test('precise grant and persistent idempotence', async () => {
     });
     const first = await b.submit(request);
     assert.equal(first.state, 'succeeded');
-    assert.deepEqual(await b.submit(request), first);
+    assert.equal(first.replayed, false);
+    assert.deepEqual(await b.submit(request), {...first, replayed:true});
     assert.equal(calls, 1);
     await assert.rejects(b.submit({ ...request, revision: 'b'.repeat(40) }));
     const status = await b.status('project', request.requestId);
@@ -101,7 +102,9 @@ test('concurrent identical requests share one dispatch and grants can be revoked
     const first = b.submit(request),
       second = b.submit(request);
     release();
-    assert.deepEqual(await first, await second);
+    const initial = await first, replay = await second;
+    assert.equal(initial.replayed,false);
+    assert.deepEqual(replay,{...initial,replayed:true});
     assert.equal(calls, 1);
     current = { ...original, grants: [] };
     assert.equal((await b.submit(request)).state, 'succeeded');
@@ -196,4 +199,17 @@ test('unknown refresh is stale and never invents an observation', async () => {
     const first=await broker.submit(request); const result=await broker.status('project',request.requestId);
     assert.equal(result.state,'submitted'); assert.equal(result.observedAt,first.observedAt); assert.equal(result.fresh,false); assert.equal(result.refreshError,'unknown-result'); assert.equal(typeof result.lastRefreshAt,'number');
   } finally { await rm(dir,{recursive:true,force:true}); }
+});
+
+test('replay flag is transient and no-id GitHub status explains limitation', async () => {
+  const dir=await mkdtemp(path.join(os.tmpdir(),'broker-'));
+  const {readFile} = await import('node:fs/promises');
+  const req={version:1,project:'project',operation:'app-build',requestId:'a38f1243-f530-43d2-b36f-630d5049c18e',revision:'a'.repeat(40),recipe:'app',runner:'runner'};
+  const config={version:1,project:'project',operations:['app-build'],grants:[{request:req,expiresAt:'2099-01-01T00:00:00.000Z'}]};
+  try {
+    let count=0; const b=createBroker({config,directory:dir,dispatch:async()=>{count++;return {state:'submitted'};}});
+    assert.equal((await b.submit(req)).replayed,false); assert.equal((await b.submit(req)).replayed,true);
+    const status=await b.status('project',req.requestId); assert.equal(status.state,'submitted'); assert.equal(status.refreshError,'provider-id-unavailable'); assert.equal(status.fresh,false);
+    assert.equal(Object.hasOwn(JSON.parse(await readFile(path.join(dir,`${req.requestId}.json`),'utf8')),'replayed'),false); assert.equal(count,1);
+  } finally {await rm(dir,{recursive:true,force:true});}
 });

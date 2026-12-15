@@ -6,7 +6,7 @@ ALTER TABLE kit_coordinator.jobs ADD COLUMN IF NOT EXISTS host_reservation jsonb
 CREATE OR REPLACE FUNCTION kit_coordinator.guard_claim_v2() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  IF NEW.state='running' AND (OLD.state IS DISTINCT FROM 'running' OR OLD.token IS DISTINCT FROM NEW.token)
-    AND (current_setting('kit_coordinator.claim_version', true) IS DISTINCT FROM '2' OR NEW.host_reservation IS NULL) THEN
+    AND (current_setting('kit_coordinator.claim_version', true) IS DISTINCT FROM CASE WHEN EXISTS (SELECT 1 FROM kit_coordinator.schema_version WHERE version=3) THEN '3' ELSE '2' END OR NEW.host_reservation IS NULL) THEN
    RAISE EXCEPTION 'runner upgrade required';
  END IF;
  RETURN NEW;

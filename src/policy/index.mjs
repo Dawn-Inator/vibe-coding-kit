@@ -148,7 +148,7 @@ async function evaluate(root, c, components, options) {
   const reuse = !!(options.runId || options.runs);
   ensure(p.release || (!reuse && !options.artifact), 'Only a release gate accepts existing evidence or artifacts');
   ensure(!p.artifactRequired || options.artifact, 'This environment requires --artifact');
-  const result = { ok: false, admitted: false, plan: p };
+  const result = { ok: false, admitted: false, gatePassed: false, gate: p.gate, plan: p };
   if (p.scope.startsWith('affected') && !p.release) {
     const checkedModules = p.modules.map((module) => module.id);
     const unverifiedModules = c.quality.modules
@@ -220,9 +220,15 @@ async function evaluate(root, c, components, options) {
     writeFileSync(target(root, path), JSON.stringify(record, null, 2) + '\n', { flag: 'wx' });
     result.admissionPath = path;
   }
-  if (event === 'pr') return { ...result, ok:true, admitted:false };
-  if (p.feedbackOnly || result.feedbackOnly) return { ...result, feedbackOnly:true, ok: true, admitted:false };
-  return { ...result, ok: true, admitted: true, admittedFor: p.gate };
+  const admitted = !!result.admissionPath;
+  return {
+    ...result,
+    ...(p.feedbackOnly || result.feedbackOnly ? {feedbackOnly:true} : {}),
+    ok:true,
+    gatePassed:true,
+    admitted,
+    ...(admitted ? {admittedFor:p.gate} : {}),
+  };
 }
 
 // Check the policy record in addition to the release engine's fresh snapshot and approval.

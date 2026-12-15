@@ -152,11 +152,7 @@
         "lifecycle": {
           "type": "object",
           "required": [
-            "maxCost",
-            "start",
-            "stop",
-            "health",
-            "leases"
+            "health"
           ],
           "properties": {
             "maxCost": {

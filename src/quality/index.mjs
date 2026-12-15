@@ -10,6 +10,23 @@ import { createPool } from '../pool/index.mjs';
 import { validateTasks, runTasks } from '../parallel/index.mjs';
 import { availableParallelism, cpus } from 'node:os';
 
+// Shard intervals exclude queued-only records; work is the sum of all occupied times.
+export function summarizeShardTiming(shards) {
+  const intervals = shards.flatMap(({ startedAt, finishedAt }) => {
+    if (typeof startedAt !== 'string' || typeof finishedAt !== 'string') return [];
+    const start = Date.parse(startedAt), end = Date.parse(finishedAt);
+    return Number.isFinite(start) && Number.isFinite(end) && end >= start ? [[start, end]] : [];
+  }).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  let durationMs = 0, workMs = 0, start, end;
+  for (const [a, b] of intervals) {
+    workMs += b - a;
+    if (start === undefined) { start = a; end = b; }
+    else if (a <= end) end = Math.max(end, b);
+    else { durationMs += end - start; start = a; end = b; }
+  }
+  if (start !== undefined) durationMs += end - start;
+  return { durationMs, workMs };
+}
 const ID = /^[a-z][a-z0-9-]{0,62}$/;
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const stable = (value) =>
@@ -481,7 +498,7 @@ async function moduleRun(root, cfg, m, runId, revision, options, pool) {
             .filter((result) => result.status === 'blocked')
             .every((result) => {
               const task = m.tasks.find((item) => item.id === result.id);
-              return (task?.dependsOn ?? []).some(
+              return result.reasonCode === 'HOST_QUEUE_TIMEOUT' || (task?.dependsOn ?? []).some(
                 (dep) =>
                   result.reason === `Dependency ${dep} did not pass` &&
                   previous.tasks.some((item) => item.id === dep && item.status !== 'passed'),
@@ -498,6 +515,7 @@ async function moduleRun(root, cfg, m, runId, revision, options, pool) {
       await directory(root, scratchRel);
       await update({ type: 'queued', task: task.id, shard: suffix || undefined });
       let result;
+      let executionStartedAt;
       try {
         result = await pool.schedule(
           {
@@ -516,6 +534,7 @@ async function moduleRun(root, cfg, m, runId, revision, options, pool) {
               active.set(task.id, (active.get(task.id) ?? 0) + 1),
             );
             try {
+              executionStartedAt = new Date().toISOString();
               const output = await execute(
                 root,
                 { ...task, command },
@@ -545,13 +564,19 @@ async function moduleRun(root, cfg, m, runId, revision, options, pool) {
           },
         );
       } catch (e) {
+        const finishedAt = new Date().toISOString();
+        const queueTimeout = !controller.signal.aborted && !executionStartedAt && e?.code === 'HOST_QUEUE_TIMEOUT';
         result = {
           id: task.id,
-          status: controller.signal.aborted ? 'cancelled' : 'blocked',
-          reason: String(e?.message ?? e),
+          status: controller.signal.aborted ? 'cancelled' : executionStartedAt ? 'infra' : 'blocked',
+          reason: queueTimeout ? 'Host capacity wait timed out before execution' : String(e?.message ?? e),
+          ...(queueTimeout ? { reasonCode: 'HOST_QUEUE_TIMEOUT' } : {}),
           counts: null,
           queuedAt,
-          finishedAt: new Date().toISOString(),
+          finishedAt,
+          queueMs: Math.max(0, Date.parse(executionStartedAt ?? finishedAt) - Date.parse(queuedAt)),
+          ...(executionStartedAt ? { startedAt: executionStartedAt, scheduledAt: executionStartedAt } : {}),
+          durationMs: executionStartedAt ? Math.max(0, Date.parse(finishedAt) - Date.parse(executionStartedAt)) : 0,
         };
       }
       const { stdout, stderr, ...summary } = result;
@@ -616,7 +641,7 @@ async function moduleRun(root, cfg, m, runId, revision, options, pool) {
         files: [...groups[index]],
       }));
       const status =
-        ['cancelled', 'infra', 'blocked', 'failed', 'incomplete'].find((s) =>
+        ['cancelled', 'infra', 'failed', 'blocked', 'incomplete'].find((s) =>
           shards.some((shard) => shard.status === s),
         ) ?? 'passed';
       const counts = shards.every((shard) => shard.counts)
@@ -629,6 +654,7 @@ async function moduleRun(root, cfg, m, runId, revision, options, pool) {
         id: task.id,
         key,
         status,
+        ...(status === 'blocked' && shards.filter((s) => s.status !== 'passed').every((s) => s.status === 'blocked' && s.reasonCode === 'HOST_QUEUE_TIMEOUT') ? { reasonCode: 'HOST_QUEUE_TIMEOUT', reason: 'Host capacity wait timed out before execution' } : {}),
         counts,
         shards,
         queuedAt: taskQueuedAt,
@@ -636,7 +662,7 @@ async function moduleRun(root, cfg, m, runId, revision, options, pool) {
         queueMs: shards.some((s) => s.queueMs !== undefined)
           ? Math.min(...shards.filter((s) => s.queueMs !== undefined).map((s) => s.queueMs))
           : null,
-        durationMs: Math.max(0, Date.parse(finishedAt) - Date.parse(taskQueuedAt)),
+        ...summarizeShardTiming(shards),
         dependencyClosureVerified: false,
       };
     };
@@ -666,7 +692,7 @@ async function moduleRun(root, cfg, m, runId, revision, options, pool) {
     state.status =
       after !== inputDigest
         ? 'incomplete'
-        : (['cancelled', 'infra', 'blocked', 'failed', 'incomplete'].find((s) =>
+        : (['cancelled', 'infra', 'failed', 'blocked', 'incomplete'].find((s) =>
             state.tasks.some((t) => t.status === s),
           ) ?? 'passed');
     if (after !== inputDigest) state.reason = 'Inputs changed during execution';

@@ -7,3 +7,5 @@
 程序调用 `planTests(root, options, components)` 可获取与 policy plan 相同的模块、范围及延后清单，不执行测试。正式生产发布仍须独立的发布证据、准入及原有审批。
 
 策略运行结果的 `stages` 是展示投影：execution 表示本次检查执行，acceptance 与 integration 仅在对应正式检查执行后反映结果，admission 仅在实际生成发布准入凭据时为 granted，deployment 不由策略运行执行。反馈通过、PR 和提交前检查可以成功退出，但不会因此授予发布权限。
+
+`gatePassed` 表示本次所选门禁检查通过，`gate` 标识门禁；`admitted` 仅在正式发布准入凭据实际写入时为 true，`admittedFor` 仅在此情况下保留对应门禁。提交前检查、反馈、集成和 PR 即使检查通过也不会产生发布准入。执行状态投影将 succeeded 和 completed 映射为 passed，将 submitted 映射为 queued；未知状态映射为 unknown，不代表成功。

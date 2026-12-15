@@ -54,6 +54,6 @@ test('build projection distinguishes synthetic and unverified workflows', async 
   for (const operation of ['host-build','app-build']) {
     assert.equal(executionProjection({operation,state:'succeeded',buildMode:'synthetic'}),'simulated');
     assert.equal(executionProjection({operation,state:'succeeded'}),'unknown');
-    assert.equal(executionProjection({operation,state:'succeeded',buildMode:'command',artifactId:'artifact-1',artifactSha256:'a'.repeat(64)}),'succeeded');
+    assert.equal(executionProjection({operation,state:'succeeded',buildMode:'command',artifactId:'artifact-1',artifactSha256:'a'.repeat(64)}),'passed');
   }
 });

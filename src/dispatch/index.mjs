@@ -1,4 +1,4 @@
-import { outcome } from '../outcome.mjs';
+import { outcome, executionStatus } from '../outcome.mjs';
 import { run as cloudAgentRun } from '../cloud-agent/index.mjs';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -8,6 +8,43 @@ import { run as policyRun } from '../policy/index.mjs';
 import { checkout } from '../policy/checkout.mjs';
 import { runQuality } from '../quality/index.mjs';
 import { run as coordinatorRun } from '../coordinator/index.mjs';
+
+// Receipt state is evidence about execution, never release admission.
+export function cloudResult(response) {
+  const execution = response?.ok ? executionStatus(response.result?.state) : 'unknown';
+  return { execution, replayed: response?.replayed ?? response?.result?.replayed ?? null };
+}
+export function coordinatorResult(module, response) {
+  if (!response?.ok || !response.job) return { module, ok: false, execution: 'unknown', error: response?.error ?? 'No job returned' };
+  const state = response.job.state === 'finished' ? response.receiptStatus : response.job.state;
+  const execution = executionStatus(state);
+  return { module, ok: !['failed', 'blocked', 'cancelled', 'unknown'].includes(execution), execution, job: response.job, replayed: response.replayed ?? null, receiptStatus: response.receiptStatus ?? null };
+}
+export function aggregateResults(items) {
+  if (!items.length) return { execution: 'not-run', status: 'no-op', ok: true };
+  const states = new Set(items.map(item => item.execution));
+  const hasMissing = items.some(item => !item.job);
+  const hasJob = items.some(item => item.job);
+  if (hasMissing && hasJob) return { execution: 'partial', status: 'partial-submission', ok: false };
+  if (states.size > 1) return { execution: 'partial', status: 'mixed', ok: items.every(item => item.ok) };
+  const execution = items[0].execution;
+  return { execution, status: execution, ok: items.every(item => item.ok) };
+}
+
+// Retain raw receipt/task classifications, including queue timeout and infrastructure errors.
+export function localResults(modules, result) {
+  const receipts = Array.isArray(result.receipts) ? result.receipts : [];
+  const items = modules.map(module => {
+    const matches = receipts.filter(receipt => receipt.module === module);
+    if (matches.length !== 1) return { module, status: 'unknown', execution: 'unknown', reason: 'Missing or duplicate receipt' };
+    const receipt = matches[0];
+    return { module, status: receipt.status, execution: executionStatus(receipt.status), tasks: receipt.tasks ?? [], ...(receipt.reason ? { reason: receipt.reason } : {}) };
+  });
+  const statuses = new Set(items.map(item => item.execution));
+  const execution = statuses.size === 0 ? 'not-run' : statuses.size === 1 ? items[0].execution : 'partial';
+  const ok = result.ok === true && items.every(item => item.execution === 'passed') && !result.errors?.length;
+  return { modules: items, execution: result.errors?.length && execution === 'passed' ? 'unknown' : execution, ok };
+}
 
 // Testing only: no admission or release result is produced by this entry point.
 export async function run(root, options = {}, components = []) {
@@ -149,20 +186,15 @@ export async function run(root, options = {}, components = []) {
         ...(options.requestId ? { requestId: options.requestId } : {}),
         ...(action === 'run' ? { execute: 'yes' } : {}),
       });
+      const observed = action === 'plan' ? { execution: 'not-run', replayed: null } : cloudResult(response);
+      const acceptable = ['queued', 'running', 'passed'].includes(observed.execution);
       return {
         ...common,
-        ok: response.ok,
-        status: response.ok ? (action === 'run' ? 'submitted' : 'planned') : 'failed',
+        ok: action === 'plan' ? response.ok : response.ok && acceptable,
+        status: action === 'plan' ? (response.ok ? 'planned' : 'failed') : observed.execution,
+        replayed: observed.replayed,
         cloudAgent: response,
-        stages: outcome({
-          execution:
-            action === 'plan'
-              ? 'not-run'
-              : response.ok && ['submitted', 'running'].includes(response.result?.state)
-                ? 'submitted'
-                : 'unknown',
-          acceptance: 'not-run',
-        }),
+        stages: outcome({ execution: observed.execution, acceptance: 'not-run' }),
       };
     }
     if (options.execute !== 'yes')
@@ -197,12 +229,15 @@ export async function run(root, options = {}, components = []) {
         modules,
         ...(options.pool ? { pool: options.pool } : {}),
       });
+      const local = localResults(modules, qualityResult);
       return {
         ...common,
         ...qualityResult,
+        ok: local.ok,
         admitted: false,
-        status: qualityResult.ok ? 'completed' : 'failed',
-        stages: outcome({ execution: qualityResult.ok ? 'passed' : 'failed', acceptance: 'not-run' }),
+        status: local.execution,
+        moduleResults: local.modules,
+        stages: outcome({ execution: local.execution, acceptance: 'not-run' }),
       };
     }
     const outcomes = [];
@@ -220,27 +255,23 @@ export async function run(root, options = {}, components = []) {
             testDb: options.testDb,
             ...(options.submission ? { submission: options.submission } : {}),
           });
-          if (!result.ok || !result.job) throw new Error(result.error || 'No job returned');
-          outcomes[index] = { module, ok: true, job: result.job };
+          outcomes[index] = coordinatorResult(module, result);
         } catch (error) {
-          outcomes[index] = { module, ok: false, error: error.message };
+          outcomes[index] = { module, ok: false, execution: 'unknown', error: error.message };
         }
       }
     }
     await Promise.all(Array.from({ length: Math.min(3, modules.length) }, () => worker()));
-    jobs.push(...outcomes.filter((x) => x.ok).map((x) => x.job));
-    const failed = outcomes.some((x) => !x.ok);
+    jobs.push(...outcomes.filter((x) => x.job).map((x) => x.job));
+    const summary = aggregateResults(outcomes);
     return {
-      ok: !failed,
-      status: failed ? (jobs.length ? 'partial-submission' : 'failed') : 'submitted',
       ...common,
+      ok: summary.ok,
+      status: summary.status,
       jobs,
       outcomes,
-      reason: 'Submitted jobs are not test results',
-      stages: outcome({
-        execution: failed ? (jobs.length ? 'partial' : 'unknown') : 'submitted',
-        acceptance: 'not-run',
-      }),
+      reason: 'Job state is not release admission',
+      stages: outcome({ execution: summary.execution, acceptance: 'not-run' }),
     };
   } catch (error) {
     return {

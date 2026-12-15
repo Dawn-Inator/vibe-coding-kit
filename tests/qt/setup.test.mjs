@@ -164,3 +164,21 @@ test('switching a two-module remote setup off can be rolled back', async () => {
     assert.ok(state.components.includes('quality'));
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test('testing mode constrains execution and shared default project is flagged', async () => {
+  const { normalizeSetup, summary } = await import('../../src/onboarding/choices.mjs');
+  for (const executor of ['github', 'coordinator', 'cloud-agent'])
+    assert.throws(() => normalizeSetup({ profile: 'standard', testing: 'local', executor, github: 'yes', cloudAgent: 'yes' }), /local testing/);
+  assert.equal(normalizeSetup({ profile: 'standard', testing: 'local', github: 'yes' }).executor, 'local');
+  for (const executor of ['github', 'coordinator', 'cloud-agent']) {
+    const config = normalizeSetup({ profile: 'standard', testing: 'remote', executor, github: 'yes', cloudAgent: executor === 'cloud-agent' });
+    assert.equal(config.executor, executor);
+  }
+  for (const executor of ['local', 'github', 'coordinator', 'cloud-agent']) {
+    const config = normalizeSetup({ profile: 'standard', testing: 'hybrid', executor, github: 'yes', cloudAgent: executor === 'cloud-agent' });
+    assert.equal(config.executor, executor);
+  }
+  const shared = normalizeSetup({ profile: 'standard', testing: 'remote', github: 'no' });
+  assert.match(summary(shared), /唯一项目 ID/);
+  assert.doesNotMatch(summary({ ...shared, projectId: 'team-one' }), /唯一项目 ID/);
+});

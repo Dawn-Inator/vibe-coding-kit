@@ -25,3 +25,7 @@
 按需了解 [Cloud Agent](cloud-agent/README.md)：远程操作和权限边界需要管理员配置与独立回读。
 
 Core、Delivery、执行和基础设施的职责与配置来源见 [Kit 目录](../kit-layout.md)；操作的具体权威说明以对应组件指南为准。
+
+已有项目的模块、机器和执行器调整见 [configure 指南](onboarding.md#调整已有项目)；远程主机健康证据和队列预算见 [机池](pool.md)。
+
+主机容量队列默认最多等待 10 分钟，可由管理员设置 `KIT_HOST_QUEUE_TIMEOUT_MS`（毫秒）调整，详见 [机池](pool.md)。结果的 `admitted` 仅表示正式准入，不等于提交、运行或测试通过；相同请求重放按已记录的真实状态解释，不能当作新一次执行。具体状态与回读见 [Cloud Agent](cloud-agent/README.md)。

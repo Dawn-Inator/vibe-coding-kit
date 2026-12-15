@@ -88,3 +88,12 @@ test('construction evidence and status metadata are accepted only when safe', as
   assert.equal((await c.send(build)).buildMode,'command');
   r.artifactId='secret with spaces'; await assert.rejects(c.send(build));
 });
+
+test('accepts boolean replay and old receipts without guessing', async () => {
+  const c=createClient({env,transport:async()=>({status:200,body:JSON.stringify({...result(),replayed:true})})});
+  assert.equal((await c.send(request)).replayed,true);
+  const legacy=createClient({env,transport:async()=>({status:200,body:JSON.stringify(result())})});
+  assert.equal(Object.hasOwn(await legacy.send(request),'replayed'),false);
+  const invalid=createClient({env,transport:async()=>({status:200,body:JSON.stringify({...result(),replayed:'yes'})})});
+  await assert.rejects(invalid.send(request));
+});

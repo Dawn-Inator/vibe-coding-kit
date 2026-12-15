@@ -75,6 +75,7 @@ export function normalizeSetup(raw = {}) {
   const github = bool(raw.github, remote || ['github', 'cloud-agent'].includes(raw.executor), 'github');
   if (testing === 'off' && raw.executor !== undefined) throw new Error('executor requires testing');
   const executor = testing === 'off' ? undefined : choice(raw.executor ?? (remote ? (github ? 'github' : 'coordinator') : 'local'), ['local', 'github', 'coordinator', 'cloud-agent'], 'executor');
+  if (testing === 'local' && executor !== 'local') throw new Error('local testing requires local executor');
   if (executor === 'local' && !['local', 'hybrid'].includes(testing)) throw new Error('local executor requires local or hybrid testing');
   if (['github', 'cloud-agent'].includes(executor) && !github) throw new Error('executor requires github');
   const projectId = raw.projectId;
@@ -169,6 +170,7 @@ export function summary(c) {
   if (c.platform?.length) lines.push(`平台模块：${c.platform.join('、')}；仅生成配置，不自动执行。`);
   if (c.scale) lines.push('规模方案：沿用 standard 分支规则，并启用拓扑声明。');
   if (c.cloudAgent) lines.push('Cloud Agent：生成项目接入配置；执行需要单独授权和配置。');
+  if (['coordinator', 'cloud-agent'].includes(c.executor) && (!c.projectId || c.projectId === 'project')) lines.push('共享 Coordinator 或 Cloud Agent 应改用唯一项目 ID（--project-id）；当前默认 project 可能与其他项目冲突。');
   if (c.topology) lines.push('网络拓扑：拟生成声明，实际网络需要独立配置与核验。');
   lines.push('确认后只生成所选配置与模板，不创建或启动机器、不接线 Git 钩子、不运行测试或部署。');
   return lines.join('\n');
@@ -267,13 +269,17 @@ export async function chooseSetup(root, options = {}) {
     }
     await ask('profile', '方案 rapid / single / dual / standard / scale / custom', 'rapid');
     await ask('testing', '测试：off 关闭 / local 本机 / remote 远程（推荐）/ hybrid 两者', 'off');
-    await ask('projectId', '项目 ID（小写）', 'project');
-    if (raw.projectId === 'project' && options.projectId === undefined) delete raw.projectId;
     if (raw.testing !== 'off') {
       const remote = ['remote', 'hybrid'].includes(raw.testing);
       await ask('github', '安装 GitHub 手动工作流模板 yes / no', remote ? 'yes' : 'no');
-      const fallback = remote ? (raw.github === true || raw.github === 'yes' ? 'github' : 'coordinator') : 'local';
-      await ask('executor', '执行方式 local / github / coordinator / cloud-agent', fallback);
+      const enabled = raw.github === true || raw.github === 'yes';
+      const available = raw.testing === 'local' ? ['local'] : raw.testing === 'remote'
+        ? (enabled ? ['github', 'coordinator', 'cloud-agent'] : ['coordinator'])
+        : (enabled ? ['local', 'github', 'coordinator', 'cloud-agent'] : ['local', 'coordinator']);
+      const fallback = remote ? (enabled ? 'github' : 'coordinator') : 'local';
+      validators.executor = (v) => choice(v, available, 'executor');
+      if (available.length > 1) await ask('executor', `执行方式 ${available.join(' / ')}`, fallback);
+      else if (raw.executor === undefined) raw.executor = available[0];
     }
     if (raw.testing === 'remote' || raw.testing === 'hybrid') {
       await ask('machines', '远程测试机器数量 1–64', '1');

@@ -2,14 +2,16 @@ import { moduleNames } from './machines.mjs';
 import { stagesFor } from '../profiles.mjs';
 
 // These are deliberately failing starting points, not acceptance evidence.
+export function moduleStarter(id) {
+  return `// Starter for module ${id}. Replace with real assertions.\nconsole.error(${JSON.stringify(`Implement the ${id} unit tests before accepting this module.`)});\nprocess.exitCode = 1;\n`;
+}
 export function testingFiles(config, machines) {
   const modules = moduleNames(config);
   const files = {};
   const definitions = modules.map((id) => {
     const root = `engineering/testing/modules/${id}`;
     const script = `${root}/unit/check.mjs`;
-    files[script] =
-      `// Starter for module ${id}. Replace with real assertions.\nconsole.error(${JSON.stringify(`Implement the ${id} unit tests before accepting this module.`)});\nprocess.exitCode = 1;\n`;
+    files[script] = moduleStarter(id);
     return { id, root, script };
   });
   files['.vibe-coding/delivery/quality.json'] = {

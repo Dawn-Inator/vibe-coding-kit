@@ -43,3 +43,5 @@ node .vibe-coding/kit/cli.mjs delivery cloud-agent status --request-id 123e4567-
 `run` 需要显式 `--execute yes` 和 UUID；重复同一 ID 的相同请求返回已有记录，不同内容会冲突。`status` 查询 broker 记录；当已绑定 provider ID 且处于 submitted 或 running 时，会按该 ID 回读阿里云 `DescribeInvocationResults` 或 GitHub 对应 workflow run。GitHub 返回 204 时没有 run ID，无法由此自动绑定回读；unknown 也不会自动重发。提交成功或取得 provider ID 不代表远端任务成功，仍须独立核对实际产物与验收证据。若超时或状态不明，先核对已有请求及提供方状态，不要以新 ID 盲目重试。即使返回成功也须按项目验收规则核对证据、提交和目标环境；状态记录不授予发布许可。
 
 状态回读依赖 provider ID 与提供方响应，返回的记录不保证无限期新鲜；按项目要求核对实际时间、目标和运行结果。启用操作不等于授权：除只读状态外须匹配未过期的完整请求 grant，详见 [部署与授权](deployment.md)。
+
+`run` 的 `replayed` 标明本次是否读取同一请求 ID 的已有回执：`true` 表示未再次派发，`false` 表示首次提交；旧版服务端未提供该字段时为 `null`，不能推断是否新提交。它是响应信息，不写入持久回执。`stages.execution` 是执行状态投影，与请求返回成功分开；合成构建标为 `simulated`，缺少真实构建证据为 `unknown`。GitHub 返回 204 且没有 run ID 时，状态保持 `submitted`，查询返回 `fresh: false` 和 `refreshError: provider-id-unavailable`，需通过独立可信渠道核对，不能自动重发或当作执行完成。

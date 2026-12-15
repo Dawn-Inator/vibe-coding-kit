@@ -464,6 +464,22 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "testing": {
+            "const": "local"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "executor": {
+            "const": "local"
+          }
+        }
+      }
     }
   ]
 }

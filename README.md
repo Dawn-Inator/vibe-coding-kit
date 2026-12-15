@@ -147,3 +147,5 @@ Kit's own `npm test` runs test files with CPU-aware concurrency capped at four b
 ## 能力导航
 
 Core 包含技能、工作区与项目初始化；[Delivery](tutorial/delivery/README.md)管理配置与验收；执行方式包括本机、GitHub、Coordinator 和 [Cloud Agent](tutorial/delivery/cloud-agent/README.md)；基础设施声明见 [Topology](tutorial/delivery/topology.md) 与 [Estate](tutorial/delivery/estate/README.md)。具体权威配置与派生文件见[目录说明](tutorial/kit-layout.md)。
+
+已有项目可用 `delivery configure --check` 预览模块、机器与执行器调整；审阅后以 `--confirm yes` 应用。详见[引导](tutorial/delivery/onboarding.md#调整已有项目)。

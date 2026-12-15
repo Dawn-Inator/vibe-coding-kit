@@ -99,7 +99,8 @@ function requirements(module) {
       resources[key] = Math.max(resources[key] ?? 0, value);
     }
   resources.cpu ??= 1;
-  return { requires, resources };
+  const exclusiveResources = [...new Set(module.tasks.map((task) => task.exclusiveResource).filter(Boolean))];
+  return { requires, resources, exclusiveResources };
 }
 function checkCheckout(root, sha) {
   const run = (args) => {
@@ -137,7 +138,22 @@ async function submit(root, options) {
       requirements: JSON.stringify(requirements(module)),
     },
   );
-  return { ok: true, job: parseJsonLines(rows)[0] };
+  const stored = parseJsonLines(rows)[0];
+  const replayed = stored.id !== job;
+  const receiptStatus =
+    stored.state === 'finished'
+      ? await query(
+          `SELECT payload->>'status' FROM kit_coordinator.receipts WHERE job_id=:'job' AND attempt=:'attempt'::integer;`,
+          options,
+          { job: stored.id, attempt: stored.attempt },
+        )
+      : undefined;
+  return {
+    ok: true,
+    job: stored,
+    replayed,
+    ...(stored.state === 'finished' ? { receiptStatus: receiptStatus || null } : {}),
+  };
 }
 async function reclaim(options) {
   // A finished or expired token cannot write, even if its worker returns later.
@@ -188,34 +204,82 @@ export async function reservation(host, pool, req) {
     return fallback;
   }
 }
-async function claim(options, project, sha, moduleId, host, physicalHost, pool, budget) {
+async function busyResources() {
+  const directory = process.env.KIT_HOST_LOCK_DIRECTORY;
+  if (!directory) return { all: false, names: [] };
+  try {
+    const { validateHostDirectory } = await import('../github-delivery/host-lease.mjs');
+    validateHostDirectory(directory);
+    const lock = join(directory, 'kit-delivery-host.lock');
+    let st;
+    try {
+      st = await lstat(lock);
+    } catch (e) {
+      if (e.code === 'ENOENT') return { all: false, names: [] };
+      throw e;
+    }
+    if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== process.getuid() || st.mode & 0o077)
+      return { all: true, names: [] };
+    const file = join(lock, 'slots.json');
+    const fs = await lstat(file);
+    if (
+      !fs.isFile() ||
+      fs.isSymbolicLink() ||
+      fs.uid !== process.getuid() ||
+      fs.mode & 0o077 ||
+      fs.size > 1048576
+    )
+      return { all: true, names: [] };
+    const data = JSON.parse(await readFile(file, 'utf8'));
+    if (
+      !Array.isArray(data.leases) ||
+      data.leases.some(
+        (x) =>
+          !x ||
+          typeof x.exclusive !== 'boolean' ||
+          (x.exclusiveResource !== undefined && typeof x.exclusiveResource !== 'string'),
+      )
+    )
+      return { all: true, names: [] };
+    return {
+      all: data.leases.some((x) => x.exclusive),
+      names: data.leases.map((x) => x.exclusiveResource).filter(Boolean),
+    };
+  } catch {
+    return { all: true, names: [] };
+  }
+}
+async function claim(options, project, sha, host, physicalHost, pool, candidates) {
   const token = randomUUID();
   const text = await query(
     `BEGIN;
+    SELECT pg_advisory_xact_lock(hashtextextended('kit-fair:' || :'project' || ':' || :'revision',0));
     SELECT pg_advisory_xact_lock(hashtextextended('kit-host:' || :'physicalhost',0));
-    SET LOCAL kit_coordinator.claim_version = '2';
-    WITH candidate AS (
-      SELECT j.id FROM kit_coordinator.jobs j WHERE j.state='queued' AND j.project=:'project' AND j.revision=:'revision' AND j.module=:'module'
+    SET LOCAL kit_coordinator.claim_version = '3';
+    WITH choices AS (SELECT * FROM jsonb_to_recordset(:'candidates'::jsonb) AS x(module text,budget jsonb)), candidate AS (
+      SELECT j.id,c.budget FROM kit_coordinator.jobs j JOIN choices c ON c.module=j.module
+      WHERE j.state='queued' AND j.project=:'project' AND j.revision=:'revision'
       AND NOT EXISTS (SELECT 1 FROM kit_coordinator.jobs b WHERE b.state='running' AND COALESCE(b.physical_host,b.host)=:'physicalhost'
-        AND (b.host_reservation IS NULL OR (b.host_reservation->>'exclusive')::boolean OR (:'budget'::jsonb->>'exclusive')::boolean OR b.host_reservation->'authority' IS DISTINCT FROM (:'budget'::jsonb->'authority') OR b.host_reservation->'capacity' IS DISTINCT FROM (:'budget'::jsonb->'capacity') OR b.host_reservation->>'slots' IS DISTINCT FROM (:'budget'::jsonb->>'slots')))
-      AND ((:'budget'::jsonb->>'exclusive')::boolean OR (
-        (SELECT count(*) FROM kit_coordinator.jobs b WHERE b.state='running' AND COALESCE(b.physical_host,b.host)=:'physicalhost') < (:'budget'::jsonb->>'slots')::integer
-        AND NOT EXISTS (SELECT 1 FROM jsonb_each_text(:'budget'::jsonb->'capacity') cap WHERE
-          COALESCE((SELECT sum((b.host_reservation->'resources'->>cap.key)::numeric) FROM kit_coordinator.jobs b WHERE b.state='running' AND COALESCE(b.physical_host,b.host)=:'physicalhost'),0) + COALESCE((:'budget'::jsonb->'resources'->>cap.key)::numeric,0) > cap.value::numeric)))
-      ORDER BY j.created_at,j.id FOR UPDATE OF j SKIP LOCKED LIMIT 1
-    ), claimed AS (UPDATE kit_coordinator.jobs j SET state='running', attempt=j.attempt+1, token=:'token', host=:'host', physical_host=:'physicalhost', pool=:'pool', host_reservation=:'budget'::jsonb, lease_until=clock_timestamp()+interval '60 seconds', updated_at=clock_timestamp() FROM candidate c WHERE j.id=c.id RETURNING j.*)
+        AND (b.host_reservation IS NULL OR NOT (b.host_reservation ? 'exclusiveResources') OR (b.host_reservation->>'exclusive')::boolean OR (c.budget->>'exclusive')::boolean OR b.host_reservation->'authority' IS DISTINCT FROM c.budget->'authority' OR b.host_reservation->'capacity' IS DISTINCT FROM c.budget->'capacity' OR b.host_reservation->>'slots' IS DISTINCT FROM c.budget->>'slots'
+          OR (b.host_reservation->'exclusiveResources') ?| ARRAY(SELECT jsonb_array_elements_text(c.budget->'exclusiveResources'))))
+      AND ((c.budget->>'exclusive')::boolean OR (
+        (SELECT count(*) FROM kit_coordinator.jobs b WHERE b.state='running' AND COALESCE(b.physical_host,b.host)=:'physicalhost') < (c.budget->>'slots')::integer
+        AND NOT EXISTS (SELECT 1 FROM jsonb_each_text(c.budget->'capacity') cap WHERE
+          COALESCE((SELECT sum((b.host_reservation->'resources'->>cap.key)::numeric) FROM kit_coordinator.jobs b WHERE b.state='running' AND COALESCE(b.physical_host,b.host)=:'physicalhost'),0) + COALESCE((c.budget->'resources'->>cap.key)::numeric,0) > cap.value::numeric)))
+      ORDER BY (SELECT max(p.last_served_at) FROM kit_coordinator.jobs p WHERE p.project=j.project AND p.revision=j.revision AND p.module=j.module) ASC NULLS FIRST,j.created_at,j.id
+      FOR UPDATE OF j SKIP LOCKED LIMIT 1
+    ), claimed AS (UPDATE kit_coordinator.jobs j SET state='running',attempt=j.attempt+1,token=:'token',host=:'host',physical_host=:'physicalhost',pool=:'pool',host_reservation=c.budget,last_served_at=clock_timestamp(),lease_until=clock_timestamp()+interval '60 seconds',updated_at=clock_timestamp() FROM candidate c WHERE j.id=c.id RETURNING j.*)
     SELECT row_to_json(c) FROM (SELECT ${jobFields}, token FROM claimed) c;
     COMMIT;`,
     options,
     {
       project,
       revision: sha,
-      module: moduleId,
       host,
       physicalhost: physicalHost,
       pool,
       token,
-      budget: JSON.stringify(budget),
+      candidates: JSON.stringify(candidates),
     },
   );
   return parseJsonLines(text)[0];
@@ -253,6 +317,23 @@ async function finish(options, job, receipt) {
   );
   return text === '1';
 }
+export function isPreExecutionContention(tasks) {
+  const leaves = tasks.flatMap((t) => (Array.isArray(t.shards) ? t.shards : [t]));
+  const busyReason = (t) =>
+    t.reasonCode === 'HOST_QUEUE_TIMEOUT' ||
+    (typeof t.reason === 'string' && /^(host busy|host budget busy|Host is busy)/.test(t.reason));
+  return (
+    tasks.every((t) => !t.startedAt && !t.scheduledAt) &&
+    leaves.some(busyReason) &&
+    leaves.every(
+      (t) =>
+        t.status === 'blocked' &&
+        !t.scheduledAt &&
+        !t.startedAt &&
+        (busyReason(t) || (typeof t.reason === 'string' && /^Dependency .+ did not pass$/.test(t.reason))),
+    )
+  );
+}
 async function work(root, options) {
   const sha = revision(options.revision),
     host = id(options.host, 'host'),
@@ -263,25 +344,26 @@ async function work(root, options) {
   const { eligibleHosts } = await import('../pool/index.mjs');
   const { runQuality } = await import('../quality/index.mjs');
   await reclaim(options);
-  let job, assignedHost;
+  const busy = await busyResources();
+  if (busy.all) return { ok: true, claimed: false };
+  const candidates = [],
+    hostsByModule = new Map();
   for (const module of data.modules) {
     const req = requirements(module);
-    const hosts = eligibleHosts(root, { pool, project: data.project, module: module.id, ...req });
-    const matched = hosts.find((h) => h.id === host);
-    if (!matched) continue;
-    job = await claim(
-      options,
-      data.project,
-      sha,
-      module.id,
-      host,
-      id(matched.physicalHost ?? matched.id, 'physical host'),
-      pool,
-      await reservation(matched, pool, req),
+    if (req.exclusiveResources.some((name) => busy.names.includes(name))) continue;
+    const matched = eligibleHosts(root, { pool, project: data.project, module: module.id, ...req }).find(
+      (h) => h.id === host,
     );
-    if (job) assignedHost = matched;
-    if (job) break;
+    if (!matched) continue;
+    const budget = await reservation(matched, pool, req);
+    budget.exclusiveResources = req.exclusiveResources;
+    candidates.push({ module: module.id, budget });
+    hostsByModule.set(module.id, matched);
   }
+  if (!candidates.length) return { ok: true, claimed: false };
+  const physicalHost = id(hostsByModule.values().next().value.physicalHost ?? host, 'physical host');
+  const job = await claim(options, data.project, sha, host, physicalHost, pool, candidates);
+  const assignedHost = job && hostsByModule.get(job.module);
   if (!job) return { ok: true, claimed: false };
   let lost = false,
     beatBusy = false,
@@ -339,6 +421,18 @@ async function work(root, options) {
       !receipt.runId
     )
       throw new Error('quality receipt identity mismatch');
+    const tasks = receipt.tasks ?? [];
+    const contention = isPreExecutionContention(tasks);
+    if (contention) {
+      const released = await query(
+        `WITH released AS (UPDATE kit_coordinator.jobs SET state='queued',token=NULL,host=NULL,physical_host=NULL,pool=NULL,lease_until=NULL,updated_at=clock_timestamp() WHERE id=:'job' AND attempt=:'attempt'::integer AND token=:'token' AND state='running' AND lease_until>clock_timestamp() RETURNING id) SELECT count(*) FROM released;`,
+        options,
+        { job: job.id, attempt: job.attempt, token: job.token },
+      );
+      return released === '1'
+        ? { ok: true, claimed: true, requeued: true, job: job.id, attempt: job.attempt }
+        : { ok: false, error: 'lease expired; result rejected', job: job.id };
+    }
     if (!(await finish(options, job, receipt)))
       return { ok: false, error: 'lease expired; result rejected', job: job.id };
     return { ok: result.ok === true, claimed: true, job: job.id, attempt: job.attempt, receipt };
@@ -424,8 +518,20 @@ export async function run(root, action, options = {}) {
       migrations: [
         'optional/runner-pool/migrations/001-coordinator.sql',
         'optional/runner-pool/migrations/002-shared-capacity.sql',
+        'optional/runner-pool/migrations/003-fairness.sql',
       ],
       downgrade: 'optional/runner-pool/migrations/002-shared-capacity-down.sql',
+      downgrades: [
+        { action: 'down-v3', version: 2, migration: 'optional/runner-pool/migrations/003-fairness-down.sql' },
+        {
+          action: 'down-v2',
+          version: 1,
+          migrations: [
+            'optional/runner-pool/migrations/003-fairness-down.sql',
+            'optional/runner-pool/migrations/002-shared-capacity-down.sql',
+          ],
+        },
+      ],
       requires: ['psql', 'PGSERVICE', 'dedicated test control database', 'trusted clean checkout'],
     };
   if (action === 'migrate') {
@@ -439,7 +545,14 @@ export async function run(root, action, options = {}) {
       ),
       options,
     );
-    return { ok: true, version: 2 };
+    await query(
+      await readFile(
+        fileURLToPath(new URL('../../optional/runner-pool/migrations/003-fairness.sql', import.meta.url)),
+        'utf8',
+      ),
+      options,
+    );
+    return { ok: true, version: 3 };
   }
   if (action === 'submit') return submit(root, options);
   if (action === 'work') return work(root, options);
@@ -455,9 +568,32 @@ export async function run(root, action, options = {}) {
     );
     return { ok: result === '1', cancelled: result === '1' };
   }
+  if (action === 'down-v3') {
+    if (options.confirmEmpty !== 'yes')
+      throw new Error('down-v3 requires --confirm-empty yes after fencing workers');
+    await query(
+      await readFile(
+        fileURLToPath(
+          new URL('../../optional/runner-pool/migrations/003-fairness-down.sql', import.meta.url),
+        ),
+        'utf8',
+      ),
+      options,
+    );
+    return { ok: true, version: 2 };
+  }
   if (action === 'down-v2') {
     if (options.confirmEmpty !== 'yes')
       throw new Error('down-v2 requires --confirm-empty yes after fencing workers');
+    await query(
+      await readFile(
+        fileURLToPath(
+          new URL('../../optional/runner-pool/migrations/003-fairness-down.sql', import.meta.url),
+        ),
+        'utf8',
+      ),
+      options,
+    );
     await query(
       await readFile(
         fileURLToPath(

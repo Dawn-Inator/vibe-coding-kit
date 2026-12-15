@@ -174,6 +174,7 @@ export function checkConsistency(root, model) {
         new Set(ids(machine.buildHosts)).size !== machine.buildHosts.length
       )
         errors.push('invalid machine host IDs');
+      // Runtime health is evidence, not static inventory; legacy inline health is intentionally ignored.
       const hostFields = (hosts) => Array.isArray(hosts) ? hosts.map((h) => ({ id: h?.id, physicalHost: h?.physicalHost || h?.id, environment: h?.environment, slots: h?.slots, physicalSlots: h?.physicalSlots, resources: h?.resources, physicalResources: h?.physicalResources, capabilities: Array.isArray(h?.capabilities) ? [...h.capabilities].sort() : null, projects: Array.isArray(h?.projects) ? [...h.projects].sort() : null, modules: Array.isArray(h?.modules) ? [...h.modules].sort() : null, owner:h?.owner })).sort((a, b) => String(a.id).localeCompare(String(b.id))) : null;
       if (machine.hosts.some((h) => !h || typeof h.id !== 'string' || !h.id || !Number.isInteger(h.slots) || h.slots < 1 || !Array.isArray(h.modules))) errors.push('invalid runner identity, slots or modules');
       if (pool && (pool.mode !== config.pool || !equal(hostFields(pool.hosts), hostFields(machine.hosts)))) errors.push('pool differs from machine plan');

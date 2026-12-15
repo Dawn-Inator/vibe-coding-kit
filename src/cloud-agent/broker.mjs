@@ -77,6 +77,7 @@ export function createBroker({ config, directory, dispatch, refresh, loadConfig 
       (r.providerId !== undefined && !safeProvider(r.providerId))
     )
       throw new Error('invalid receipt');
+    delete r.replayed;
     return r;
   }
   async function syncDir() {
@@ -114,7 +115,10 @@ export function createBroker({ config, directory, dispatch, refresh, loadConfig 
   async function status(projectId, requestId) {
     await ready;
     if (projectId !== config.project || !safeId(requestId)) throw new Error('invalid request');
-    if (pending.has(requestId)) return view(await pending.get(requestId).promise);
+    if (pending.has(requestId)) {
+      const { replayed, ...receipt } = await pending.get(requestId).promise;
+      return view(receipt);
+    }
     const receipt = await load(requestId);
     if (receipt.state === 'running' && !receipt.providerId && !active.has(requestId)) {
       const unknown = { ...receipt, state: 'unknown' };
@@ -155,6 +159,12 @@ export function createBroker({ config, directory, dispatch, refresh, loadConfig 
       refreshing.set(requestId, work);
       return work;
     }
+    if (
+      !receipt.providerId &&
+      ['module-test', 'app-build'].includes(receipt.operation) &&
+      receipt.state === 'submitted'
+    )
+      return view(receipt, false, null, 'provider-id-unavailable');
     return view(receipt);
   }
   async function submitOnce(request) {
@@ -184,7 +194,12 @@ export function createBroker({ config, directory, dispatch, refresh, loadConfig 
       const previous = await load(request.requestId);
       if (previous.digest !== digest || previous.operation !== request.operation)
         throw new Error('request id conflict');
-      return previous;
+      if (previous.state === 'running' && !previous.providerId && !active.has(request.requestId)) {
+        const unknown = { ...previous, state: 'unknown' };
+        await replace(unknown);
+        return { ...unknown, replayed: true };
+      }
+      return { ...previous, replayed: true };
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
     }
@@ -214,9 +229,9 @@ export function createBroker({ config, directory, dispatch, refresh, loadConfig 
       if (previous.state === 'running' && !previous.providerId) {
         const unknown = { ...previous, state: 'unknown' };
         await replace(unknown);
-        return unknown;
+        return { ...unknown, replayed: true };
       }
-      return previous;
+      return { ...previous, replayed: true };
     }
     // Mark active before the first await after exclusive creation.
     active.set(request.requestId, true);
@@ -254,11 +269,11 @@ export function createBroker({ config, directory, dispatch, refresh, loadConfig 
           ...construction(request.operation, result),
         };
         await replace(receipt);
-        return receipt;
+        return { ...receipt, replayed: false };
       } catch {
         const receipt = { ...base, state: 'unknown' };
         await replace(receipt);
-        return receipt;
+        return { ...receipt, replayed: false };
       }
     } finally {
       if (f) await f.close();
@@ -271,7 +286,9 @@ export function createBroker({ config, directory, dispatch, refresh, loadConfig 
     const digest = digestRequest(snapshot);
     const existing = pending.get(snapshot.requestId);
     if (existing)
-      return existing.digest === digest ? existing.promise : Promise.reject(new Error('request id conflict'));
+      return existing.digest === digest
+        ? existing.promise.then((result) => ({ ...result, replayed: true }))
+        : Promise.reject(new Error('request id conflict'));
     const promise = submitOnce(snapshot).finally(() => pending.delete(snapshot.requestId));
     pending.set(snapshot.requestId, { digest, promise });
     return promise;

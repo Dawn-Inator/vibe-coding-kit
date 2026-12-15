@@ -73,3 +73,5 @@
 需要跨本地与云端使用同一操作契约时，参见 [Cloud Agent](delivery/cloud-agent/README.md)。
 
 按 [目录与配置来源](kit-layout.md) 区分 Core、Delivery、执行器与基础设施。
+
+已有项目调整模块与执行器见 [Delivery configure](delivery/onboarding.md#调整已有项目)。

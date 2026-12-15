@@ -471,3 +471,84 @@ test('onboarding starters use the planned modules and leave assertions explicitl
   const single = testingFiles({ ...base, profile: 'single' }, machines);
   assert.deepEqual(Object.keys(single['.vibe-coding/delivery/release.json'].environments), ['prod']);
 });
+
+test('external remote evidence is bound, refreshed and invalidated on failure', async (t) => {
+  const state = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'pool-state-'));
+  const previous = process.env.KIT_POOL_STATE_DIRECTORY;
+  process.env.KIT_POOL_STATE_DIRECTORY = state;
+  t.after(() => {
+    if (previous === undefined) delete process.env.KIT_POOL_STATE_DIRECTORY;
+    else process.env.KIT_POOL_STATE_DIRECTORY = previous;
+    fs.rmSync(state, { recursive: true, force: true });
+  });
+  const adapter = path.join(state, 'health.cjs');
+  const health = () =>
+    fs.writeFileSync(
+      adapter,
+      `console.log(JSON.stringify({hostId:process.argv[2],status:'ready',checkedAt:Date.now(),ttlMs:30000,leaseUntil:Date.now()+30000,limits:{slots:1,resources:{cpu:1,memoryMb:100,db:0,diskMb:100}}}))`,
+    );
+  health();
+  const remote = host('one', 'orders', {
+    environment: 'remote',
+    lifecycle: {
+      maxCost: 1,
+      start: [process.execPath, adapter],
+      stop: [process.execPath, adapter],
+      health: [process.execPath, adapter],
+      leases: [process.execPath, adapter],
+    },
+  });
+  const root = setup(t, { version: 1, mode: 'shared', hosts: [remote] });
+  const query = { project: 'demo', module: 'orders', requires: ['node'] };
+  assert.equal(eligibleHosts(root, query).length, 0);
+  assert.equal((await run(root, 'refresh', { host: 'one', check: true })).ok, true);
+  assert.equal(eligibleHosts(root, query).length, 0);
+  assert.equal((await run(root, 'refresh', { host: 'one' })).ok, true);
+  assert.equal(eligibleHosts(root, query).length, 1);
+  fs.writeFileSync(adapter, 'process.exit(1)');
+  assert.equal((await run(root, 'refresh', { host: 'one' })).ok, false);
+  assert.equal(eligibleHosts(root, query).length, 0);
+  health();
+  assert.equal((await run(root, 'refresh', { host: 'one' })).ok, true);
+  const configFile = path.join(root, '.vibe-coding/delivery/pool.json');
+  const changed = JSON.parse(fs.readFileSync(configFile));
+  changed.hosts[0].projects = ['other'];
+  fs.writeFileSync(configFile, JSON.stringify(changed));
+  assert.equal(eligibleHosts(root, { ...query, project: 'other' }).length, 0);
+});
+
+test('read-only refresh, status summary and reserved capacity filename are isolated', async (t) => {
+  const state = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'pool-readonly-'));
+  const previous = process.env.KIT_POOL_STATE_DIRECTORY;
+  process.env.KIT_POOL_STATE_DIRECTORY = state;
+  t.after(() => {
+    if (previous === undefined) delete process.env.KIT_POOL_STATE_DIRECTORY;
+    else process.env.KIT_POOL_STATE_DIRECTORY = previous;
+    fs.rmSync(state, { recursive: true, force: true });
+  });
+  const adapter = path.join(state, 'health.cjs');
+  const capacity = path.join(state, 'kit-delivery-capacity.json');
+  fs.writeFileSync(capacity, '{"version":1}');
+  fs.writeFileSync(
+    adapter,
+    `console.log(JSON.stringify({hostId:process.argv[2],status:'ready',checkedAt:Date.now(),ttlMs:30000,leaseUntil:Date.now()+30000,privateData:'secret'}))`,
+  );
+  const remote = host('kit-delivery-capacity', 'orders', {
+    environment: 'remote',
+    lifecycle: { health: [process.execPath, adapter] },
+  });
+  const root = setup(t, { version: 1, mode: 'shared', hosts: [remote] });
+  assert.equal((await run(root, 'refresh', { host: remote.id })).ok, true);
+  assert.equal(fs.readFileSync(capacity, 'utf8'), '{"version":1}');
+  const status = (await run(root, 'status')).hosts[0];
+  assert.equal(status.health.state, 'ready');
+  assert.equal(status.health.source, 'runtime');
+  assert.ok(!JSON.stringify(status).includes('secret'));
+  assert.equal((await run(root, 'start', { host: remote.id, cost: 0, approve: 'start' })).ok, false);
+  fs.writeFileSync(
+    adapter,
+    `console.log(JSON.stringify({hostId:process.argv[2],status:'ready',checkedAt:Date.now(),ttlMs:30000,leaseUntil:Date.now()+30000,limits:null}))`,
+  );
+  assert.equal((await run(root, 'refresh', { host: remote.id })).ok, false);
+  assert.equal((await run(root, 'status')).hosts[0].health.state, 'unknown');
+});

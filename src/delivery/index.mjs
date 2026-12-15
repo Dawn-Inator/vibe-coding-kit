@@ -227,7 +227,7 @@ async function install(root, action, options, setup = null) {
     ? [
         ...new Set([
           ...(previous?.components || []).filter(
-            (name) => (!['ops', 'platform', 'architecture', 'release', 'cloud-agent'].includes(name) || setup.components.includes(name)) && !(setup.config.testing === 'off' && ['quality', 'pool', 'policy', 'coordinator'].includes(name)),
+            (name) => (!['ops', 'platform', 'architecture', 'release', 'cloud-agent', 'coordinator'].includes(name) || setup.components.includes(name)) && !(setup.config.testing === 'off' && ['quality', 'pool', 'policy', 'coordinator'].includes(name)),
           ),
           ...setup.components,
         ]),
@@ -256,7 +256,7 @@ async function install(root, action, options, setup = null) {
   if (
     previous &&
     previous.components.some(
-      (name) => !components.includes(name) && !(setup && (['ops', 'platform', 'architecture', 'release', 'cloud-agent'].includes(name) || (setup.config.testing === 'off' && ['quality', 'pool', 'policy', 'coordinator'].includes(name)))),
+      (name) => !components.includes(name) && !(setup && (['ops', 'platform', 'architecture', 'release', 'cloud-agent', 'coordinator'].includes(name) || (setup.config.testing === 'off' && ['quality', 'pool', 'policy', 'coordinator'].includes(name)))),
     )
   )
     throw new Error('Use delivery disable to deactivate components and their managed workflows before upgrading');
@@ -349,6 +349,20 @@ async function install(root, action, options, setup = null) {
     }
     files[path] = digest(data);
     if (!current || !current.equals(data)) writes.push([path, data, current, mode]);
+  }
+  if (action === 'configure' && setup?.removedModules?.length) {
+    const { moduleStarter } = await import('../onboarding/starter.mjs');
+    for (const id of setup.removedModules) {
+      const path = `engineering/testing/modules/${id}/unit/check.mjs`;
+      const current = read(root, path);
+      const starter = moduleStarter(id);
+      if (current && (!files[path] || digest(current) !== files[path] || current.toString('utf8') !== starter)) {
+        conflicts.push({ path, reason: 'Removed module contains a customized or unmanaged test; preserve and review it before removing the module' });
+        continue;
+      }
+      if (current) writes.push([path, null, current]);
+      delete files[path];
+    }
   }
   {
     const obsolete = new Set(setup ? ['.vibe-coding/delivery/network/fleet.json', '.vibe-coding/delivery/network/aliyun.json'] : []);
@@ -539,39 +553,75 @@ async function locked(root, operation) {
     unlinkSync(full);
   }
 }
+const setupChoices = [
+  'profile',
+  'testing',
+  'machines',
+  'provider',
+  'slots',
+  'source',
+  'pool',
+  'github',
+  'autoStop',
+  'builds',
+  'buildPool',
+  'topology',
+  'ops',
+  'platform',
+  'cloudAgent',
+  'executor',
+  'projectId',
+  'modules',
+  'moduleInputs',
+  'acceptance',
+  'trigger',
+  'testMode',
+  'confirm',
+];
+
+function configureModules(options, prior, originalModules) {
+  const requested = { ...options };
+  const inherited = {};
+  if (options.modules !== undefined && (options.addModules !== undefined || options.removeModules !== undefined)) throw new Error('--modules cannot be combined with --add-modules or --remove-modules');
+  const parse = (input, flag) => {
+    if (input === undefined) return [];
+    if (typeof input !== 'string' || !input.trim()) throw new Error(`${flag} requires comma-separated module IDs`);
+    const ids = input.split(',').map(x => x.trim());
+    if (ids.some(x => !/^[a-z][a-z0-9-]{0,62}$/.test(x) || ['global', 'policy'].includes(x)) || new Set(ids).size !== ids.length) throw new Error(`${flag} requires unique valid module IDs`);
+    return ids;
+  };
+  const add = parse(options.addModules, '--add-modules'), remove = parse(options.removeModules, '--remove-modules');
+  if (add.length || remove.length) {
+    const original = originalModules;
+    if (add.some(x => original.includes(x) || remove.includes(x)) || remove.some(x => !original.includes(x))) throw new Error('Module additions must be new and removals must exist');
+    requested.modules = [...original.filter(x => !remove.includes(x)), ...add];
+  }
+  delete requested.addModules;
+  delete requested.removeModules;
+  if (requested.modules !== undefined) {
+    const next = Array.isArray(requested.modules) ? requested.modules : requested.modules.split(',').map(x => x.trim()).filter(Boolean);
+    if (!next.length && (options.testing ?? prior.testing) !== 'off') throw new Error('At least one module is required; use --testing off to disable tests');
+    const kept = Object.fromEntries(Object.entries(prior.moduleInputs || {}).filter(([id]) => next.includes(id)));
+    if ((add.length || remove.length) && options.moduleInputs !== undefined) {
+      if (typeof options.moduleInputs !== 'string') throw new Error('moduleInputs must contain module=path pairs');
+      const pairs = options.moduleInputs.split(',').map(item => item.trim().split('='));
+      if (pairs.some(pair => pair.length !== 2 || !pair[0] || !pair[1]) || new Set(pairs.map(pair => pair[0])).size !== pairs.length) throw new Error('moduleInputs must contain unique module=path pairs');
+      requested.moduleInputs = { ...kept, ...Object.fromEntries(pairs) };
+    } else if (options.moduleInputs === undefined) inherited.moduleInputs = kept;
+  }
+  return { requested, inherited };
+}
+
 export async function run(root, action, options = {}) {
   root = resolve(root);
-  if (['init', 'upgrade', 'setup', 'disable'].includes(action)) {
+  if (['init', 'upgrade', 'setup', 'configure', 'disable'].includes(action)) {
     if (options.positional && options.positional.length !== 1)
       throw new Error(`Unexpected delivery ${action} arguments`);
     const baseKeys = new Set(['command', 'positional', 'skill', 'optional', 'projectRoot', 'check']);
     const supplied = Object.keys(options).filter((key) => !baseKeys.has(key));
     const choices = {
-      setup: [
-        'profile',
-        'testing',
-        'machines',
-        'provider',
-        'slots',
-        'source',
-        'pool',
-        'github',
-        'autoStop',
-        'builds',
-        'buildPool',
-        'topology',
-        'ops',
-        'platform',
-        'cloudAgent',
-        'executor',
-        'projectId',
-        'modules',
-        'moduleInputs',
-        'acceptance',
-        'trigger',
-        'testMode',
-        'confirm',
-      ],
+      setup: setupChoices,
+      configure: [...setupChoices, 'addModules', 'removeModules'],
       init: ['components', 'pool', 'example', 'github', 'branchMode', 'testMode', 'trigger'],
       upgrade: ['components', 'pool', 'example', 'github', 'branchMode', 'testMode', 'trigger'],
       disable: ['components'],
@@ -579,10 +629,12 @@ export async function run(root, action, options = {}) {
     const unsupported = supplied.filter((key) => !choices[action].includes(key));
     if (unsupported.length || options.skill?.length || options.optional?.length)
       throw new Error(`Unsupported delivery ${action} options: ${unsupported.join(', ') || 'skill/optional'}`);
-    if (action === 'setup') {
+    if (action === 'setup' || action === 'configure') {
+      if (action === 'configure' && !options.check && options.confirm !== 'yes') throw new Error('delivery configure requires --confirm yes, or --check for preview');
       const { chooseSetup } = await import('../onboarding/choices.mjs');
       const { setupPlan } = await import('../onboarding/plan.mjs');
       const current = loadState(root);
+      if (action === 'configure' && !current?.onboarding) throw new Error('delivery configure requires an existing setup installation');
       if (current && !current.onboarding) {
         const extra = supplied.filter((key) => !['cloudAgent', 'confirm'].includes(key));
         if (options.cloudAgent === undefined || extra.length) throw new Error('Existing delivery installation predates setup; use upgrade/disable or specify only --cloud-agent yes|no');
@@ -607,13 +659,31 @@ export async function run(root, action, options = {}) {
       const requestedRemoteForExecutor = (testing) => ['remote', 'hybrid'].includes(testing);
       const prior = current?.onboarding || {};
       const inherited = { ...prior };
+      const requested = { ...options };
+      let originalModules = prior.modules || [];
+      if (action === 'configure' && current.components.includes('quality')) {
+        const quality = read(root, '.vibe-coding/delivery/quality.json');
+        if (!quality) throw new Error('Cannot configure modules: quality.json is missing');
+        const saved = JSON.parse(quality.toString('utf8'));
+        if (!Array.isArray(saved.modules) || !saved.modules.length || saved.modules.some(m => !m || typeof m.id !== 'string' || !/^[a-z][a-z0-9-]{0,62}$/.test(m.id)) || new Set(saved.modules.map(m => m.id)).size !== saved.modules.length) throw new Error('Cannot configure modules: invalid quality.json');
+        originalModules = saved.modules.map(m => m.id);
+      }
+      if (action === 'configure') {
+        const changes = configureModules(options, prior, originalModules);
+        Object.assign(requested, changes.requested);
+        delete requested.addModules;
+        delete requested.removeModules;
+        Object.assign(inherited, changes.inherited);
+      }
+
       if (options.testing === 'off' && prior.testing !== 'off') {
         for (const key of ['modules', 'moduleInputs', 'acceptance', 'trigger', 'testMode', 'executor'])
           if (options[key] === undefined) delete inherited[key];
         if (options.buildPool === undefined && prior.buildPool === 'shared') delete inherited.buildPool;
       }
+      if (['github', 'cloud-agent'].includes(options.executor) && options.github === undefined) inherited.github = true;
       if (options.pool === 'exclusive' && options.slots === undefined && prior.pool !== 'exclusive') delete inherited.slots;
-      if (options.testing !== 'off' && !options.modules && Array.isArray(prior.modules) && !prior.modules.length && ['dedicated', 'mixed'].includes(prior.pool)) {
+      if (options.testing !== 'off' && requested.modules === undefined && Array.isArray(prior.modules) && !prior.modules.length && ['dedicated', 'mixed'].includes(prior.pool)) {
         const quality = read(root, '.vibe-coding/delivery/quality.json');
         if (quality) {
           const saved = JSON.parse(quality.toString());
@@ -623,7 +693,11 @@ export async function run(root, action, options = {}) {
 
       if (options.profile !== undefined) {
         delete inherited.scale;
-        if (options.profile === 'rapid' && options.acceptance === undefined) delete inherited.acceptance;
+        if (options.profile === 'rapid') {
+          if (options.acceptance === undefined) delete inherited.acceptance;
+          if (options.trigger === undefined) delete inherited.trigger;
+          if (options.testMode === undefined) delete inherited.testMode;
+        }
         if (options.topology === undefined && (options.profile === 'scale' || (options.profile === 'standard' && prior.profile === 'rapid'))) inherited.topology = true;
       }
       const wasRemote = ['remote', 'hybrid'].includes(prior.testing);
@@ -643,6 +717,10 @@ export async function run(root, action, options = {}) {
           'Existing remote setup has no provider. Choose explicitly with delivery setup --provider custom or --provider aliyun; existing GitHub setting will be retained unless changed.',
         );
       }
+      if (options.testing === 'off' && options.github === undefined) {
+        const builds = options.builds ?? prior.builds;
+        if (!(Array.isArray(builds) ? builds.length : builds && builds !== 'none')) delete inherited.github;
+      }
       if (!wasRemote && requestedRemote) {
         // Local-only defaults are not choices for a newly selected remote fleet.
         for (const key of ['machines', 'github', 'provider'])
@@ -655,22 +733,25 @@ export async function run(root, action, options = {}) {
         if ((options.testing ?? prior.testing) === 'off' && options.github === undefined && !hasBuilds)
           delete inherited.github;
       }
-      const chosen = await chooseSetup(root, { ...inherited, ...options });
+      const chosen = await chooseSetup(root, { ...inherited, ...requested });
       if (!chosen) return { ok: true, action, declined: true, writes: [] };
       const plan = setupPlan(chosen);
+      if (action === 'configure' && requested.modules !== undefined && plan.config.testing !== 'off') plan.removedModules = originalModules.filter(id => !plan.config.modules.includes(id));
       if (current?.onboarding) {
         if (
-          plan.config.testing !== 'off' && current.components.some((name) => ['quality', 'architecture'].includes(name)) &&
+          action !== 'configure' && plan.config.testing !== 'off' && current.components.some((name) => ['quality', 'architecture'].includes(name)) &&
           JSON.stringify(inherited.modules) !== JSON.stringify(plan.config.modules)
         )
           throw new Error(
             'Changing modules requires disabling quality, policy, architecture and release first; review retained starter files before reconfiguring',
           );
-        const previousPlan = setupPlan({ ...current.onboarding, modules: options.testing === 'off' ? prior.modules : inherited.modules });
+        const oldConfig = { ...current.onboarding, modules: options.testing === 'off' ? prior.modules : inherited.modules };
+        if (oldConfig.testing === 'local' && ['github', 'coordinator', 'cloud-agent'].includes(oldConfig.executor)) oldConfig.executor = 'local';
+        const previousPlan = setupPlan(oldConfig);
         if (
           previousPlan.components.some(
             (name) =>
-              !['ops', 'platform', 'architecture', 'release', 'cloud-agent'].includes(name) &&
+              !['ops', 'platform', 'architecture', 'release', 'cloud-agent', 'coordinator'].includes(name) &&
               current.components.includes(name) &&
               !(plan.config.testing === 'off' && ['quality', 'pool', 'policy', 'coordinator'].includes(name)) &&
               !plan.components.includes(name),
@@ -682,9 +763,15 @@ export async function run(root, action, options = {}) {
       const operation = () => {
         if (JSON.stringify(loadState(root)) !== expected)
           throw new Error('Delivery setup changed while choices were being made; retry');
-        return install(root, 'setup', options, plan);
+        return install(root, action, options, plan);
       };
-      return options.check ? operation() : locked(root, operation);
+      const result = await (options.check ? operation() : locked(root, operation));
+      if (action === 'configure') {
+        const actualAfter = plan.config.testing === 'off' ? [] : plan.config.modules.length ? plan.config.modules : ['app'];
+        result.changes = { before: current.onboarding, after: plan.config, addedModules: actualAfter.filter(x => !originalModules.includes(x)), removedModules: originalModules.filter(x => !actualAfter.includes(x)) };
+        if ((!plan.config.projectId || plan.config.projectId === 'project') && ['coordinator', 'cloud-agent'].includes(plan.config.executor)) result.warnings = [...(result.warnings || []), 'Project ID defaults to project; select a unique --project-id before using shared control.'];
+      }
+      return result;
     }
     const operation = async () => {
       if (action === 'disable') return disable(root, options);
@@ -703,6 +790,8 @@ export async function run(root, action, options = {}) {
             'Existing remote setup has no provider. Use delivery setup --provider custom or --provider aliyun to select it explicitly before upgrading; existing GitHub setting will be retained unless changed.',
           );
         }
+        if (current.onboarding.testing === 'local' && ['github', 'coordinator', 'cloud-agent'].includes(current.onboarding.executor))
+          throw new Error('Existing local testing uses a non-local executor. Run delivery configure --executor local --confirm yes, or select remote/hybrid testing and an appropriate executor.');
         const { setupPlan } = await import('../onboarding/plan.mjs');
         let saved = current.onboarding;
         if (['remote', 'hybrid'].includes(saved.testing) && saved.executor === undefined) saved = { ...saved, executor: 'coordinator' };

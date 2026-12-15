@@ -1,6 +1,6 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, symlinkSync, unlinkSync, writeFileSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -274,4 +274,39 @@ test('main-module detection canonicalizes symlinks and refuses a dead entrypoint
   assert.equal(isMainModule(moduleUrl, alias), true);
   assert.equal(isMainModule(moduleUrl, join(root, 'missing.mjs')), false);
   assert.equal(isMainModule(moduleUrl, ''), false);
+});
+
+
+test('delivery configure CLI previews, applies, and reports conflicting module choices', () => {
+  const root = mkdtempTracked('delivery configure ');
+  const cli = fileURLToPath(new URL('../../cli.mjs', import.meta.url));
+  const call = (...args) => spawnSync(process.execPath, [cli, 'delivery', ...args, '--project-root', root], { cwd: root, encoding: 'utf8', env: isolatedFixtureGitEnv() });
+  const setup = call('setup', '--profile', 'standard', '--testing', 'local', '--modules', 'app', '--confirm', 'yes');
+  assert.equal(setup.status, 0, setup.stderr || setup.stdout);
+  const configPath = join(root, '.vibe-coding/delivery/onboarding.json');
+  const before = readFileSync(configPath, 'utf8');
+  const refused = call('configure', '--add-modules', 'billing');
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr + refused.stdout, /--check|--confirm/);
+  const preview = call('configure', '--add-modules', 'billing', '--check');
+  assert.equal(preview.status, 0, preview.stderr || preview.stdout);
+  const plan = JSON.parse(preview.stdout);
+  assert.deepEqual(plan.changes.addedModules, ['billing']);
+  assert.equal(readFileSync(configPath, 'utf8'), before);
+  const applied = call('configure', '--add-modules', 'billing', '--confirm', 'yes');
+  assert.equal(applied.status, 0, applied.stderr || applied.stdout);
+  assert.ok(JSON.parse(readFileSync(configPath, 'utf8')).modules.includes('billing'));
+  const invalid = call('configure', '--add-modules', 'billing', '--check');
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr + invalid.stdout, /additions|new|conflict/i);
+  const remove = call('configure', '--remove-modules', 'billing', '--check');
+  assert.equal(remove.status, 0, remove.stderr || remove.stdout);
+  assert.deepEqual(JSON.parse(remove.stdout).changes.removedModules, ['billing']);
+});
+
+test('delivery help exposes configure, test, rollback and pool refresh', () => {
+  const cli = fileURLToPath(new URL('../../cli.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [cli, 'help'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  for (const text of ['delivery configure', '--add-modules', '--remove-modules', 'delivery test', 'delivery rollback', 'delivery pool refresh --host']) assert.ok(result.stdout.includes(text), text);
 });

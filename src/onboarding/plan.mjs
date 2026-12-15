@@ -96,6 +96,7 @@ export function setupPlan(raw) {
           '- 选择 pre-commit 后，需自行将 `.vibe-coding/delivery/triggers/pre-commit.mjs` 接入现有钩子；选择 push、pr 或 mixed 后，审核 Kit 的 `templates/delivery/policy/workflow.example.yml` 并按项目情况接线到 `.vibe-coding/delivery/triggers/github.mjs`。不会自动安装这些生效中的钩子或推送工作流。',
           '- 正式发布前，按启用情况配置真实架构归属与发布集成检查。',
         ]),
+    ...(['remote', 'hybrid'].includes(config.testing) ? ['- 远程主机健康状态保存在可信动态目录 `KIT_POOL_STATE_DIRECTORY`，需先配置健康适配器并对每台主机运行 `delivery pool refresh --host ID`；接线和新鲜证据完成前不调度。旧内嵌健康配置保持兼容。'] : []),
     ...(config.builds.length ? ['- 构建配置位于 `.vibe-coding/delivery/build/`；模板使用模拟构建，web 仅支持静态产物，真实构建需先配置并审核配方。'] : []),
     ...(config.topology ? ['- 网络声明位于 `.vibe-coding/delivery/network/`，不代表资源已部署。', '- 基础设施模型位于 `.vibe-coding/delivery/estate.json`；用 `delivery estate plan` 和 `delivery estate check` 审核，运营人员可通过 `--config <项目相对路径>` 指定自有模型。'] : []),
     ...(config.testing !== 'off' || config.builds.length

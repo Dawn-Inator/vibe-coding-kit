@@ -30,3 +30,5 @@ node .vibe-coding/kit/cli.mjs delivery disable --project-root . --components rel
 首次初始化使用脚手架；Delivery 的 `upgrade` 另会审阅受管理模板更新并保留自定义，冲突时不会覆盖。基础 Kit 的 `prepare` 和日常子模块升级不会自动覆盖项目自有文件。详见 [迁移指南](migrations.md)。
 
 启用测试时可指定 `--executor local|github|coordinator|cloud-agent` 和 `--project-id <小写ID>`；执行器与组件约束见[引导](onboarding.md)。既有无 executor 的远程配置按 coordinator 兼容，需显式选择才切换。
+
+已有 setup 项目使用 `delivery configure` 增删模块或调整机器、执行器；先 `--check`，应用须 `--confirm yes`。用户改动的冲突不会强行覆盖；可用 `delivery rollback --check` 查看可回滚记录，参见[迁移与回滚](migrations.md)和[引导](onboarding.md#调整已有项目)。

@@ -189,3 +189,25 @@ test('custom host identity is accepted when machine, pool and topology agree', (
 });
 test('machine pool projection rejects resource and project drift',()=>{const root=dir();try{const model=fixture(root);const path=join(root,'.vibe-coding/delivery/pool.json');const pool=JSON.parse(readFileSync(path));pool.hosts[0].projects=['other'];writeFileSync(path,JSON.stringify(pool));assert.ok(checkConsistency(root,model).some(e=>e.includes('pool differs')));}finally{rmSync(root,{recursive:true,force:true});}});
 test('explicit onboarding project rejects topology with another project',()=>{const root=dir();try{const model=fixture(root),base=join(root,'.vibe-coding/delivery');const configPath=join(base,'onboarding.json'),config=JSON.parse(readFileSync(configPath));config.projectId='my-project';writeFileSync(configPath,JSON.stringify(config));model.project='my-project';assert.ok(checkConsistency(root,model).some(e=>e.includes('topology: project differs')));}finally{rmSync(root,{recursive:true,force:true});}});
+
+test('inline legacy health and runtime changes do not alter static pool consistency', () => {
+  const root = dir();
+  try {
+    const p = setupPlan({profile:'standard', testing:'remote', machines:1, topology:true, ops:['monitoring']});
+    for (const [path, value] of Object.entries(p.files)) {
+      const full = join(root, path); mkdirSync(dirname(full), {recursive:true}); writeFileSync(full, JSON.stringify(value));
+    }
+    const model = structuredClone(p.files['.vibe-coding/delivery/estate.json']); model.monitoring = true;
+    const base = join(root, '.vibe-coding/delivery');
+    const poolPath = join(base,'pool.json'); const pool = JSON.parse(readFileSync(poolPath));
+    pool.hosts[0].health = {status:'ready',checkedAt:123,ttlMs:60000,leaseUntil:456};
+    writeFileSync(poolPath,JSON.stringify(pool));
+    assert.deepEqual(checkConsistency(root,model), []);
+    const machinePath = join(base,'machine-plan.json'); const machine = JSON.parse(readFileSync(machinePath));
+    machine.hosts[0].health = {status:'stopped',checkedAt:0,ttlMs:1,leaseUntil:0};
+    writeFileSync(machinePath,JSON.stringify(machine));
+    assert.deepEqual(checkConsistency(root,model), []);
+    pool.hosts[0].slots += 1; writeFileSync(poolPath,JSON.stringify(pool));
+    assert.ok(checkConsistency(root,model).some(error => error.includes('pool differs')));
+  } finally {rmSync(root,{recursive:true,force:true});}
+});
