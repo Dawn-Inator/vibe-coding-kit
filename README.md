@@ -119,3 +119,7 @@ admission checks and special candidate rules.
 The optional local module acceptance example is described in the [delivery quickstart](tutorial/delivery/quickstart.md).
 
 Kit's own `npm test` runs test files with CPU-aware concurrency capped at four by default. Set `KIT_TEST_CONCURRENCY` to a positive integer (maximum 256) to override it. On a multi-CPU host, a full-suite override of `1` requires a nonempty `KIT_TEST_SERIAL_REASON`. See [test parallelism guidance](guidance/test-parallelism.md). The optional delivery policy requires quality for development, defaults to affected dynamic checks, and makes architecture optional in development but mandatory for formal releases; file sharding is opt-in.
+
+## 可选运维与观测
+
+项目可独立选择监控、日志、链路、告警、运行操作和成本治理模块，通过声明、离线证据检查和受控只读采集了解配置与观测缺口。模块默认不启用；启用配置不会创建云资源、接通采集或证明服务健康。详见[运维与观测指南](tutorial/delivery/ops.md)。

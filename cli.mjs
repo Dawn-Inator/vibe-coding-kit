@@ -900,11 +900,11 @@ async function main() {
       if (!action) throw new Error('Usage: cli.mjs delivery <init|upgrade|doctor|disable|component> [action] [options]');
       if (['init', 'upgrade', 'doctor', 'disable', 'setup'].includes(action) && options.positional.length !== 1) throw new Error(`Unexpected delivery arguments: ${options.positional.slice(1).join(' ')}`);
       if (action === 'setup') {
-        const allowed = new Set(['command', 'positional', 'skill', 'optional', 'projectRoot', 'profile', 'testing', 'modules', 'machines', 'provider', 'source', 'pool', 'slots', 'github', 'autoStop', 'builds', 'buildPool', 'trigger', 'testMode', 'topology', 'confirm', 'check']);
-        if (Object.keys(options).some(key => !allowed.has(key)) || options.skill.length || options.optional.length) throw new Error('Usage: cli.mjs delivery setup [--profile rapid|standard|single|dual|custom] [--testing off|local|remote|hybrid] [--provider aliyun|custom] [--check]');
+        const allowed = new Set(['command', 'positional', 'skill', 'optional', 'projectRoot', 'profile', 'testing', 'modules', 'machines', 'provider', 'source', 'pool', 'slots', 'github', 'autoStop', 'builds', 'buildPool', 'trigger', 'testMode', 'topology', 'ops', 'confirm', 'check']);
+        if (Object.keys(options).some(key => !allowed.has(key)) || options.skill.length || options.optional.length) throw new Error('Usage: cli.mjs delivery setup [--profile rapid|standard|single|dual|custom] [--testing off|local|remote|hybrid] [--provider aliyun|custom] [--ops all|none|<list>] [--check]');
       }
       const { run } = await import('./src/delivery/index.mjs');
-      const setupKeys = ['profile', 'testing', 'modules', 'machines', 'provider', 'source', 'pool', 'slots', 'github', 'autoStop', 'builds', 'buildPool', 'trigger', 'testMode', 'topology', 'confirm', 'check'];
+      const setupKeys = ['profile', 'testing', 'modules', 'machines', 'provider', 'source', 'pool', 'slots', 'github', 'autoStop', 'builds', 'buildPool', 'trigger', 'testMode', 'topology', 'ops', 'confirm', 'check'];
       const forwarded = action === 'setup' ? Object.fromEntries(setupKeys.filter(key => options[key] !== undefined).map(key => [key, options[key]])) : options;
       const result = await run(root, action, forwarded);
       if (action === 'setup') printSetupResult(result, { check: options.check });
@@ -1033,7 +1033,7 @@ async function main() {
       return;
     }
     case 'help':
-      console.log(`Usage: vibe-coding-kit install --project-root <path> --identity-name <name> --identity-email <email> [--url <git-url>] [--ref <tag-or-commit>] [--skill <selection>] [--optional <group>=on|off] [--mirror-policy local|tracked] [--secrets github|vault] [--onboarding rapid|standard|single|dual|custom|skip] [--check]\n       node cli.mjs <init|check|prepare|inspect|secrets|skills|optional configure|worktree|backend-check|hygiene|reuse-catalog|delivery> --project-root <path> [options]\nOptional delivery setup: node cli.mjs delivery setup [--profile rapid|standard|single|dual|custom] [--testing off|local|remote|hybrid] [--provider aliyun|custom] [--check].\nOptional groups: ${OPTIONAL_GROUPS.join(', ')}. Backend: --config <project-relative JSON path>`);
+      console.log(`Usage: vibe-coding-kit install --project-root <path> --identity-name <name> --identity-email <email> [--url <git-url>] [--ref <tag-or-commit>] [--skill <selection>] [--optional <group>=on|off] [--mirror-policy local|tracked] [--secrets github|vault] [--onboarding rapid|standard|single|dual|custom|skip] [--check]\n       node cli.mjs <init|check|prepare|inspect|secrets|skills|optional configure|worktree|backend-check|hygiene|reuse-catalog|delivery> --project-root <path> [options]\nOptional delivery setup: node cli.mjs delivery setup [--profile rapid|standard|single|dual|custom] [--testing off|local|remote|hybrid] [--provider aliyun|custom] [--ops all|none|<list>] [--check].\nOptional groups: ${OPTIONAL_GROUPS.join(', ')}. Backend: --config <project-relative JSON path>`);
       return;
     default: throw new Error(`Unknown command: ${options.command}`);
   }

@@ -23,6 +23,10 @@ export function networkFiles(config, machines) {
   if (provider && !['aliyun', 'custom'].includes(provider)) throw new Error('Invalid provider');
   const github = config.github ?? hasRemote;
   if (typeof github !== 'boolean') throw new Error('Invalid github selection');
+  const ops = config.ops ?? [];
+  const supportedOps = ['monitoring', 'logging', 'tracing', 'alerting', 'operations', 'cost-governance'];
+  if (!Array.isArray(ops) || ops.some((x) => !supportedOps.includes(x)) || new Set(ops).size !== ops.length)
+    throw new Error('Invalid ops selection');
   const model = JSON.parse(readFileSync(template, 'utf8'));
   model.project = 'project';
   const excluded = new Set(samples);
@@ -37,8 +41,41 @@ export function networkFiles(config, machines) {
         !excluded.has(n.id) && (!['dev', 'stg', 'prod'].includes(n.environment) || envs.includes(n.environment)),
     )
     .map((n) => ({ ...n, state: 'planned-placeholder' }));
+  for (const environment of envs)
+    for (const module of ops) {
+      model.nodes.push({
+        id: `ops-${environment}-${module}`,
+        environment,
+        role: module === 'cost-governance' ? 'budget' : 'observability',
+        trust: 'management',
+        public: false,
+        owner: 'platform-team',
+        state: 'planned-placeholder',
+      });
+    }
   const ids = new Set(model.nodes.map((node) => node.id));
   model.edges = model.edges.filter((e) => ids.has(e.from) && ids.has(e.to));
+  for (const environment of envs)
+    for (const module of ops) {
+      const service = `${environment}-service`;
+      const endpoint = `ops-${environment}-${module}`;
+      if (!ids.has(service)) throw new Error(`Missing ${environment} service`);
+      const collection = ['monitoring', 'operations', 'cost-governance'].includes(module);
+      model.edges.push({
+        id: `${endpoint}-service`,
+        from: collection ? endpoint : service,
+        to: collection ? service : endpoint,
+        environment,
+        protocol: 'https',
+        port: 443,
+        direction: 'outbound',
+        public: false,
+        identity: collection ? 'read-only-service-reference' : 'telemetry-write-only-reference',
+        probe: 'operator-readback-and-reachability',
+        owner: 'platform-team',
+      });
+    }
+
   model.onboarding = {
     profile: config.profile,
     testing: config.testing,

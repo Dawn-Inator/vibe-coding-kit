@@ -180,6 +180,10 @@ node .vibe-coding/kit/cli.mjs delivery setup --project-root . --profile rapid --
 
 选择远程或混合测试时，默认推荐阿里云 ECS 与 GitHub 手动模板，也可选择其他提供方或关闭 GitHub；测试默认仍为关闭。审阅结果后按需要应用；创建机器、注册自托管 Runner、接入事件、签名和部署均由项目另行完成。分支、机器数量、机池、构建和测试强度的决策见[中文引导](tutorial/delivery/onboarding.md)，手动组件安装和冲突恢复见[安装说明](tutorial/delivery/install.md)。
 
+## 可选运维模块
+
+交付引导可按项目选择运维与观测模块。先使用 `delivery setup --ops ... --check` 预览，再按项目流程决定是否应用；选择模块本身不执行云操作。配置、证据格式和只读采集边界见[运维与观测指南](tutorial/delivery/ops.md)。
+
 ## 既有项目、检查与日常准备
 
 成熟项目先评估自身配置、脚本和 adapter。`install --check` 是只读预检：有待创建的注册项或文件、或发现冲突时以非零状态退出；它不会替你解决冲突。若传入 `--optional`，检查会展示拟采用的类别设置，但不写配置、不生成投影，也不启动可选组件安装。首次 `install` 要求干净仓库。文件冲突会在写入前报告并保留已有文件；但 submodule 注册或检出失败可能发生在仓库已变更之后。遇到失败先检查 `.gitmodules`、gitlink 和工作区状态，再按报错处理；不要假设重跑 `install` 会重新初始化。对已注册项目，不带 `--optional` 的 `install` 只检查 Kit 与 skill 投影现状，不会重建文件或升级 Kit；显式传入 `--optional` 会应用类别设置、同步对应投影，并对选中的可选组件执行安装或复用。也可用 `optional configure --check --optional <group>=on|off` 只读预览已初始化项目的类别调整。`prepare` 只准备已固定版本，也不会补做 `init`。

@@ -1,0 +1,17 @@
+[Unit]
+Description=Read-only delivery operations evidence check
+
+[Service]
+Type=oneshot
+# Example paths only. Replace both paths and create the dedicated user manually.
+User=ops-check
+Group=ops-check
+EnvironmentFile=/etc/delivery-ops-check.env
+ExecStart=/bin/sh /opt/example-ops/run-ops-check.sh
+TimeoutStartSec=5min
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateNetwork=true
+ProtectSystem=strict
+ProtectHome=true

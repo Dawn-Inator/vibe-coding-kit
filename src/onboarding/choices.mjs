@@ -5,6 +5,15 @@ const testings = ['off', 'local', 'remote', 'hybrid'];
 const triggers = ['manual', 'push', 'pr', 'mixed', 'pre-commit'];
 const modes = ['standard', 'light', 'strict', 'custom'];
 const platforms = ['android', 'ios', 'web'];
+const opsModules = ['monitoring', 'logging', 'tracing', 'alerting', 'operations', 'cost-governance'];
+function parseOps(value) {
+  if (value === undefined || value === '' || value === 'none') return [];
+  const items =
+    value === 'all' ? [...opsModules] : typeof value === 'string' ? value.split(',').map((x) => x.trim()) : value;
+  if (!Array.isArray(items) || items.some((x) => !opsModules.includes(x)) || new Set(items).size !== items.length)
+    throw new Error('ops must be none, all, or unique supported module IDs');
+  return [...items];
+}
 function choice(value, allowed, name) {
   if (!allowed.includes(value)) throw new Error(`${name} must be one of: ${allowed.join(', ')}`);
   return value;
@@ -73,6 +82,7 @@ export function normalizeSetup(raw = {}) {
     throw new Error('testing off requires manual trigger, standard mode and no modules');
   if (testing === 'off' && !builds.length && github) throw new Error('GitHub templates require testing or builds');
   const topology = bool(raw.topology, profile !== 'rapid', 'topology');
+  const ops = parseOps(raw.ops);
   return {
     profile,
     testing,
@@ -88,6 +98,7 @@ export function normalizeSetup(raw = {}) {
     trigger,
     testMode,
     topology,
+    ops,
     ...(remote ? { provider } : {}),
   };
 }
@@ -138,6 +149,7 @@ export function summary(c) {
       `构建：${c.builds.join('、')}；${c.buildPool === 'shared' ? '共享测试机器' : `独立构建机器 ${c.builds.length} 台（每平台一台）`}${c.builds.includes('ios') ? '；iOS 需要 macOS' : ''}。`,
     );
   if (c.github) lines.push('GitHub：拟安装手动工作流模板；Runner 需要另行配置和授权。');
+  if (c.ops?.length) lines.push(`运维模块：${c.ops.join('、')}；仅生成声明和配置，不创建资源，也不启用自动修复。`);
   if (c.topology) lines.push('网络拓扑：拟生成声明，实际网络需要独立配置与核验。');
   lines.push('确认后只生成所选配置与模板，不创建或启动机器、不接线 Git 钩子、不运行测试或部署。');
   return lines.join('\n');
@@ -165,6 +177,7 @@ export async function chooseSetup(root, options = {}) {
     'trigger',
     'testMode',
     'topology',
+    'ops',
   ])
     if (options[key] !== undefined) raw[key] = options[key];
   if (noninteractive) {
@@ -192,6 +205,7 @@ export async function chooseSetup(root, options = {}) {
       github: (v) => bool(v, false, 'github'),
       autoStop: (v) => bool(v, false, 'autoStop'),
       topology: (v) => bool(v, false, 'topology'),
+      ops: (v) => parseOps(v),
       builds: (v) => {
         const items = v === 'none' || !v ? [] : v.split(',').map((x) => x.trim());
         if (items.some((x) => !platforms.includes(x)) || new Set(items).size !== items.length)
@@ -256,6 +270,12 @@ export async function chooseSetup(root, options = {}) {
         ['remote', 'hybrid'].includes(raw.testing) ? 'yes' : 'no',
       );
     await ask('topology', '启用网络拓扑声明 yes / no', raw.profile === 'rapid' ? 'no' : 'yes');
+    process.stdout.write(
+      raw.profile === 'rapid'
+        ? '运维建议：小团队可先选 monitoring、alerting；默认不启用。\n'
+        : '运维建议：可按环境选择 monitoring、logging、tracing、alerting、operations、cost-governance；默认不启用。\n',
+    );
+    await ask('ops', '运维模块 none / all / 逗号分隔的模块名（不创建资源或自动修复）', 'none');
     let result;
     for (;;) {
       try {
@@ -275,31 +295,33 @@ export async function chooseSetup(root, options = {}) {
         await ask(
           key,
           `重新输入 ${key}`,
-          key === 'modules'
-            ? ''
-            : key === 'provider'
-              ? 'aliyun'
-              : key === 'machines'
-                ? '1'
-                : key === 'pool'
-                  ? 'shared'
-                  : key === 'buildPool'
-                    ? 'dedicated'
-                    : key === 'slots'
-                      ? '2'
-                      : key === 'builds'
-                        ? 'none'
-                        : key === 'profile'
-                          ? 'rapid'
-                          : key === 'testing'
-                            ? 'off'
-                            : key === 'trigger'
-                              ? 'manual'
-                              : key === 'testMode'
-                                ? 'standard'
-                                : key === 'source'
-                                  ? 'existing'
-                                  : 'no',
+          key === 'ops'
+            ? 'none'
+            : key === 'modules'
+              ? ''
+              : key === 'provider'
+                ? 'aliyun'
+                : key === 'machines'
+                  ? '1'
+                  : key === 'pool'
+                    ? 'shared'
+                    : key === 'buildPool'
+                      ? 'dedicated'
+                      : key === 'slots'
+                        ? '2'
+                        : key === 'builds'
+                          ? 'none'
+                          : key === 'profile'
+                            ? 'rapid'
+                            : key === 'testing'
+                              ? 'off'
+                              : key === 'trigger'
+                                ? 'manual'
+                                : key === 'testMode'
+                                  ? 'standard'
+                                  : key === 'source'
+                                    ? 'existing'
+                                    : 'no',
         );
       }
     }

@@ -122,6 +122,20 @@
         "aliyun",
         "custom"
       ]
+    },
+    "ops": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "monitoring",
+          "logging",
+          "tracing",
+          "alerting",
+          "operations",
+          "cost-governance"
+        ]
+      }
     }
   },
   "allOf": [

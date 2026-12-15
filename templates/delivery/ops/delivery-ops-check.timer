@@ -1,0 +1,13 @@
+[Unit]
+Description=Periodically check delivery operations evidence
+
+[Timer]
+OnBootSec=5min
+OnCalendar=*:0/15
+RandomizedDelaySec=30s
+AccuracySec=30s
+Persistent=true
+Unit=delivery-ops-check.service
+
+[Install]
+WantedBy=timers.target

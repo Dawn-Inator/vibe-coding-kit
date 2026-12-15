@@ -29,6 +29,7 @@ node .vibe-coding/kit/cli.mjs delivery setup --project-root . --profile rapid --
 | 触发 | `manual` / `push` / `pr` / `mixed` / `pre-commit` | 声明事件后仍需项目自行接入工作流或 hook，并检查分支保护；push 之后的检查不能阻止已发生的推送 |
 | 测试强度 | `standard` / `light` / `strict` / `custom` | `light` 是普通策略下的范围选择，不等同于 `rapid`；`custom` 需项目填写并核对 |
 | 网络声明 | `yes` / `no` | 声明和离线计划不创建网络，也不证明线上可达 |
+| 运维与观测 | `--ops all`、`--ops none` 或逗号分隔模块名 | 按需选择六个模块；生成声明不创建资源、不启动采集。详见[运维指南](ops.md) |
 
 `rapid` 使用 `dev` / `main`，只支持手动、受影响模块的测试反馈；缺少可比较基线时需保守扩大范围。它不执行强制测试、不签发正式发布准入，也不部署。`dual` 是 `develop` / `main` 的另一套策略；不能把两者视为同一个分支预设。正式发布需要项目另行建立并执行自己的证据、审批和部署流程。
 
