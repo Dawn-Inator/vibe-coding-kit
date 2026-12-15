@@ -33,7 +33,7 @@ node .vibe-coding/kit/cli.mjs delivery platform demo --stage dev
 node .vibe-coding/kit/cli.mjs delivery platform check --stage dev --input evidence/platform.json --revision <完整git-SHA>
 ```
 
-配置位于项目 `.vibe-coding/delivery/platform.json`，结构为 `{version: 1, project, profile, stages, modules: {模块ID: 配置}}`。真实输入文件使用项目相对路径，结构为 `{project, stage, observedAt, revision?, modules: {模块ID: 观测数据}}`；选择任意 publishing 模块时，`check` 必须独立指定 `--revision <完整git-SHA>`，并与输入顶层 `revision` 一致；其他领域可选。SHA 应由可信候选版本独立取得，而非从证据照抄。字段与具体规则见各模块指南。项目应检查证据来源、时间和环境，并避免将密钥写入配置或证据。
+配置位于项目 `.vibe-coding/delivery/platform.json`，结构为 `{version: 1, project, profile, stages, modules: {模块ID: 配置}}`。真实输入文件使用项目相对路径，结构为 `{project, stage, observedAt, revision?, modules: {模块ID: 观测数据}}`；非 publishing 模块监测运行态且不涉及 SHA 时，可同时省略输入顶层 `revision` 和命令行 `--revision`，结果为 `scope: runtime`。任何证据一旦声明 `revision`，都必须独立传入完全匹配的 `--revision <完整git-SHA>`，结果为 `scope: revision`；选择任意 publishing 模块时，两端均必须提供并匹配。SHA 应由可信候选版本独立取得，而非从证据照抄。字段与具体规则见各模块指南。项目应检查证据来源、时间和环境，并避免将密钥写入配置或证据。
 
 `demo` 使用临时合成数据，帮助理解流程，不生成验收凭证；`check` 的结论取决于提供的证据，不能替代真实部署、云端状态核验或项目审批。模板的使用及责任边界见[模板说明](../../../templates/delivery/platform/README.md)。
 

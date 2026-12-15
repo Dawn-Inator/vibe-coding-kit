@@ -240,3 +240,48 @@ test('stage overrides replace whole module configs, fall back to base and reject
   assert.ok(validate({ ...config, stageModules: { dev: { drift: {} } } }).length);
   assert.ok(validate({ ...config, stageModules: { dev: { web: { target: 'partial' } } } }).length);
 });
+
+test('runtime evidence and revision-bound evidence require the appropriate scope and binding', async (t) => {
+  const { run } = await import('../../src/platform/index.mjs');
+  const { example } = await import('../../src/platform/infrastructure/drift.mjs');
+  const root = fixture(t);
+  successful(
+    invoke(root, 'setup', '--profile', 'standard', '--testing', 'off', '--platform', 'drift', '--confirm', 'yes'),
+  );
+  const config = JSON.parse(readFileSync(configPath(root), 'utf8'));
+  const sample = example({
+    project: config.project,
+    profile: 'standard',
+    stage: 'dev',
+    stages: config.stages,
+    now: Date.now(),
+    root,
+  });
+  config.modules.drift = sample.config;
+  writeFileSync(configPath(root), JSON.stringify(config));
+  const evidence = {
+    project: config.project,
+    stage: 'dev',
+    observedAt: Date.now(),
+    modules: { drift: sample.input },
+  };
+  const save = () => writeFileSync(join(root, 'drift-evidence.json'), JSON.stringify(evidence));
+  save();
+  const runtime = await run(root, 'check', { stage: 'dev', input: 'drift-evidence.json' });
+  assert.equal(runtime.ok, true, JSON.stringify(runtime));
+  assert.equal(runtime.scope, 'runtime');
+  evidence.revision = 'a'.repeat(40);
+  save();
+  assert.equal((await run(root, 'check', { stage: 'dev', input: 'drift-evidence.json' })).ok, false);
+  const bound = await run(root, 'check', {
+    stage: 'dev',
+    input: 'drift-evidence.json',
+    revision: evidence.revision,
+  });
+  assert.equal(bound.ok, true, JSON.stringify(bound));
+  assert.equal(bound.scope, 'revision');
+  assert.equal(
+    (await run(root, 'check', { stage: 'dev', input: 'drift-evidence.json', revision: 'b'.repeat(40) })).ok,
+    false,
+  );
+});

@@ -238,9 +238,12 @@ export async function run(root, action, options = {}) {
         (typeof evidence.revision !== 'string' || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(evidence.revision))
       )
         findings.push({ code: 'invalid-revision' });
-      else if (options.revision !== undefined && evidence.revision !== options.revision)
+      else if (
+        (options.revision !== undefined || evidence.revision !== undefined) &&
+        evidence.revision !== options.revision
+      )
         findings.push({ code: 'revision-mismatch' });
-      else if (evidence.revision !== undefined) ctx.revision = evidence.revision;
+      else if (options.revision !== undefined) ctx.revision = options.revision;
       if (!object(evidence.modules)) findings.push({ code: 'invalid-evidence-modules' });
       else if (Object.keys(evidence.modules).some((name) => !selected.includes(name)))
         findings.push({ code: 'unknown-evidence-module' });
@@ -296,7 +299,9 @@ export async function run(root, action, options = {}) {
     ...(action === 'demo' ? { synthetic: true } : {}),
     project: config.project,
     stage,
-    ...(action === 'check' && ctx.revision ? { revision: ctx.revision } : {}),
+    ...(action === 'check'
+      ? { scope: ctx.revision ? 'revision' : 'runtime', ...(ctx.revision ? { revision: ctx.revision } : {}) }
+      : {}),
     modules: results,
     findings,
   };
