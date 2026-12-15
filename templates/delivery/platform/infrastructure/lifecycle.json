@@ -1,0 +1,4 @@
+{
+  "idleMs": 3600000,
+  "instances": [{ "id": "REPLACE_INSTANCE_ID", "region": "REPLACE_REGION", "pool": "REPLACE_POOL" }]
+}

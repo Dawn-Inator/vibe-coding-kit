@@ -1,0 +1,8 @@
+{
+  "target": "",
+  "maxAgeMs": 300000,
+  "maxErrorRate": 0.01,
+  "minSamples": 100,
+  "maxTrafficPercent": 10,
+  "trafficSteps": [5, 10]
+}

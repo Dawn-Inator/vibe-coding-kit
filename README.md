@@ -123,3 +123,7 @@ Kit's own `npm test` runs test files with CPU-aware concurrency capped at four b
 ## 可选运维与观测
 
 项目可独立选择监控、日志、链路、告警、运行操作和成本治理模块，通过声明、离线证据检查和受控只读采集了解配置与观测缺口。模块默认不启用；启用配置不会创建云资源、接通采集或证明服务健康。详见[运维与观测指南](tutorial/delivery/ops.md)。
+
+## 目录与平台能力
+
+查看 [Kit 目录与迁移关系](tutorial/kit-layout.md) 和 [Platform 22 个可选模块](tutorial/delivery/platform/README.md)。按需启用，默认不创建云资源或执行部署；项目自有适配器和真实证据仍需由项目接入。

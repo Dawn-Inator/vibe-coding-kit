@@ -1,0 +1,10 @@
+{
+  "namespaces": [
+    {
+      "id": "catalog",
+      "owner": "catalog-service",
+      "ttlMs": 60000,
+      "invalidation": "on-change"
+    }
+  ]
+}

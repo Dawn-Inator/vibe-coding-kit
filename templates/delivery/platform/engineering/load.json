@@ -1,0 +1,5 @@
+{
+  "machines": ["worker-1"],
+  "phases": [{ "id": "steady", "durationSeconds": 60, "concurrency": 10 }],
+  "limits": { "maxErrorRate": 0.01, "maxP95Ms": 500 }
+}

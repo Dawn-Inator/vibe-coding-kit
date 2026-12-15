@@ -1,0 +1,17 @@
+# Kit 目录与职责
+
+Kit 仓库自身与消费项目中的 `.vibe-coding/kit/` 是同一套内容；后者是固定版本的 submodule，不是需要复制的第二套运行时。父项目 gitlink 决定版本。
+
+```text
+Kit 根目录
+├── cli.mjs、src/             # CLI 与可复用运行机制
+├── schemas/                 # 公开配置与适配器契约
+├── skills/、optional/       # 公共技能与可选组件
+├── templates/               # 项目接入模板，需审阅并适配
+├── tutorial/、guidance/     # 教程与方法
+└── tests/                   # Kit 自身测试
+```
+
+项目工作区拥有自己的配置、适配器、证据与业务代码；Kit 的 `src/` 由固定 submodule 调用。模板是接入起点，不代表已经部署。云端机器、服务、凭据与实际状态由项目维护，工作区中的计划或示例不会自动创建或改变它们。升级 submodule 不会自动覆盖项目自有配置；迁移时先盘点旧入口和业务约束，把可复用机制交给 Kit、项目规则留在项目适配器中，验证调用与证据后再退役重复入口。
+
+Platform 按 `src/platform/<领域>/<模块ID>.mjs` 组织，指南对应 `tutorial/delivery/platform/<领域>/<模块ID>.md`，模板对应 `templates/delivery/platform/<领域>/<模块ID>.json` 或同名目录。领域名为 `infrastructure`、`security`、`publishing`、`engineering`；模块 ID 使用小写 kebab-case，保持代码、配置、文档和模板同名。完整清单与启用方式见 [Platform 导航](delivery/platform/README.md)。既有 Delivery / Ops 能力与 Platform 并存，项目应根据实际职责选择，不要把空配置、演示数据或模板当成迁移完成的证据。

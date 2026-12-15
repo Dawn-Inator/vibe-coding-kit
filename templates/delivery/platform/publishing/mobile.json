@@ -1,0 +1,6 @@
+{
+  "apps": [
+    { "id": "example.app", "platform": "android", "channel": "internal" },
+    { "id": "example.app", "platform": "ios", "channel": "testflight" }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "services": [
+    {
+      "id": "api",
+      "callers": ["gateway"]
+    }
+  ],
+  "routes": [
+    {
+      "prefix": "/api",
+      "service": "api"
+    }
+  ]
+}

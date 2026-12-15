@@ -297,3 +297,7 @@ For the optional local delivery example, see the [delivery quickstart](tutorial/
 已启用 quality 的项目可以在 `delivery upgrade --components` 中保留原组件并加选 `policy`，先使用 `--check` 预览。architecture 在开发阶段可选，正式发布时必需。新项目可选 `--branch-mode single|dual|standard|custom`、`--test-mode light|standard|strict|custom` 和 `--trigger manual|pre-commit|push|pr|mixed`。未指定时，非交互安装使用标准三环境、标准检查、手动触发。通过 `delivery policy plan --branch develop` 查看分支计划。真实运行、事件接线和生产准入条件见[分支测试策略](tutorial/delivery/policy.md)。
 
 The optional policy uses quality for development and defaults to affected dynamic checks. Architecture is optional in development and required for formal releases; file sharding is opt-in. See [test parallelism guidance](guidance/test-parallelism.md). Kit's own `npm test` defaults to CPU-aware file concurrency capped at four; `KIT_TEST_CONCURRENCY` overrides it, and setting it to `1` on a multi-CPU host requires `KIT_TEST_SERIAL_REASON`.
+
+### 可选 Platform
+
+按需选择基础设施、安全、发布或工程模块，轻量接入可不启用。先读 [Platform 导航](tutorial/delivery/platform/README.md) 和 [目录与迁移关系](tutorial/kit-layout.md)，预览配置后再应用。模板和演示不代表真实资源或验收。

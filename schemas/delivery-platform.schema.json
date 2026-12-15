@@ -1,0 +1,328 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Delivery platform configuration",
+  "type": "object",
+  "required": ["version", "project", "profile", "stages", "modules"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "project": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,62}$"
+    },
+    "profile": {
+      "enum": ["rapid", "single", "dual", "standard", "custom"]
+    },
+    "stages": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": ["dev", "stg", "prod"]
+      }
+    },
+    "maxAgeMs": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 86400000
+    },
+    "modules": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "drift": {
+          "type": "object"
+        },
+        "fleet": {
+          "type": "object"
+        },
+        "lifecycle": {
+          "type": "object"
+        },
+        "certificates": {
+          "type": "object"
+        },
+        "secrets": {
+          "type": "object"
+        },
+        "restore": {
+          "type": "object"
+        },
+        "approvals": {
+          "type": "object"
+        },
+        "supply-chain": {
+          "type": "object"
+        },
+        "web": {
+          "type": "object"
+        },
+        "mobile": {
+          "type": "object"
+        },
+        "backend": {
+          "type": "object"
+        },
+        "versioning": {
+          "type": "object"
+        },
+        "artifacts": {
+          "type": "object"
+        },
+        "preflight": {
+          "type": "object"
+        },
+        "services": {
+          "type": "object"
+        },
+        "contracts": {
+          "type": "object"
+        },
+        "migrations": {
+          "type": "object"
+        },
+        "providers": {
+          "type": "object"
+        },
+        "cache": {
+          "type": "object"
+        },
+        "local": {
+          "type": "object"
+        },
+        "load": {
+          "type": "object"
+        },
+        "debt": {
+          "type": "object"
+        }
+      }
+    },
+    "stageModules": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dev": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "drift": {
+              "type": "object"
+            },
+            "fleet": {
+              "type": "object"
+            },
+            "lifecycle": {
+              "type": "object"
+            },
+            "certificates": {
+              "type": "object"
+            },
+            "secrets": {
+              "type": "object"
+            },
+            "restore": {
+              "type": "object"
+            },
+            "approvals": {
+              "type": "object"
+            },
+            "supply-chain": {
+              "type": "object"
+            },
+            "web": {
+              "type": "object"
+            },
+            "mobile": {
+              "type": "object"
+            },
+            "backend": {
+              "type": "object"
+            },
+            "versioning": {
+              "type": "object"
+            },
+            "artifacts": {
+              "type": "object"
+            },
+            "preflight": {
+              "type": "object"
+            },
+            "services": {
+              "type": "object"
+            },
+            "contracts": {
+              "type": "object"
+            },
+            "migrations": {
+              "type": "object"
+            },
+            "providers": {
+              "type": "object"
+            },
+            "cache": {
+              "type": "object"
+            },
+            "local": {
+              "type": "object"
+            },
+            "load": {
+              "type": "object"
+            },
+            "debt": {
+              "type": "object"
+            }
+          }
+        },
+        "stg": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "drift": {
+              "type": "object"
+            },
+            "fleet": {
+              "type": "object"
+            },
+            "lifecycle": {
+              "type": "object"
+            },
+            "certificates": {
+              "type": "object"
+            },
+            "secrets": {
+              "type": "object"
+            },
+            "restore": {
+              "type": "object"
+            },
+            "approvals": {
+              "type": "object"
+            },
+            "supply-chain": {
+              "type": "object"
+            },
+            "web": {
+              "type": "object"
+            },
+            "mobile": {
+              "type": "object"
+            },
+            "backend": {
+              "type": "object"
+            },
+            "versioning": {
+              "type": "object"
+            },
+            "artifacts": {
+              "type": "object"
+            },
+            "preflight": {
+              "type": "object"
+            },
+            "services": {
+              "type": "object"
+            },
+            "contracts": {
+              "type": "object"
+            },
+            "migrations": {
+              "type": "object"
+            },
+            "providers": {
+              "type": "object"
+            },
+            "cache": {
+              "type": "object"
+            },
+            "local": {
+              "type": "object"
+            },
+            "load": {
+              "type": "object"
+            },
+            "debt": {
+              "type": "object"
+            }
+          }
+        },
+        "prod": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "drift": {
+              "type": "object"
+            },
+            "fleet": {
+              "type": "object"
+            },
+            "lifecycle": {
+              "type": "object"
+            },
+            "certificates": {
+              "type": "object"
+            },
+            "secrets": {
+              "type": "object"
+            },
+            "restore": {
+              "type": "object"
+            },
+            "approvals": {
+              "type": "object"
+            },
+            "supply-chain": {
+              "type": "object"
+            },
+            "web": {
+              "type": "object"
+            },
+            "mobile": {
+              "type": "object"
+            },
+            "backend": {
+              "type": "object"
+            },
+            "versioning": {
+              "type": "object"
+            },
+            "artifacts": {
+              "type": "object"
+            },
+            "preflight": {
+              "type": "object"
+            },
+            "services": {
+              "type": "object"
+            },
+            "contracts": {
+              "type": "object"
+            },
+            "migrations": {
+              "type": "object"
+            },
+            "providers": {
+              "type": "object"
+            },
+            "cache": {
+              "type": "object"
+            },
+            "local": {
+              "type": "object"
+            },
+            "load": {
+              "type": "object"
+            },
+            "debt": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "description": "Full module configuration replacements for enabled modules in configured stages; cross-field constraints are validated at runtime."
+    }
+  }
+}

@@ -1,0 +1,4 @@
+{
+  "resources": [{ "type": "ecs", "id": "replace-instance-id", "attributes": { "Status": "Running" } }],
+  "allowances": { "dev": ["Status"] }
+}

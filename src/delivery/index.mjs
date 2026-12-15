@@ -16,7 +16,18 @@ import { createInterface } from 'node:readline/promises';
 
 const kit = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const templateRoot = join(kit, 'templates/delivery');
-const names = ['quality', 'pool', 'coordinator', 'build', 'release', 'topology', 'architecture', 'policy', 'ops'];
+const names = [
+  'quality',
+  'pool',
+  'coordinator',
+  'build',
+  'release',
+  'topology',
+  'architecture',
+  'policy',
+  'ops',
+  'platform',
+];
 const statePath = '.vibe-coding/delivery/install.json';
 const workflows = { quality: '.github/workflows/kit-module.yml', build: '.github/workflows/kit-build.yml' };
 const ignoreLine = '/.kit-delivery/';
@@ -223,7 +234,9 @@ async function install(root, action, options, setup = null) {
   const components = setup
     ? [
         ...new Set([
-          ...(previous?.components || []).filter((name) => name !== 'ops' || setup.components.includes('ops')),
+          ...(previous?.components || []).filter(
+            (name) => !['ops', 'platform'].includes(name) || setup.components.includes(name),
+          ),
           ...setup.components,
         ]),
       ]
@@ -246,13 +259,22 @@ async function install(root, action, options, setup = null) {
     ? previous?.example || false
     : yesNo(options.example, 'example', previous?.example || false);
   const github = setup ? setup.config.github : yesNo(options.github, 'github', previous?.github || false);
-  if (previous && previous.components.some((name) => !components.includes(name) && !(setup && name === 'ops')))
+  if (
+    previous &&
+    previous.components.some(
+      (name) => !components.includes(name) && !(setup && ['ops', 'platform'].includes(name)),
+    )
+  )
     throw new Error('Use delivery disable to deactivate components and their managed workflows before upgrading');
   if (previous?.github && !github) throw new Error('Use delivery disable to deactivate managed workflows');
   const entries = planTemplates(components, pool, example, github, !!setup);
   if (components.includes('ops') && !setup) {
     const { makeConfig } = await import('../ops/index.mjs');
     entries.set('.vibe-coding/delivery/ops.json', { data: json(makeConfig('all', 'standard')), mode: 0o644 });
+  }
+  if (components.includes('platform') && !setup) {
+    const { makeConfig } = await import('../platform/index.mjs');
+    entries.set('.vibe-coding/delivery/platform.json', { data: json(makeConfig('all', 'standard')), mode: 0o644 });
   }
   let policy = previous?.policy;
   if (components.includes('policy')) {
@@ -474,6 +496,7 @@ export async function run(root, action, options = {}) {
         'buildPool',
         'topology',
         'ops',
+        'platform',
         'modules',
         'trigger',
         'testMode',
@@ -539,7 +562,10 @@ export async function run(root, action, options = {}) {
         const previousPlan = setupPlan(current.onboarding);
         if (
           previousPlan.components.some(
-            (name) => name !== 'ops' && current.components.includes(name) && !plan.components.includes(name),
+            (name) =>
+              !['ops', 'platform'].includes(name) &&
+              current.components.includes(name) &&
+              !plan.components.includes(name),
           )
         )
           throw new Error('Use delivery disable before removing previously enabled components');

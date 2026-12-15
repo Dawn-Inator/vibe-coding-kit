@@ -136,6 +136,36 @@
           "cost-governance"
         ]
       }
+    },
+    "platform": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "drift",
+          "fleet",
+          "lifecycle",
+          "certificates",
+          "secrets",
+          "restore",
+          "approvals",
+          "supply-chain",
+          "web",
+          "mobile",
+          "backend",
+          "versioning",
+          "artifacts",
+          "preflight",
+          "services",
+          "contracts",
+          "migrations",
+          "providers",
+          "cache",
+          "local",
+          "load",
+          "debt"
+        ]
+      }
     }
   },
   "allOf": [

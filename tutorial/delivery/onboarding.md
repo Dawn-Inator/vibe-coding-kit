@@ -104,3 +104,7 @@ node .vibe-coding/kit/cli.mjs delivery upgrade --project-root . --check
 以上命令沿用原有 GitHub 选择，不因新的远程默认值自动启用它。如确实要启用 GitHub，可在预览并确认后另行使用 `delivery setup --project-root . --github yes`；仍需完成上面的实际接线。核对升级预览后再按项目流程应用。
 
 Runner、控制机与网络不能仅靠模板视为已部署。模块/构建模板默认手动派发；分支策略示例也默认手动，改为 push 或 PR 前必须独立审查事件和权限。相关模板、状态与告警由项目维护。
+
+## 按需接入平台能力
+
+`--platform none|all|<领域或模块ID列表>` 可独立选择平台模块；轻量方案无需启用。先看 [Platform 导航](platform/README.md) 和各模块模板，预览后按项目实际配置适配器和证据。演示不构成真实验收。

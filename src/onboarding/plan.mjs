@@ -4,6 +4,7 @@ import { networkFiles } from './network.mjs';
 import { buildFiles } from './build.mjs';
 import { testingFiles } from './starter.mjs';
 import { makeConfig } from '../ops/index.mjs';
+import { makeConfig as makePlatformConfig } from '../platform/index.mjs';
 
 const branches = {
   rapid: ['dev → dev: 可选变更反馈', 'main → prod: 可选变更反馈'],
@@ -35,6 +36,7 @@ export function setupPlan(raw) {
   if (config.builds.length) components.push('build');
   if (config.topology) components.push('topology');
   if (config.ops?.length) components.push('ops');
+  if (config.platform?.length) components.push('platform');
   const files = {
     '.vibe-coding/delivery/onboarding.json': config,
   };
@@ -46,6 +48,8 @@ export function setupPlan(raw) {
   }
   if (config.ops?.length)
     files['.vibe-coding/delivery/ops.json'] = makeConfig(config.ops, config.profile, machines);
+  if (config.platform?.length)
+    files['.vibe-coding/delivery/platform.json'] = makePlatformConfig(config.platform, config.profile, machines);
   if (config.topology) {
     for (const [path, value] of Object.entries(networkFiles(config, machines)))
       files['.vibe-coding/delivery/' + path] = value;
@@ -82,6 +86,9 @@ export function setupPlan(raw) {
       : []),
     '',
     '## 接下来',
+    ...(config.platform?.length
+      ? ['- 平台配置位于 `.vibe-coding/delivery/platform.json`；检查前接入真实配置和观测数据。']
+      : []),
     ...(config.ops?.length
       ? [
           `- 运维观测已选择：${config.ops.join('、')}。检查配置位于 \`.vibe-coding/delivery/ops.json\`；可用 delivery ops validate、plan、check 或 collect，执行由操作员手动触发。`,

@@ -1,0 +1,4 @@
+{
+  "renewBeforeMs": 2592000000,
+  "targets": [{ "kind": "alb", "id": "REPLACE_LISTENER_ID", "domain": "REPLACE_DOMAIN" }]
+}

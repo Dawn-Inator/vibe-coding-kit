@@ -1,0 +1,1 @@
+{ "machines": [{ "id": "replace-instance-id", "generation": "v1", "statuses": ["Running"] }] }

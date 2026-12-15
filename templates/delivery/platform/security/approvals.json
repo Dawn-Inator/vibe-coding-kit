@@ -1,0 +1,7 @@
+{
+  "actions": [
+    { "action": "restart", "level": "green" },
+    { "action": "delete-resource", "level": "purple" }
+  ],
+  "maxAgeMs": 900000
+}

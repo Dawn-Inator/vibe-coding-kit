@@ -1,4 +1,5 @@
 import { createInterface } from 'node:readline/promises';
+import { expandSelection } from '../platform/catalog.mjs';
 
 const profiles = ['rapid', 'single', 'dual', 'standard', 'custom'];
 const testings = ['off', 'local', 'remote', 'hybrid'];
@@ -99,6 +100,7 @@ export function normalizeSetup(raw = {}) {
     testMode,
     topology,
     ops,
+    platform: expandSelection(raw.platform),
     ...(remote ? { provider } : {}),
   };
 }
@@ -150,6 +152,7 @@ export function summary(c) {
     );
   if (c.github) lines.push('GitHub：拟安装手动工作流模板；Runner 需要另行配置和授权。');
   if (c.ops?.length) lines.push(`运维模块：${c.ops.join('、')}；仅生成声明和配置，不创建资源，也不启用自动修复。`);
+  if (c.platform?.length) lines.push(`平台模块：${c.platform.join('、')}；仅生成配置，不自动执行。`);
   if (c.topology) lines.push('网络拓扑：拟生成声明，实际网络需要独立配置与核验。');
   lines.push('确认后只生成所选配置与模板，不创建或启动机器、不接线 Git 钩子、不运行测试或部署。');
   return lines.join('\n');
@@ -178,6 +181,7 @@ export async function chooseSetup(root, options = {}) {
     'testMode',
     'topology',
     'ops',
+    'platform',
   ])
     if (options[key] !== undefined) raw[key] = options[key];
   if (noninteractive) {
@@ -206,6 +210,7 @@ export async function chooseSetup(root, options = {}) {
       autoStop: (v) => bool(v, false, 'autoStop'),
       topology: (v) => bool(v, false, 'topology'),
       ops: (v) => parseOps(v),
+      platform: (v) => expandSelection(v),
       builds: (v) => {
         const items = v === 'none' || !v ? [] : v.split(',').map((x) => x.trim());
         if (items.some((x) => !platforms.includes(x)) || new Set(items).size !== items.length)
@@ -276,6 +281,7 @@ export async function chooseSetup(root, options = {}) {
         : '运维建议：可按环境选择 monitoring、logging、tracing、alerting、operations、cost-governance；默认不启用。\n',
     );
     await ask('ops', '运维模块 none / all / 逗号分隔的模块名（不创建资源或自动修复）', 'none');
+    await ask('platform', '平台模块 none / all / 领域或模块 ID（逗号分隔）', 'none');
     let result;
     for (;;) {
       try {
@@ -295,7 +301,7 @@ export async function chooseSetup(root, options = {}) {
         await ask(
           key,
           `重新输入 ${key}`,
-          key === 'ops'
+          key === 'ops' || key === 'platform'
             ? 'none'
             : key === 'modules'
               ? ''

@@ -1,0 +1,6 @@
+{
+  "services": [
+    { "id": "api", "dependsOn": [], "port": 4100 },
+    { "id": "web", "dependsOn": ["api"], "port": 4101 }
+  ]
+}
