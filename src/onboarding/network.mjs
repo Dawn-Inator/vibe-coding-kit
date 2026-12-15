@@ -18,10 +18,15 @@ export function networkFiles(config, machines) {
   if (!envs) throw new Error('Unknown onboarding profile');
   if (!machines || !Array.isArray(machines.hosts) || !Array.isArray(machines.buildHosts))
     throw new Error('Machine inventory requires hosts and buildHosts arrays');
+  const hasRemote = config.testing === 'remote' || config.testing === 'hybrid';
+  const provider = hasRemote ? (config.provider ?? 'aliyun') : undefined;
+  if (provider && !['aliyun', 'custom'].includes(provider)) throw new Error('Invalid provider');
+  const github = config.github ?? hasRemote;
+  if (typeof github !== 'boolean') throw new Error('Invalid github selection');
   const model = JSON.parse(readFileSync(template, 'utf8'));
   model.project = 'project';
   const excluded = new Set(samples);
-  if (!config.github) excluded.add('github-relay');
+  if (!github) excluded.add('github-relay');
   if (config.testing === 'off') {
     excluded.add('fixture-db');
     excluded.add('fixture-cache');
@@ -40,7 +45,9 @@ export function networkFiles(config, machines) {
     remoteMachineCount: config.machines,
     pool: config.pool,
     buildPool: config.buildPool,
-    github: Boolean(config.github),
+    github,
+    ...(provider ? { provider } : {}),
+    ...(github ? { runnerType: 'self-hosted', hostedFallback: false } : {}),
     source: config.source,
     autoStop: Boolean(config.autoStop),
     note: 'Declaration only. Hosts and services are planned, not evidence of provisioning.',
@@ -68,7 +75,13 @@ export function networkFiles(config, machines) {
       hostId: host.id,
       physicalHost,
       ...(kind === 'runner'
-        ? { slots: host.slots, pool: config.pool, modules: host.modules ?? [] }
+        ? {
+            slots: host.slots,
+            pool: config.pool,
+            modules: host.modules ?? [],
+            ...(host.environment === 'remote' && provider ? { provider } : {}),
+            ...(host.environment === 'remote' && github ? { runnerLabels: ['self-hosted', host.id] } : {}),
+          }
         : { platforms: host.platforms ?? [], shared: Boolean(host.shared), os: host.os ?? 'unspecified' }),
     });
     for (const destination of ['repo-mirror', 'tool-mirror', 'artifacts', 'egress', 'observability']) {

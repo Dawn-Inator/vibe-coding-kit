@@ -32,6 +32,8 @@ jobs:
     outputs:
       labels: ${{ steps.select.outputs.labels }}
     steps:
+      - name: Require Node 26
+        run: node -e 'if (Number(process.versions.node.split(".")[0]) !== 26) { console.error("Node 26.x is required"); process.exit(1); }'
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           path: control
@@ -52,6 +54,8 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ${{ fromJSON(needs.select.outputs.labels) }}
     steps:
+      - name: Require Node 26
+        run: node -e 'if (Number(process.versions.node.split(".")[0]) !== 26) { console.error("Node 26.x is required"); process.exit(1); }'
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           path: control

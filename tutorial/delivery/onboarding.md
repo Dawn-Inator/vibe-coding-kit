@@ -5,7 +5,7 @@ Kit 的基础安装和 Delivery 可选能力分开。第一次安装时，AI 应
 建议分两轮问，每轮只问必要的小问题，并给推荐：
 
 1. **分支和发布**：小团队快速开发推荐 `rapid`（`dev` 和 `main`，手动反馈）；只用 `main` 选 `single`；使用 `develop` / `main` 选 `dual`；有 dev、stg、prod 阶段选 `standard`；已有特殊流程选 `custom`；暂不接入 Delivery 选 `skip`。`rapid` 不产生生产准入，即便在 `main` 也一样。
-2. **测试和机器**：是否现在启用测试？默认 `off`；也可选 `local`、`remote` 或 `hybrid`。远程或混合模式再询问现有机器还是新机器、远端机器数量、每台并发槽数和共享方式。混合模式同时包括本机和所选远端机器。只在确有需要时再问 GitHub、自动停机、构建目标、构建机共享、触发事件和网络声明。给出摘要后，按用户已授权的范围执行，无须对每个可逆配置反复确认。
+2. **测试和机器**：是否现在启用测试？默认 `off`；也可选 `local`、`remote` 或 `hybrid`。远程测试推荐阿里云 ECS 上的 GitHub 自托管 Runner；远程或混合模式再询问现有机器还是新机器、远端机器数量、每台并发槽数和共享方式，也可选择其他提供方或不使用 GitHub。混合模式同时包括本机和所选远端机器。只在确有需要时再问 GitHub、自动停机、构建目标、构建机共享、触发事件和网络声明。给出摘要后，按用户已授权的范围执行，无须对每个可逆配置反复确认。
 
 小团队可以从 `rapid` + `off` 开始：先形成清晰的 `dev` / `main` 分支习惯；真正需要测试时再接入项目的测试清单和受影响范围，手动运行以取得反馈。关闭测试不代表检查通过，也不会授予生产发布资格。准备接入时可以先预览：
 
@@ -15,16 +15,16 @@ node .vibe-coding/kit/cli.mjs delivery setup --project-root . --profile rapid --
 
 查看预览的文件、组件和冲突后，按选定参数应用。非交互的 `delivery setup` 必须提供 `--profile`，去掉 `--check` 即会应用；`--confirm yes` 可跳过终端提问，`--confirm no` 取消。首次安装或初始化使用 `--onboarding rapid` 时，非交互环境不需要再传 `--confirm`。`--profile` 可选 `rapid|single|dual|standard|custom`，`--testing` 可选 `off|local|remote|hybrid`。首次基础安装或首次初始化的 `--onboarding` 还提供 `skip`；安装入口与非交互例子见[安装说明](install.md)。当前项目已安装时，使用 `delivery setup` 预览和调整，不要假定重新运行基础安装会升级或重置项目。
 
-默认方案为 `rapid`、测试 `off`、共享测试机池、每机 2 槽、现有机器、无构建、手动触发、标准测试模式，GitHub 模板和自动停机关闭；`rapid` 默认不生成网络声明，其他方案默认生成。远程或混合模式默认规划 1 台远端机器。构建机池默认独占。实际资源和权限需由项目确认。
+默认方案为 `rapid`、测试 `off`、共享测试机池、每机 2 槽、现有机器、无构建、手动触发、标准测试模式，GitHub 模板和自动停机关闭；`rapid` 默认不生成网络声明，其他方案默认生成。远程或混合模式默认规划 1 台远端机器、`--provider aliyun` 和 `--github yes`；可显式选择 `--provider custom` 或 `--github no`。构建机池默认独占。实际资源和权限需由项目确认。
 
 以下选择相互独立，选项及其影响以预览结果和配置为准：
 
 | 决策 | 可选值 | 实际责任 |
 | --- | --- | --- |
 | 测试位置 | `off` / `local` / `remote` / `hybrid` | 接入方定义真实任务、测试数据隔离及权限；远程执行需要相应主机和协调服务 |
-| 远端机器 | 现有 / 新建，台数及每台槽数 | Kit 记录意向和配置，不代购或创建机器；本机不计入远端台数 |
+| 远端机器 | `--provider aliyun\|custom`，现有 / 新建，台数及每台槽数 | 推荐阿里云 ECS；Kit 记录意向和配置，不代购或创建机器；本机不计入远端台数 |
 | 机池 | `shared` / `dedicated` / `mixed` | 按机器能力和资源调整部署配置；资源共享不改变模块验收范围 |
-| GitHub 与自动停机 | 各自 `yes` / `no` | 模板和意向需要项目接线、凭证与授权；不能假定已启用 Runner 或停机 |
+| GitHub 与自动停机 | 各自 `yes` / `no` | 远程模式默认生成 GitHub 手动模板；自动停机默认关闭。仍需项目接线、凭证和授权，不能假定 Runner 或停机已启用 |
 | 构建 | `android`、`ios`、`web` 的组合，或 `none`；机池可共享或独占 | 项目负责真实工具链、制品存储和签名；配置不等于构建或上传 |
 | 触发 | `manual` / `push` / `pr` / `mixed` / `pre-commit` | 声明事件后仍需项目自行接入工作流或 hook，并检查分支保护；push 之后的检查不能阻止已发生的推送 |
 | 测试强度 | `standard` / `light` / `strict` / `custom` | `light` 是普通策略下的范围选择，不等同于 `rapid`；`custom` 需项目填写并核对 |
@@ -76,3 +76,30 @@ node .vibe-coding/kit/cli.mjs delivery setup --project-root . --profile standard
 ```
 
 切换后标准策略使用 `develop` 对应 dev 环境；`rapid` 的 `dev` 分支不会自动改名、创建或迁移。由项目维护者按自己的 Git 流程决定并执行分支迁移，审查调用它的工作流、分支保护和其他接线。先将生成的模块与集成占位检查替换成真实断言，完善输入范围、架构归属、制品和发布配置，再按项目的授权执行正式门禁；计划与模板不构成通过证据或部署许可。
+
+## 远程测试接线：ECS 和 GitHub
+
+测试默认仍为关闭；选用远程测试后，可先预览计划：
+
+```sh
+node .vibe-coding/kit/cli.mjs delivery setup --project-root . --profile standard --testing remote --provider aliyun --github yes --check
+```
+
+预览和配置不会购买或启动 ECS、注册 Runner、配置凭据或触发工作流。需要其他执行平台时改选 `--provider custom`；不接 GitHub 时传 `--github no` 并自行配置执行器。建议依次完成以下工作：
+
+1. 确认机器预算、地区和已有资源，项目自行准备受信 ECS、隔离的测试依赖和适用权限。`source=new` 只是规划，不购买机器。确保主机能够取得固定提交并具备项目工具链与 Node 26.x。
+2. 按 GitHub 和云平台的实际配置要求，将自托管 Runner 注册到受信仓库或受控 Runner 组；配置标签、允许的仓库与主机、可信代码边界、持久主机锁和机池能力。不要让不可信代码使用带凭据的持久机器。`machine-plan.json` 的 `githubRunners` 提供以主机 ID 为键的 `KIT_TRUSTED_RUNNERS` 测试示例；先替换占位值并审查，再合并到项目的仓库变量。详细变量、标签与主机锁见 [GitHub 接线](github.md)。
+3. 检查项目模块、任务、机池和手动工作流模板，替换占位测试，完成 Runner 状态和依赖读回后，再由获授权人员手动触发一次受限范围验证。远程不可用时应报告排队或失败，不自动回退到 GitHub 托管机器。
+4. 监控云账单和闲置资源。自动停机默认关闭；选择 `--auto-stop yes` 也仅记录规划。项目须自行配置生命周期适配器、预算和审批，并在停机前确认所有相关任务与租约均已结束。关机后云盘、地址或其他附属资源仍可能计费，具体以实际云资源计费规则为准。
+
+如果旧版 `remote` / `hybrid` 引导配置没有记录提供方，`delivery upgrade` 会保留现状并提示先选择提供方。先按实际情况预览并应用 `custom` 或 `aliyun`，再运行升级。例如，已有自管平台选 `custom`：
+
+```sh
+node .vibe-coding/kit/cli.mjs delivery setup --project-root . --provider custom --check
+node .vibe-coding/kit/cli.mjs delivery setup --project-root . --provider custom --confirm yes
+node .vibe-coding/kit/cli.mjs delivery upgrade --project-root . --check
+```
+
+以上命令沿用原有 GitHub 选择，不因新的远程默认值自动启用它。如确实要启用 GitHub，可在预览并确认后另行使用 `delivery setup --project-root . --github yes`；仍需完成上面的实际接线。核对升级预览后再按项目流程应用。
+
+Runner、控制机与网络不能仅靠模板视为已部署。模块/构建模板默认手动派发；分支策略示例也默认手动，改为 push 或 PR 前必须独立审查事件和权限。相关模板、状态与告警由项目维护。

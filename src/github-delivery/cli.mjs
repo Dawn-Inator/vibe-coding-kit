@@ -283,7 +283,11 @@ export async function quality(env, api) {
     release();
   }
 }
+export function assertNode26(version = process.versions.node) {
+  assert(/^26\.\d+\.\d+$/.test(version), 'Node 26.x is required');
+}
 export async function main(env = process.env) {
+  assertNode26();
   const action = process.argv[2];
   if (action === 'select') {
     const labels = selectRunner(env);

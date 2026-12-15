@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { run } from '../../src/delivery/index.mjs';
+import { selectRunner } from '../../src/github-delivery/cli.mjs';
 
 const kit = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 function fixture(t) {
@@ -60,6 +61,9 @@ test('rapid defaults to no tests, with no workflow or machine configuration', as
   const selection = json(root, '.vibe-coding/delivery/onboarding.json');
   assert.equal(selection.profile, 'rapid');
   assert.equal(selection.testing, 'off');
+  assert.equal(selection.github, false);
+  assert.equal(Object.hasOwn(selection, 'provider'), false);
+  assert.equal(selection.machines, 0);
   assert.equal(existsSync(join(root, '.vibe-coding/delivery/quality.json')), false);
   assert.equal(existsSync(join(root, '.vibe-coding/delivery/pool.json')), false);
   assert.equal(existsSync(join(root, '.github/workflows')), false);
@@ -76,6 +80,9 @@ test('rapid local tests are optional and describe dev and main independently', a
   assert.equal(result.ok, true, JSON.stringify(result));
   const choice = json(root, '.vibe-coding/delivery/onboarding.json');
   assert.equal(choice.testing, 'local');
+  assert.equal(Object.hasOwn(choice, 'provider'), false);
+  assert.equal(choice.github, false);
+  assert.equal(Object.hasOwn(json(root, '.vibe-coding/delivery/machine-plan.json'), 'provider'), false);
   const hosts = json(root, '.vibe-coding/delivery/pool.json').hosts;
   assert.equal(hosts.filter((host) => host.environment === 'local').length, 1);
   assert.equal(hosts.filter((host) => host.environment === 'remote').length, 0);
@@ -108,6 +115,8 @@ test('standard hybrid setup keeps exact requested machines, builds and topology'
   const selection = json(root, '.vibe-coding/delivery/onboarding.json');
   assert.equal(selection.machines, 3);
   assert.equal(selection.testing, 'hybrid');
+  assert.equal(selection.provider, 'aliyun');
+  assert.equal(selection.github, false);
   assert.deepEqual(selection.modules, ['orders', 'inventory', 'client']);
   const quality = json(root, '.vibe-coding/delivery/quality.json');
   assert.equal(quality.project, 'project');
@@ -132,6 +141,108 @@ test('standard hybrid setup keeps exact requested machines, builds and topology'
     3,
   );
   assert.ok(topology.nodes.some((node) => node.role === 'builder' && node.platforms?.includes('web')));
+});
+
+for (const testing of ['remote', 'hybrid']) {
+  test(`${testing} defaults to a planned Alibaba ECS self-hosted runner`, async (t) => {
+    const root = fixture(t);
+    const result = invoke(root, 'setup', '--profile', 'rapid', '--testing', testing, '--confirm', 'yes');
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.equal(JSON.parse(result.stdout).ok, true);
+    const selection = json(root, '.vibe-coding/delivery/onboarding.json');
+    assert.equal(selection.testing, testing);
+    assert.equal(selection.provider, 'aliyun');
+    assert.equal(selection.github, true);
+    assert.equal(selection.machines, 1);
+    const plan = json(root, '.vibe-coding/delivery/machine-plan.json');
+    assert.equal(plan.provider, 'aliyun');
+    assert.equal(plan.github, true);
+    assert.equal(plan.hosts.filter((host) => host.environment === 'remote').length, 1);
+    assert.equal(plan.hosts.filter((host) => host.environment === 'local').length, testing === 'hybrid' ? 1 : 0);
+    assert.deepEqual(plan.githubRunners, {
+      'planned-remote-1': {
+        host: 'planned-remote-1',
+        class: 'module',
+        labels: ['self-hosted', 'planned-remote-1'],
+      },
+    });
+    assert.deepEqual(
+      selectRunner({
+        GITHUB_REPOSITORY: 'example/project',
+        GITHUB_EVENT_NAME: 'workflow_dispatch',
+        GITHUB_REF: 'refs/heads/main',
+        GITHUB_SHA: 'b'.repeat(40),
+        INPUT_REVISION: 'a'.repeat(40),
+        INPUT_RUNNER: 'planned-remote-1',
+        INPUT_CLASS: 'module',
+        KIT_TRUSTED_REPOSITORIES: JSON.stringify(['example/project']),
+        KIT_TRUSTED_RUNNERS: JSON.stringify(plan.githubRunners),
+      }),
+      ['self-hosted', 'planned-remote-1'],
+    );
+    assert.equal(plan.hosts.find((host) => host.environment === 'remote').health.status, 'stopped');
+    const workflow = read(root, '.github/workflows/kit-module.yml');
+    assert.match(workflow, /self-hosted/);
+    assert.match(workflow, /workflow_dispatch/);
+    assert.doesNotMatch(workflow, /runs-on:\s*(?:ubuntu|windows|macos)-latest/);
+  });
+}
+
+test('custom remote provider and disabled GitHub workflow are respected', async (t) => {
+  const root = fixture(t);
+  const result = invoke(
+    root,
+    'setup',
+    '--profile',
+    'rapid',
+    '--testing',
+    'remote',
+    '--provider',
+    'custom',
+    '--github',
+    'no',
+    '--machines',
+    '2',
+    '--confirm',
+    'yes',
+  );
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.equal(JSON.parse(result.stdout).ok, true);
+  const selection = json(root, '.vibe-coding/delivery/onboarding.json');
+  assert.equal(selection.provider, 'custom');
+  assert.equal(selection.github, false);
+  assert.equal(selection.machines, 2);
+  const plan = json(root, '.vibe-coding/delivery/machine-plan.json');
+  assert.equal(plan.provider, 'custom');
+  assert.equal(plan.github, false);
+  assert.deepEqual(plan.githubRunners, {});
+  assert.equal(plan.hosts.filter((host) => host.environment === 'remote').length, 2);
+  assert.equal(existsSync(join(root, '.github/workflows/kit-module.yml')), false);
+});
+
+test('turning tests on from off chooses remote defaults and honors a requested machine count', async (t) => {
+  for (const [testing, requested, expected] of [
+    ['remote', undefined, 1],
+    ['hybrid', '3', 3],
+  ]) {
+    const root = fixture(t);
+    assert.equal((await run(root, 'setup', { profile: 'rapid', testing: 'off', confirm: 'yes' })).ok, true);
+    const result = await run(root, 'setup', {
+      testing,
+      ...(requested ? { machines: requested } : {}),
+      confirm: 'yes',
+    });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    const selection = json(root, '.vibe-coding/delivery/onboarding.json');
+    assert.equal(selection.testing, testing);
+    assert.equal(selection.github, true);
+    assert.equal(selection.provider, 'aliyun');
+    assert.equal(selection.machines, expected);
+    const plan = json(root, '.vibe-coding/delivery/machine-plan.json');
+    assert.equal(plan.hosts.filter((host) => host.environment === 'remote').length, expected);
+    assert.equal(Object.keys(plan.githubRunners).length, expected);
+    assert.equal(existsSync(join(root, '.github/workflows/kit-module.yml')), true);
+  }
 });
 
 test('invalid setup combinations reject without leaving files', async (t) => {
@@ -200,16 +311,24 @@ test('setup refuses an existing conflicting project configuration', async (t) =>
 // Reconfiguration must preserve user work while replacing the rapid branch policy.
 test('rapid to standard setup previews without writes and preserves existing tests', async (t) => {
   function tree(root, rel = '') {
-    return Object.fromEntries(readdirSync(join(root, rel), { withFileTypes: true }).flatMap((entry) => {
-      const name = rel ? `${rel}/${entry.name}` : entry.name;
-      return entry.isDirectory() ? Object.entries(tree(root, name)) : [[name, readFileSync(join(root, name)).toString('base64')]];
-    }).sort(([a], [b]) => a.localeCompare(b)));
+    return Object.fromEntries(
+      readdirSync(join(root, rel), { withFileTypes: true })
+        .flatMap((entry) => {
+          const name = rel ? `${rel}/${entry.name}` : entry.name;
+          return entry.isDirectory()
+            ? Object.entries(tree(root, name))
+            : [[name, readFileSync(join(root, name)).toString('base64')]];
+        })
+        .sort(([a], [b]) => a.localeCompare(b)),
+    );
   }
   for (const existingTests of [false, true]) {
     const root = fixture(t);
     const rapid = await run(root, 'setup', {
-      profile: 'rapid', testing: existingTests ? 'local' : 'off',
-      ...(existingTests ? { modules: 'orders,client' } : {}), confirm: 'yes',
+      profile: 'rapid',
+      testing: existingTests ? 'local' : 'off',
+      ...(existingTests ? { modules: 'orders,client' } : {}),
+      confirm: 'yes',
     });
     assert.equal(rapid.ok, true, JSON.stringify(rapid));
     const testPath = 'engineering/testing/modules/orders/unit/check.mjs';
@@ -231,12 +350,22 @@ test('rapid to standard setup previews without writes and preserves existing tes
     assert.ok(existsSync(join(root, '.vibe-coding/delivery/network/topology.json')));
     if (existingTests) {
       assert.equal(read(root, testPath), realTest);
-      assert.deepEqual(json(root, '.vibe-coding/delivery/quality.json').modules.map((module) => module.id), ['orders', 'client']);
+      assert.deepEqual(
+        json(root, '.vibe-coding/delivery/quality.json').modules.map((module) => module.id),
+        ['orders', 'client'],
+      );
     }
     const branchPolicy = json(root, '.vibe-coding/delivery/branch-policy.json');
     for (const [pattern, environment, gate] of [
-      ['develop', 'dev', 'develop'], ['staging', 'stg', 'staging'], ['main', 'prod', 'production'],
-    ]) assert.ok(branchPolicy.branches.some((branch) => branch.pattern === pattern && branch.environment === environment && branch.gate === gate));
+      ['develop', 'dev', 'develop'],
+      ['staging', 'stg', 'staging'],
+      ['main', 'prod', 'production'],
+    ])
+      assert.ok(
+        branchPolicy.branches.some(
+          (branch) => branch.pattern === pattern && branch.environment === environment && branch.gate === gate,
+        ),
+      );
     const policy = await run(root, 'policy', { positional: ['policy', 'check'] });
     assert.equal(policy.ok, true, JSON.stringify(policy));
   }

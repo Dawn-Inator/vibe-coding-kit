@@ -455,6 +455,7 @@ export async function run(root, action, options = {}) {
         'profile',
         'testing',
         'machines',
+        'provider',
         'slots',
         'source',
         'pool',
@@ -487,7 +488,34 @@ export async function run(root, action, options = {}) {
         throw new Error('Components were disabled; explicitly reconfigure delivery setup');
       if (current?.onboarding && !supplied.length)
         return { ok: true, action, unchanged: true, onboarding: current.onboarding, writes: [] };
-      const chosen = await chooseSetup(root, { ...(current?.onboarding || {}), ...options });
+      const prior = current?.onboarding || {};
+      const inherited = { ...prior };
+      const wasRemote = ['remote', 'hybrid'].includes(prior.testing);
+      const requestedRemote = ['remote', 'hybrid'].includes(options.testing ?? prior.testing);
+      if (
+        wasRemote &&
+        requestedRemote &&
+        !Object.hasOwn(prior, 'provider') &&
+        options.provider === undefined &&
+        options.confirm !== 'no'
+      ) {
+        throw new Error(
+          'Existing remote setup has no provider. Choose explicitly with delivery setup --provider custom or --provider aliyun; existing GitHub setting will be retained unless changed.',
+        );
+      }
+      if (!wasRemote && requestedRemote) {
+        // Local-only defaults are not choices for a newly selected remote fleet.
+        for (const key of ['machines', 'github', 'provider'])
+          if (options[key] === undefined) delete inherited[key];
+      } else if (wasRemote && !requestedRemote) {
+        for (const key of ['machines', 'autoStop', 'provider'])
+          if (options[key] === undefined) delete inherited[key];
+        const builds = options.builds ?? prior.builds;
+        const hasBuilds = Array.isArray(builds) ? builds.length > 0 : !!builds && builds !== 'none';
+        if ((options.testing ?? prior.testing) === 'off' && options.github === undefined && !hasBuilds)
+          delete inherited.github;
+      }
+      const chosen = await chooseSetup(root, { ...inherited, ...options });
       if (!chosen) return { ok: true, action, declined: true, writes: [] };
       const plan = setupPlan(chosen);
       if (current?.onboarding) {
@@ -521,6 +549,16 @@ export async function run(root, action, options = {}) {
         throw new Error('This project uses delivery setup; use setup or upgrade rather than init');
       if (action === 'upgrade' && current?.onboarding) {
         if (supplied.length) throw new Error('Use delivery setup to change onboarding settings');
+        if (current.onboardingNeedsReconfigure)
+          throw new Error('A setup component was disabled; use delivery setup to reconfigure');
+        if (
+          ['remote', 'hybrid'].includes(current.onboarding.testing) &&
+          !Object.hasOwn(current.onboarding, 'provider')
+        ) {
+          throw new Error(
+            'Existing remote setup has no provider. Use delivery setup --provider custom or --provider aliyun to select it explicitly before upgrading; existing GitHub setting will be retained unless changed.',
+          );
+        }
         const { setupPlan } = await import('../onboarding/plan.mjs');
         const plan = setupPlan(current.onboarding);
         if (plan.components.some((name) => !current.components.includes(name)))

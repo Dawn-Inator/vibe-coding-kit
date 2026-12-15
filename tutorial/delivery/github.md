@@ -1,6 +1,6 @@
 # GitHub manual delivery workflows
 
-These optional templates are installed literally into `.github/workflows/` only when the delivery installer is explicitly told to enable GitHub. They are manual dispatch only. No workflow is installed by the default local-only setup. Each dispatch runs one module or one build recipe; there is no batch job whose result can rewrite another module's receipt.
+These optional templates are installed literally into `.github/workflows/` when GitHub templates are selected. Remote and hybrid onboarding select them by default; `--github no` opts out. Testing itself remains off by default. They are manual dispatch only. No workflow is installed by the default local-only setup. A missing self-hosted runner does not cause an automatic fallback to a GitHub-hosted runner. The operator must provision, register, secure, and maintain the runners and assess cloud costs. Each dispatch runs one module or one build recipe; there is no batch job whose result can rewrite another module's receipt.
 
 ## Trust and prerequisites
 

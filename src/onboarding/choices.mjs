@@ -49,7 +49,8 @@ export function normalizeSetup(raw = {}) {
     throw new Error('dedicated pool needs at least one host per named module');
   if (testing !== 'off' && pool === 'mixed' && (hosts < 2 || (modules.length > 0 && modules.length < 2)))
     throw new Error('mixed pool needs at least two hosts and, if named, two modules');
-  const github = bool(raw.github, false, 'github');
+  const github = bool(raw.github, remote, 'github');
+  const provider = remote ? choice(raw.provider ?? 'aliyun', ['aliyun', 'custom'], 'provider') : undefined;
   const autoStop = bool(raw.autoStop, false, 'autoStop');
   if (autoStop && !remote) throw new Error('autoStop requires remote or hybrid testing');
   let builds = raw.builds ?? [];
@@ -87,6 +88,7 @@ export function normalizeSetup(raw = {}) {
     trigger,
     testMode,
     topology,
+    ...(remote ? { provider } : {}),
   };
 }
 export function summary(c) {
@@ -126,7 +128,9 @@ export function summary(c) {
     if (['push', 'pr', 'mixed'].includes(c.trigger))
       lines.push('推送或拉取请求需另行接线；事件许可本身不会启用自动运行。');
     if (c.machines)
-      lines.push(`远程机器来源：${c.source}；自动停机${c.autoStop ? '仅规划，需另行配置' : '关闭'}。`);
+      lines.push(
+        `远程机器来源：${c.source}；提供方 ${c.provider ?? 'aliyun'}；自动停机${c.autoStop ? '仅规划，需另行配置' : '关闭'}。${(c.provider ?? 'aliyun') === 'aliyun' ? 'ECS 自托管 Runner，不回退到 GitHub 托管 Runner。' : '使用自管执行器，不回退到 GitHub 托管 Runner。'}`,
+      );
     lines.push('初始测试为占位任务，需替换为项目真实测试。');
   }
   if (c.builds.length)
@@ -149,6 +153,7 @@ export async function chooseSetup(root, options = {}) {
     'profile',
     'testing',
     'machines',
+    'provider',
     'source',
     'pool',
     'slots',
@@ -171,12 +176,13 @@ export async function chooseSetup(root, options = {}) {
   const prompt = createInterface({ input: process.stdin, output: process.stdout });
   try {
     process.stdout.write(
-      '方案：rapid 为 dev/main 小团队手动流程；single 为 main；dual 为 develop/main；standard 为 develop→dev、staging→stg、main→prod 常规流程；custom 可编辑。dev 用于开发反馈，stg 用于候选验证，prod 用于正式发布。\n测试在手动执行或选定事件触发时运行；越全面、机器越多，耗时和成本可能越高。建议小团队先选 rapid 和本地或关闭测试。\n共享机器节省资源，独占机器隔离更强；混合模式按角色分配。GitHub 模板仅按选择安装，自动化默认关闭。iOS 构建需要 macOS。自动停机仅生成规划，不操作资源。\n',
+      '方案：rapid 为 dev/main 小团队手动流程；single 为 main；dual 为 develop/main；standard 为 develop→dev、staging→stg、main→prod 常规流程；custom 可编辑。dev 用于开发反馈，stg 用于候选验证，prod 用于正式发布。\n测试在手动执行或选定事件触发时运行；越全面、机器越多，耗时和成本可能越高。测试默认关闭；需要远程执行时推荐 remote（ECS 自托管，无 GitHub 托管回退）。\n共享机器节省资源，独占机器隔离更强；混合模式按角色分配。GitHub 模板仅按选择安装，自动化默认关闭。iOS 构建需要 macOS。自动停机仅生成规划，不操作资源。\n',
     );
     const validators = {
       profile: (v) => choice(v, profiles, 'profile'),
       testing: (v) => choice(v, testings, 'testing'),
       machines: (v) => number(v, 1, 1, 64, 'machines'),
+      provider: (v) => choice(v, ['aliyun', 'custom'], 'provider'),
       slots: (v) => number(v, 2, 1, 32, 'slots'),
       source: (v) => choice(v, ['existing', 'new'], 'source'),
       pool: (v) => choice(v, ['shared', 'dedicated', 'mixed'], 'pool'),
@@ -214,9 +220,10 @@ export async function chooseSetup(root, options = {}) {
       }
     }
     await ask('profile', '方案 rapid / single / dual / standard / custom', 'rapid');
-    await ask('testing', '测试：off 关闭 / local 本机 / remote 远程 / hybrid 两者', 'off');
+    await ask('testing', '测试：off 关闭 / local 本机 / remote 远程（推荐）/ hybrid 两者', 'off');
     if (raw.testing === 'remote' || raw.testing === 'hybrid') {
       await ask('machines', '远程测试机器数量 1–64', '1');
+      await ask('provider', '远程提供方 aliyun（ECS）/ custom', 'aliyun');
       await ask('source', '机器来源 existing / new', 'existing');
       await ask('autoStop', '生成自动停机规划（不执行）yes / no', 'no');
     }
@@ -243,7 +250,11 @@ export async function chooseSetup(root, options = {}) {
       raw.testing !== 'off' ||
       (raw.builds !== 'none' && raw.builds !== '' && !(Array.isArray(raw.builds) && !raw.builds.length))
     )
-      await ask('github', '安装 GitHub 手动工作流模板（Runner 在受信机器执行任务）yes / no', 'no');
+      await ask(
+        'github',
+        '安装 GitHub 手动工作流模板（Runner 在受信机器执行任务）yes / no',
+        ['remote', 'hybrid'].includes(raw.testing) ? 'yes' : 'no',
+      );
     await ask('topology', '启用网络拓扑声明 yes / no', raw.profile === 'rapid' ? 'no' : 'yes');
     let result;
     for (;;) {
@@ -266,27 +277,29 @@ export async function chooseSetup(root, options = {}) {
           `重新输入 ${key}`,
           key === 'modules'
             ? ''
-            : key === 'machines'
-              ? '1'
-              : key === 'pool'
-                ? 'shared'
-                : key === 'buildPool'
-                  ? 'dedicated'
-                  : key === 'slots'
-                    ? '2'
-                    : key === 'builds'
-                      ? 'none'
-                      : key === 'profile'
-                        ? 'rapid'
-                        : key === 'testing'
-                          ? 'off'
-                          : key === 'trigger'
-                            ? 'manual'
-                            : key === 'testMode'
-                              ? 'standard'
-                              : key === 'source'
-                                ? 'existing'
-                                : 'no',
+            : key === 'provider'
+              ? 'aliyun'
+              : key === 'machines'
+                ? '1'
+                : key === 'pool'
+                  ? 'shared'
+                  : key === 'buildPool'
+                    ? 'dedicated'
+                    : key === 'slots'
+                      ? '2'
+                      : key === 'builds'
+                        ? 'none'
+                        : key === 'profile'
+                          ? 'rapid'
+                          : key === 'testing'
+                            ? 'off'
+                            : key === 'trigger'
+                              ? 'manual'
+                              : key === 'testMode'
+                                ? 'standard'
+                                : key === 'source'
+                                  ? 'existing'
+                                  : 'no',
         );
       }
     }

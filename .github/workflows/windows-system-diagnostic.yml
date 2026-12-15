@@ -16,7 +16,8 @@ permissions:
 jobs:
   native-process-safety:
     name: Windows / Node 26 / native process safety
-    runs-on: windows-latest
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    runs-on: [self-hosted, Windows, kit-ci]
     timeout-minutes: 15
     steps:
       - name: Check out source
@@ -43,7 +44,8 @@ jobs:
   git-hook-context:
     name: Windows / Node ${{ matrix.node }} / Git hook context
     needs: native-process-safety
-    runs-on: windows-latest
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    runs-on: [self-hosted, Windows, kit-ci]
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -73,7 +75,8 @@ jobs:
 
   packaged-installer:
     name: Windows / Node ${{ matrix.node }} / packaged installer
-    runs-on: windows-latest
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    runs-on: [self-hosted, Windows, kit-ci]
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -116,7 +119,8 @@ jobs:
   cli-process-tree:
     name: Windows / Node ${{ matrix.node }} / CLI process-tree safety
     needs: native-process-safety
-    runs-on: windows-latest
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    runs-on: [self-hosted, Windows, kit-ci]
     timeout-minutes: 20
     strategy:
       fail-fast: false

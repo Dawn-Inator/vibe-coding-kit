@@ -20,7 +20,7 @@ npx --yes --package=github:Dawn-Inator/vibe-coding-kit vibe-coding-kit install -
 node .vibe-coding/kit/cli.mjs delivery setup --project-root . --profile rapid --testing off --check
 ```
 
-预览不运行测试、创建机器、签名或部署；需要自动触发时还须项目自行接线。完整选择与恢复见[交付组件安装说明](tutorial/delivery/install.md)。
+测试默认关闭；选择远程或混合测试时推荐阿里云 ECS 上的 GitHub 自托管 Runner，默认选择阿里云与 GitHub 手动模板，也可选其他提供方或关闭 GitHub。预览不运行测试、创建机器、签名或部署；主机注册、权限和触发接线仍由项目负责，详见[远程测试接线](tutorial/delivery/onboarding.md#远程测试接线ecs-和-github)。完整选择与恢复见[交付组件安装说明](tutorial/delivery/install.md)。
 
 ## Repository and consumer path
 

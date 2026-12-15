@@ -65,6 +65,17 @@ export function setupPlan(raw) {
     `- 测试模式：${config.testing}；远程机器 ${config.machines} 台；每机槽位 ${config.slots}；来源 ${config.source}；机池 ${config.pool}。`,
     `- 构建：${config.builds.join(', ') || '无'}；构建机池：${config.buildPool}；自动停机：${config.autoStop ? '已选择，仍需配置适配器' : '关闭'}。`,
     '- 这里只生成配置计划，不创建主机或云服务，不安装 Git 钩子，也不运行工作流、发布或部署。',
+    ...(['remote', 'hybrid'].includes(config.testing)
+      ? [
+          config.provider === 'aliyun'
+            ? '- 远程执行采用阿里云 ECS 自托管 Runner 规划；主机、Runner 注册及隔离需要项目自行配置与核验。'
+            : '- 远程执行采用自定义自托管 Runner；主机、Runner 注册及隔离需要项目自行配置与核验。',
+          '- 仅使用受信自托管 Runner；没有可用的自托管 Runner 时等待或失败，不会回退至 GitHub 托管机器。',
+          config.github
+            ? '- GitHub 模板仅允许在 main 手动触发：`kit-control` 控制 Runner 也必须是受信自托管机器。`machine-plan.json` 的 `githubRunners` 按计划主机 ID 给出模块 Runner 标签示例；核对真实主机与标签，并设置 `KIT_TRUSTED_RUNNERS`、`KIT_TRUSTED_REPOSITORIES` 后审核 `.github/workflows/kit-module.yml` 再接线。'
+            : '- 未选择 GitHub 模板；如需手动 GitHub 派发，请显式启用并配置受信自托管 Runner 与允许的仓库和标签。',
+        ]
+      : []),
     '',
     '## 接下来',
     ...(config.testing === 'off'

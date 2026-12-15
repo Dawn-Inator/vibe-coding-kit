@@ -9,16 +9,17 @@ permissions:
 jobs:
   test:
     name: ${{ matrix.os }} / Node ${{ matrix.node }}
-    runs-on: ${{ matrix.os }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    runs-on: [self-hosted, '${{ matrix.os }}', kit-ci]
     timeout-minutes: 45
     strategy:
       fail-fast: false
       max-parallel: 3
       matrix:
         os:
-          - ubuntu-latest
-          - macos-latest
-          - windows-latest
+          - Linux
+          - macOS
+          - Windows
         node:
           - 26
     steps:
@@ -32,7 +33,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      # The Go backend analyzer runs through `go run`; macOS runner images ship without Go.
+      # The Go backend analyzer runs through `go run`; install Go consistently on each OS.
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:

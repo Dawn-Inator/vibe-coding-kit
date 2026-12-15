@@ -116,6 +116,12 @@
           ]
         }
       }
+    },
+    "provider": {
+      "enum": [
+        "aliyun",
+        "custom"
+      ]
     }
   },
   "allOf": [
@@ -237,6 +243,25 @@
           "github": {
             "const": false
           }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "testing": {
+            "enum": [
+              "off",
+              "local"
+            ]
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "provider"
+          ]
         }
       }
     }

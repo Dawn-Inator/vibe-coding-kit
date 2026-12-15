@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { selectRunner, selectAssignedHost, githubApi, verifyRevision } from '../../src/github-delivery/cli.mjs';
+import {
+  selectRunner,
+  selectAssignedHost,
+  githubApi,
+  verifyRevision,
+  assertNode26,
+} from '../../src/github-delivery/cli.mjs';
 
 const revision = 'a'.repeat(40);
 const anchor = 'b'.repeat(40);
@@ -198,4 +204,37 @@ test('host-local lease rejects unsafe paths and fails closed after abrupt exit',
     rmdirSync(actual);
     rmdirSync(root);
   }
+});
+
+test('manual delivery requires Node 26 and cannot fall back to a hosted runner', () => {
+  for (const version of ['26.0.0', '26.12.3']) assert.doesNotThrow(() => assertNode26(version));
+  for (const version of ['20.0.0', '22.0.0', '25.0.0', '27.0.0', '26', '26.0.0-injected'])
+    assert.throws(() => assertNode26(version));
+  const invalid = environment();
+  invalid.KIT_TRUSTED_RUNNERS = JSON.stringify({
+    linux: { class: 'module', labels: ['ubuntu-latest', 'kit-linux'] },
+  });
+  assert.throws(() => selectRunner(invalid));
+});
+
+test('workflow templates use trusted manual refs and self-hosted runners only', async () => {
+  const { readFileSync } = await import('node:fs');
+  const policy = readFileSync(
+    new URL('../../templates/delivery/policy/workflow.example.yml', import.meta.url),
+    'utf8',
+  );
+  assert.match(policy, /workflow_dispatch:/);
+  assert.doesNotMatch(policy, /pull_request:|ubuntu-latest|\n  push:/);
+  assert.match(policy, /runs-on: \[self-hosted, linux, kit-policy\]/);
+  assert.match(policy, /github\.ref == 'refs\/heads\/main'/);
+  assert.match(policy, /git rev-parse HEAD/);
+  assert.match(policy, /delivery policy run --event manual --execute yes/);
+  for (const name of ['kit-module.yml', 'kit-build.yml']) {
+    const workflow = readFileSync(new URL(`../../templates/delivery/github/${name}`, import.meta.url), 'utf8');
+    assert.doesNotMatch(workflow, /ubuntu-latest|pull_request:|\n  push:/);
+    assert.match(workflow, /runs-on: \[self-hosted, kit-control\]/);
+    assert.match(workflow, /runs-on: \$\{\{ fromJSON\(needs\.select\.outputs\.labels\) \}\}/);
+    assert.equal((workflow.match(/name: Require Node 26/g) || []).length, 2);
+  }
+  assert.match(policy, /name: Require Node 26/);
 });

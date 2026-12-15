@@ -17,8 +17,17 @@
   explain unverified changes when reporting them. Do not dispatch workflows without a developer request.
 - New test files must be listed in `tests/manifest.json`.
 - Developer-requested CI, both workflows are manual dispatch only:
-  - `CI` (`.github/workflows/ci.yml`): full test manifest on Ubuntu, macOS and Windows, Node 26.
+  - `CI` (`.github/workflows/ci.yml`): full test manifest on Linux, macOS and Windows, Node 26.
   - `Windows system diagnostic` (`.github/workflows/windows-system-diagnostic.yml`): Windows-only checks
     (native process safety, Git hook environment, packaged installer, CLI process-tree cleanup). Need it
     without a code change? Start it manually with "Run workflow" (`workflow_dispatch`). Never push a
     throwaway branch just to get a CI run.
+  - Both workflows require manual dispatch against trusted `main` and dedicated self-hosted runners labeled
+    `self-hosted`, the matching OS label (`Linux`, `macOS`, or `Windows`), and `kit-ci`. Linux may use an
+    Alibaba Cloud ECS runner. If any OS runner is unavailable, that job remains queued; do not switch to
+    GitHub-hosted machines or silently drop an OS. These workflows do not provision or start runners.
+  - Protect `main` and restrict repository write/dispatch access and the `kit-ci` runner group to trusted
+    maintainers and these workflows. A branch-controlled workflow can remove its own `if` condition: the
+    condition alone cannot make untrusted branch code safe. Never dispatch untrusted contributions on these
+    runners; use disposable isolated runners with no production credentials and reset state between jobs.
+    Inspect and authorize any remote runner startup or billable work separately.

@@ -1,29 +1,27 @@
-# Optional example. Keep only enabled events. Use an isolated runner and trusted sources.
+# Optional example for trusted repositories and protected main only.
+# Runner groups must restrict access to trusted workflow authors and hosts.
+# Never run pull-request code on persistent trusted runners.
 name: Project test policy
 on:
-  push:
-    branches: ['develop', 'feature/*']
-  pull_request:
-    branches: ['develop']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   policy:
-    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, kit-policy]
     timeout-minutes: 20
     steps:
-      - name: Require a trusted event
-        env:
-          ORIGIN: ${{ github.event.pull_request.head.repo.full_name }}
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            test "$ORIGIN" = "$GITHUB_REPOSITORY"
-          fi
+      - name: Require Node 26
+        run: node -e 'if (Number(process.versions.node.split(".")[0]) !== 26) { console.error("Node 26.x is required"); process.exit(1); }'
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ github.sha }}
+          # Checkout a branch for the manual policy runner, then verify the exact dispatch SHA.
+          ref: ${{ github.ref }}
           fetch-depth: 0
           submodules: recursive
           persist-credentials: false
+      - name: Verify trusted dispatch commit
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       # Install project dependencies here using the project's pinned toolchain.
-      - run: node .vibe-coding/delivery/triggers/github.mjs
+      - run: node .vibe-coding/kit/cli.mjs delivery policy run --event manual --execute yes

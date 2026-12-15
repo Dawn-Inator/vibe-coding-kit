@@ -38,8 +38,9 @@ export function machinePlan(config) {
     throw new Error('machines must be an integer from 0 to 64');
   if (!Number.isInteger(config.slots) || config.slots < 1 || config.slots > 32)
     throw new Error('slots must be an integer from 1 to 32');
-  for (const key of ['github', 'autoStop', 'topology'])
+  for (const key of ['autoStop', 'topology'])
     if (typeof config[key] !== 'boolean') throw new Error(`${key} must be boolean`);
+  if (config.github !== undefined && typeof config.github !== 'boolean') throw new Error('github must be boolean');
   if (
     !Array.isArray(config.builds) ||
     config.builds.some((p) => !PLATFORMS.includes(p)) ||
@@ -48,6 +49,10 @@ export function machinePlan(config) {
     throw new Error('Invalid builds');
   const hasLocal = config.testing === 'local' || config.testing === 'hybrid';
   const hasRemote = config.testing === 'remote' || config.testing === 'hybrid';
+  const provider = hasRemote ? (config.provider ?? 'aliyun') : null;
+  if (config.provider !== undefined && !['aliyun', 'custom'].includes(config.provider))
+    throw new Error('Invalid provider');
+  const github = config.github ?? hasRemote;
   if (hasRemote && config.machines === 0)
     throw new Error('Remote and hybrid testing require at least one remote machine');
   if (!hasRemote && config.machines !== 0)
@@ -120,9 +125,30 @@ export function machinePlan(config) {
     notes.push(
       'Auto-stop is requested only; it needs independently configured lifecycle adapters, lease safety, budgets and explicit approval.',
     );
-  if (config.github)
+  const githubRunners = github
+    ? Object.fromEntries(
+        hosts
+          .filter((h) => h.environment === 'remote')
+          .map((h) => [h.id, { host: h.id, class: 'module', labels: ['self-hosted', h.id] }]),
+      )
+    : {};
+  if (hasRemote)
     notes.push(
-      'GitHub execution is requested only; runner registration, credentials and workflows require separate configuration.',
+      provider === 'aliyun'
+        ? 'Remote test hosts are planned as Alibaba Cloud ECS self-hosted execution hosts; no resources are provisioned or verified.'
+        : 'Remote test hosts use an operator-defined provider and self-hosted execution hosts.',
     );
-  return { pool: hosts.length ? { version: 1, mode: config.pool, hosts } : null, hosts, buildHosts, notes };
+  if (github)
+    notes.push(
+      'GitHub execution uses explicitly trusted self-hosted runner labels only. Hosted fallback is prohibited. Registration, trust allowlisting, credentials and workflows require separate configuration. Build runners remain a separate choice.',
+    );
+  return {
+    pool: hosts.length ? { version: 1, mode: config.pool, hosts } : null,
+    hosts,
+    buildHosts,
+    ...(provider ? { provider } : {}),
+    github,
+    githubRunners,
+    notes,
+  };
 }

@@ -21,7 +21,7 @@ node .vibe-coding/kit/cli.mjs delivery upgrade --project-root . --check
 node .vibe-coding/kit/cli.mjs delivery disable --project-root . --components release
 ```
 
-引导选择记录在 `.vibe-coding/delivery/onboarding.json`。组件配置位于 `.vibe-coding/delivery/`，安装状态记录于其中的 `install.json`，本地运行数据位于 `.kit-delivery/`。启用组件不执行测试；按组件教程设置项目命令和输入后，再选择适当范围、执行位置和授权。显式启用 GitHub 模板后，也要自行检查工作流、信任边界、runner、事件和分支保护。工作流与 hook 不是生产审批。
+引导选择记录在 `.vibe-coding/delivery/onboarding.json`。组件配置位于 `.vibe-coding/delivery/`，安装状态记录于其中的 `install.json`，本地运行数据位于 `.kit-delivery/`。启用组件不执行测试；按组件教程设置项目命令和输入后，再选择适当范围、执行位置和授权。使用 GitHub 模板时，也要自行检查工作流、信任边界、runner、事件和分支保护。工作流与 hook 不是生产审批。
 
 升级保留未冲突的项目自定义；模板和本地文件同时变化时会报告冲突，先人工审阅再处理。`doctor` 报告托管文件缺失或变更。停用保留配置和回执，只移除符合条件、未被修改的 Kit 管理工作流；已修改工作流需先处理，项目自行移除其他接线。安装、升级和停用使用项目根目录的 `.kit-delivery-install.lock`；中断后先确认没有安装程序在运行，再处理遗留锁。`--check` 是预览，实际应用时仍会重新检查。
 

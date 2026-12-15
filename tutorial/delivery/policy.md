@@ -108,7 +108,7 @@ node "$KIT/cli.mjs" delivery policy run --project-root . --execute yes --artifac
 第二条用于正式阶段，替换为真实制品和同一提交的回执 ID。也可用单个 `--run-id`。已有回执由发布引擎重新核验，仍执行整版场景。未传回执时运行选中模块。项目自定义检查失败会阻断该阶段，独立模块仍执行并收集回执，不改写已有回执。批次运行中一个模块失败，其他模块继续。失败时先定位 `blockedAt` 或 `error`，独立重试后用 `--runs` 组合各模块证据。
 
 - **提交前**。选择相应触发方式后，把 `node .vibe-coding/delivery/triggers/pre-commit.mjs` 加入现有 Git pre-commit 钩子，并透传失败退出码。检查要求工作区与暂存区一致，存在部分暂存、未跟踪文件、冲突或备用索引会拒绝。不会自动暂存文件。
-- **推送与 PR**。在受信仓库审查[工作流示例](../../templates/delivery/policy/workflow.example.yml)，调整分支、事件、依赖和成本后再接入项目。对应脚本为 `.vibe-coding/delivery/triggers/github.mjs`。示例使用 GitHub 托管机器，可能产生费用。Kit 不会自动装入活跃工作流，也不会改写已有 Git 钩子。原有 `--github yes` 的模块和构建模板仍仅手动派发。
+- **GitHub 事件**。先在受信仓库审查[工作流示例](../../templates/delivery/policy/workflow.example.yml)。示例默认仅在受信 `main` 上手动触发，使用带 `self-hosted`、`linux`、`kit-policy` 标签的可信自托管 Runner，并直接运行手动策略命令。调整为 push 或 PR 前须审查分支、事件、权限、依赖和成本，并按项目接入 `.vibe-coding/delivery/triggers/github.mjs`。Kit 不会自动装入活跃策略工作流、改写 Git 钩子或回退到 GitHub 托管机器。原有 `--github yes` 的模块和构建模板仍仅手动派发。
 - **可信来源**。push 核对事件、分支引用和提交，PR 使用同仓库合并提交并按目标分支规划。拒绝 fork、未知事件、版本错配和 `pull_request_target`。PR 不生成部署准入记录。不要在有生产凭据或持久自托管机器上执行不可信代码。由项目保护策略、工作流和 Kit 版本，外部环境变量不能作为不可伪造的身份凭据。正式阶段需由受信上游提供同版本制品和清单，GitHub 适配器从 `KIT_POLICY_ARTIFACT` 读取本地制品 ID。
 
 ## 6. 准入、部署与冒烟

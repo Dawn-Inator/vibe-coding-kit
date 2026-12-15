@@ -81,6 +81,18 @@
         },
         "note": {
           "type": "string"
+        },
+        "provider": {
+          "enum": [
+            "aliyun",
+            "custom"
+          ]
+        },
+        "runnerType": {
+          "const": "self-hosted"
+        },
+        "hostedFallback": {
+          "const": false
         }
       }
     }
@@ -203,6 +215,27 @@
         },
         "os": {
           "type": "string"
+        },
+        "provider": {
+          "enum": [
+            "aliyun",
+            "custom"
+          ]
+        },
+        "runnerLabels": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "prefixItems": [
+            {
+              "const": "self-hosted"
+            }
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"
+          }
         }
       }
     },

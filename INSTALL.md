@@ -12,7 +12,7 @@ Vibe Coding Kit 以 Git submodule 固定版本。`install` 把 submodule、项�
 - Node.js 26.x、Git；使用下面的 `npx` 命令时还需要 npm。
 - 一个真实且可用的提交身份。`--identity-name` 和 `--identity-email` 写入项目配置，供 Kit 的 Git 提交身份检查使用；请用项目实际采用的身份，不要把示例占位符照抄。
 
-Kit 运行时要求 Node.js 26.x。请自行准备并选择此版本；Kit 不会自动全局安装或切换 Node。首次 install/init 在项目没有现有运行时固定配置时创建内容为 `26` 的 `.nvmrc`，已有固定配置予以保留。Kit 升级不会自动修改其他消费项目，需各项目自行评估其运行时。Kit 自身 CI 使用 Node 26 并保持手动触发，不会因本次配置自动启动。
+Kit 运行时要求 Node.js 26.x。请自行准备并选择此版本；Kit 不会自动全局安装或切换 Node。首次 install/init 在项目没有现有运行时固定配置时创建内容为 `26` 的 `.nvmrc`，已有固定配置予以保留。Kit 升级不会自动修改其他消费项目，需各项目自行评估其运行时。Kit 自身 CI 使用 Node 26 和手动触发，运行器须匹配 `self-hosted`、对应操作系统及 `kit-ci` 标签；不使用 GitHub 托管机器作为自动回退，也不会因本次配置自动启动。
 
 Kit 不需要发布到 npm registry，也没有额外运行时依赖。通过 GitHub 包直接运行 CLI；安装不会提交文件、安装项目业务依赖、部署或创建云资源。
 
@@ -178,7 +178,7 @@ export function verifyProjectCandidate(context) {
 node .vibe-coding/kit/cli.mjs delivery setup --project-root . --profile rapid --testing off --check
 ```
 
-审阅结果后按需要应用；创建机器、接入事件、签名和部署均由项目另行完成。分支、机器数量、机池、构建和测试强度的决策见[中文引导](tutorial/delivery/onboarding.md)，手动组件安装和冲突恢复见[安装说明](tutorial/delivery/install.md)。
+选择远程或混合测试时，默认推荐阿里云 ECS 与 GitHub 手动模板，也可选择其他提供方或关闭 GitHub；测试默认仍为关闭。审阅结果后按需要应用；创建机器、注册自托管 Runner、接入事件、签名和部署均由项目另行完成。分支、机器数量、机池、构建和测试强度的决策见[中文引导](tutorial/delivery/onboarding.md)，手动组件安装和冲突恢复见[安装说明](tutorial/delivery/install.md)。
 
 ## 既有项目、检查与日常准备
 
