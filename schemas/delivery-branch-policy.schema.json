@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Branch routing and target environments",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "branches"],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "configured": {
+      "type": "boolean"
+    },
+    "branches": {
+      "type": "array",
+      "uniqueItems": true,
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/route"
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,62}$"
+    },
+    "route": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pattern", "environment", "gate"],
+      "properties": {
+        "pattern": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "environment": {
+          "$ref": "#/$defs/id"
+        },
+        "gate": {
+          "$ref": "#/$defs/id"
+        }
+      }
+    }
+  }
+}

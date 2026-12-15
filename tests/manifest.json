@@ -18,6 +18,7 @@
   "delivery-architecture/architecture.test.mjs",
   "delivery-e2e/independence.test.mjs",
   "delivery-install/install.test.mjs",
+  "delivery-policy/policy.test.mjs",
   "dependencies/submodule.test.mjs",
   "env-config/env-config.test.mjs",
   "github-delivery/github-delivery.test.mjs",

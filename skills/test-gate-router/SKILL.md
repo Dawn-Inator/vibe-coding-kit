@@ -12,6 +12,15 @@ Before adding, moving or changing tests, fixtures, guards or registrations, foll
 [test architecture and authoring checklist](references/test-architecture.md). Keep module acceptance
 independent of cross-service release checks and runner placement.
 
+## Optional branch policy
+
+When the project enables delivery policy, inspect its branch, test and gate JSON files and the
+project's trigger wiring. Preview the target with `node .vibe-coding/kit/cli.mjs delivery policy plan --branch BRANCH`.
+For a PR use the target branch and `--event pr`. Treat static versus dynamic checks, task weight,
+scope and host as separate decisions. Name deferred modules. Never treat a preview, PR result or
+pre-commit success as permission to deploy. Keep trigger and execution authorization separate.
+See `.vibe-coding/kit/tutorial/delivery/policy.md` in a consuming project.
+
 ## The two decisions, and why they're kept separate
 
 Every verification step really answers two independent questions:

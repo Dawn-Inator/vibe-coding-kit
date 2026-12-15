@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "gates": {
+    "precommit": {
+      "scope": "none",
+      "checks": [],
+      "release": false
+    },
+    "feedback": {
+      "scope": "affected-light",
+      "checks": [],
+      "release": false
+    },
+    "landing": {
+      "scope": "affected-light",
+      "checks": [],
+      "release": false
+    },
+    "develop": {
+      "scope": "affected-light",
+      "checks": [],
+      "release": false
+    },
+    "candidate": {
+      "scope": "all",
+      "checks": [],
+      "release": false
+    },
+    "staging": {
+      "scope": "all",
+      "checks": [],
+      "release": true
+    },
+    "production": {
+      "scope": "all",
+      "checks": [],
+      "release": true
+    }
+  }
+}

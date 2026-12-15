@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "events": [
+    "manual"
+  ],
+  "lightTaskIds": [
+    "unit",
+    "contract"
+  ],
+  "checks": [],
+  "smoke": []
+}

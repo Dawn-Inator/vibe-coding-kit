@@ -271,3 +271,7 @@ For the optional local delivery example, see the [delivery quickstart](tutorial/
 先阅读[架构规范](guidance/test-architecture.md)和[接入指南](tutorial/delivery/architecture.md)。已有质量组件的项目升级时保留原组件并加选 `architecture`。新项目可在空目录中按指南安装示例。`delivery architecture check` 只读核对文件归属和执行清单，启用后 `delivery doctor` 会附加检查结果。组件默认关闭。
 
 使用项目自有 Skill 快照时，升级 Kit 后按项目流程同步 `test-gate-router` 入口及 `references/test-architecture.md`，并核对加载规则。仅更新子模块不会改写项目自己维护的快照。
+
+### 可选的分支测试策略
+
+已启用 quality、architecture 的项目可以在 `delivery upgrade --components` 中保留原组件并加选 `policy`，先使用 `--check` 预览。新项目可选 `--branch-mode single|dual|standard|custom`、`--test-mode light|standard|strict|custom` 和 `--trigger manual|pre-commit|push|pr|mixed`。未指定时，非交互安装使用标准三环境、标准检查、手动触发。通过 `delivery policy plan --branch develop` 查看分支计划。真实运行、事件接线和生产准入条件见[分支测试策略](tutorial/delivery/policy.md)。

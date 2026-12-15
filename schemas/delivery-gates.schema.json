@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Test scope and release evidence by gate",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "gates"],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "configured": {
+      "type": "boolean"
+    },
+    "gates": {
+      "type": "object",
+      "required": ["precommit"],
+      "propertyNames": {
+        "$ref": "#/$defs/id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/gate"
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,62}$"
+    },
+    "gate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scope", "checks", "release"],
+      "properties": {
+        "scope": {
+          "enum": ["none", "affected-light", "affected", "all"]
+        },
+        "checks": {
+          "type": "array",
+          "uniqueItems": true,
+          "minItems": 0,
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "release": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

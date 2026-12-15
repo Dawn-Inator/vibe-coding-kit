@@ -1,0 +1,114 @@
+# 分支、静态检查、动态测试与准入
+
+先确定项目在哪个阶段需要什么证据，再决定在哪里执行。Kit 的 `policy` 组件默认关闭。单独启用 `quality` 或 `release` 不会开启分支规则，Kit 仓库自己的 Actions 也保持手动触发。
+
+## 1. 一图看懂
+
+```text
+触发事件 + 分支名
+        │
+        ├─ 未启用、分支未知、匹配冲突或环境不一致 ─▶ 拒绝
+        ▼
+分支 → 环境与阶段 → 本阶段应执行的检查
+        ├─ 只读预览 policy plan ─▶ 列明范围，不签发准入
+        ▼
+明确执行 policy run
+        ├─ 静态检查 ─▶ 架构审计、项目配置的类型检查和 lint
+        ├─ 动态检查 ─▶ 项目指定的运行检查、完整的选中模块
+        │                  ├─ 订单通过 ─▶ 保存订单回执
+        │                  └─ 库存失败 ─▶ 只修复和重试库存
+        ▼
+正式发布阶段 ─▶ 核验同一提交的模块回执和制品，执行契约与 E2E
+        ├─ 失败 ─▶ 阻断候选，保留模块回执
+        ├─ PR ─▶ 仅反馈当前 PR 的检查结果
+        └─ 手动或 push ─▶ 保存分支准入记录
+                              ▼
+                 单独审批部署 → 核对读回 → 可选冒烟
+```
+
+## 2. 标准三环境策略
+
+下表是新组件的可选预设。静态检查始终包含 `architecture`。项目可追加 lint、类型检查、迁移文件校验等命令。动态测试会执行被测代码。L0–L3 描述保护对象，轻重描述资源开销，三者互相独立。重型全仓类型检查仍属静态，纯函数单测可以是轻量动态测试。
+
+| 分支或事件 | 环境 | 阶段 | 标准预设的动态范围 | 失败影响 |
+| --- | --- | --- | --- | --- |
+| 已映射分支的 `pre-commit` | 继承分支 | `precommit` | 无，仅允许轻量静态检查 | 已接入钩子时阻止本次提交 |
+| `feature/*` | dev | `feedback` | 受影响的轻量模块 | 当前开发反馈失败 |
+| `*/develop` | dev | `landing` | 受影响的轻量模块 | 个人集成检查失败 |
+| `develop` | dev | `develop` | 受影响的轻量模块 | 共享开发检查失败 |
+| `gate/staging` | stg | `candidate` | 全部模块独立验收 | 候选模块验收未齐 |
+| `staging` | stg | `staging` | 全部模块、跨服务契约、E2E、制品核验 | 不生成预发布准入 |
+| `main` | prod | `production` | 全部模块、跨服务契约、E2E、正式制品核验 | 不生成生产准入 |
+| 已部署的正式版本 | 读回记录绑定的环境 | `smoke` | 接入方配置的只读冒烟 | 报告异常，人工核对和决定恢复措施 |
+
+分支只代表项目阶段。`gate/staging` 仍在本地或项目分配的执行器上检查，不连接 stg，也不负责创建或冻结 Git 分支。引擎要求实际执行的检出版本在前后保持一致。GitHub push 发生在推送之后，只能报告检查结果。要阻止合并，需在仓库保护规则中要求对应的 PR 检查。要在推送前阻止写入，在项目的 `beforePush` 或 `verifyCandidate` 适配器中核对精确提交和检查结果。不要把本地可跳过的钩子当作远端保护。
+
+## 3. 安装与预览
+
+在一个已经存在的空目录中运行下列命令。`KIT` 指向 Kit 检出目录，消费项目一般使用 `.vibe-coding/kit`。仅在演练目录使用 `--example yes`。
+
+```sh
+KIT=/path/to/vibe-coding-kit
+node "$KIT/cli.mjs" delivery init --project-root . --components quality,architecture,release,policy --branch-mode standard --test-mode standard --trigger manual --example yes
+node "$KIT/cli.mjs" delivery policy check --project-root .
+node "$KIT/cli.mjs" delivery policy plan --branch develop --project-root .
+node "$KIT/cli.mjs" delivery policy plan --branch main --project-root .
+```
+
+`check` 验证策略引用并列出路由。`plan` 可以在非 Git 示例目录预览，不运行项目命令。`admitted: false` 表示没有获得执行准入。`delivery doctor` 同时报告安装摘要、架构和策略状态，修改托管模板后可能显示 `modified`，用单独的 `policy check` 查看配置是否合法。
+
+已有项目用 `delivery upgrade --components ... --check` 预览，保留原有启用项，再去掉 `--check` 应用。`policy` 要求启用 `quality,architecture`。未启用 release 时非发布阶段仍可用，正式阶段显示 `available: false` 并拒绝运行。`delivery disable --components policy` 停用策略，文件与回执保留。项目自行移除已接线的钩子、工作流和分支保护引用。禁用策略后 Delivery 恢复原有发布检查，管理停用权限和审查策略文件变更是接入方的职责。
+
+| 安装参数 | 选择及效果 |
+| --- | --- |
+| `--branch-mode` | `single` 只映射 main，`dual` 映射 develop、main，`standard` 使用上表，`custom` 生成待配置分支模板 |
+| `--test-mode` | `light` 把 feedback 与 landing 改为仅静态，`standard` 使用上表，`strict` 对 feedback 与 landing 运行受影响的全部模块、develop 运行所有模块，`custom` 生成待配置阶段模板 |
+| `--trigger` | `manual` 默认手动。`pre-commit`、`push`、`pr` 各追加一种事件，`mixed` 全部追加。事件白名单与实际触发器分开配置 |
+
+首次安装选择 policy 时，终端会询问未提供的选项。非交互默认使用 standard、standard、manual。自定义模板含 `configured: false`，填写并审核后设为 true。升级保留既有选择，模板和本地内容同时改变会报告冲突。手工修改配置后以项目 JSON 为准。
+
+## 4. 三份配置和执行规则
+
+文件都在 `.vibe-coding/delivery/`。模块测试命令继续由 `quality.json` 管理，集成场景由 `release.json` 管理。机器分配仍归 `pool.json`。
+
+- [branch-policy.json](../../templates/delivery/policy/branch-policy.json) 把分支映射到环境和阶段。匹配时先查完整名称，通配符 `*` 只占一个完整路径段。例如 `feature/cart` 匹配，`feature/shop/cart` 不匹配，`feature/develop` 同时匹配两条规则会被拒绝，可增加精确规则消歧。`--environment` 只能用来核对。Schema 见[分支配置](../../schemas/delivery-branch-policy.schema.json)。
+- [test-policy.json](../../templates/delivery/policy/test-policy.json) 维护事件、轻量任务 ID、自定义项目检查和冒烟 ID。预设只有 `unit` 和 `contract` 作为轻量任务 ID，项目应按实际成本调整。只要一个模块含其他必测任务，轻量阶段就整体推迟该模块，列入 `deferred`。推迟的模块没有验收结论。Schema 见[测试配置](../../schemas/delivery-test-policy.schema.json)。
+- [gates.json](../../templates/delivery/policy/gates.json) 为每个阶段定义模块范围 `scope`、附加检查 `checks`、是否要求整版证据 `release`。`none` 不执行模块，`affected-light` 仅受影响的轻量模块，`affected` 运行所有受影响模块，`all` 覆盖所有模块。非 dev 普通阶段必须为 all，prod 必须执行整版验收。Schema 见[阶段配置](../../schemas/delivery-gates.schema.json)。
+
+手动执行受影响范围时可传 `--base <完整40位祖先提交>`，预览还要传 `--revision <完整40位候选提交>`。按 Git 变更路径与各模块 `inputs` 求交，公共输入变更选中所有使用方。缺少基线、有无法归属的路径或没有可用变更时扩大到该阶段允许的全部模块。轻量阶段仍会推迟含重任务的模块。自动事件没有手工基线，不从任意一个父提交猜测范围。项目必须完整声明输入。静态架构检查只覆盖已登记范围，不能证明动态依赖完整。
+
+### 加入项目检查
+
+下例是 `test-policy.json` 的 `checks` 数组。要在 develop 执行这两项，把 `gates.json` 中 `gates.develop.checks` 设为 `["syntax","api-probe"]`。路径由项目提供。仅声明检查不会启动命令。
+
+```json
+[
+  {"id":"syntax","type":"static","weight":"light","command":["node","--check","apps/orders/src/total.mjs"],"timeoutMs":10000},
+  {"id":"api-probe","type":"dynamic","weight":"heavy","command":["node","engineering/testing/orchestration/api-probe.mjs"],"timeoutMs":30000}
+]
+```
+
+附加检查按阶段显式选入，`weight` 供预览和提交前约束使用，不会自动过滤开发阶段主动配置的重检查。命令直接执行，不经过 Shell。标准输入为计划 JSON，冒烟命令接收部署读回。仅传递系统路径、Windows 系统目录和临时目录环境变量。静态检查需退出 0。动态检查还必须在最后一行输出真实的通过、失败和跳过计数，例如 `{"passed":3,"failed":0,"skipped":0}`。零用例、跳过、失败、缺失或超时均不能放行。仅执行经过审核的命令，类别声明不能把任意代码限制成只读操作。
+
+## 5. 触发器与执行
+
+实际执行使用项目根目录和可信检出。分支与版本从 Git 读取，手工传入的值只能用于核对。除提交前检查外，要求准确提交、干净工作区和一致的策略文件。手动运行带 `--execute yes` 的命令会执行项目代码。仅在项目授权时使用。
+
+```sh
+node "$KIT/cli.mjs" delivery policy run --project-root . --execute yes
+node "$KIT/cli.mjs" delivery policy run --project-root . --execute yes --artifact ARTIFACT-ID --runs '{"orders":"r-orders","stock":"r-stock","client":"r-client"}'
+```
+
+第二条用于正式阶段，替换为真实制品和同一提交的回执 ID。也可用单个 `--run-id`。已有回执由发布引擎重新核验，仍执行整版场景。未传回执时运行选中模块。项目自定义全局检查失败会阻断该阶段，不改写已有回执。批次运行中一个模块失败，其他模块继续。失败时先定位 `blockedAt` 或 `error`，独立重试后用 `--runs` 组合各模块证据。
+
+- **提交前**。选择相应触发方式后，把 `node .vibe-coding/delivery/triggers/pre-commit.mjs` 加入现有 Git pre-commit 钩子，并透传失败退出码。检查要求工作区与暂存区一致，存在部分暂存、未跟踪文件、冲突或备用索引会拒绝。不会自动暂存文件。
+- **推送与 PR**。在受信仓库审查[工作流示例](../../templates/delivery/policy/workflow.example.yml)，调整分支、事件、依赖和成本后再接入项目。对应脚本为 `.vibe-coding/delivery/triggers/github.mjs`。示例使用 GitHub 托管机器，可能产生费用。Kit 不会自动装入活跃工作流，也不会改写已有 Git 钩子。原有 `--github yes` 的模块和构建模板仍仅手动派发。
+- **可信来源**。push 核对事件、分支引用和提交，PR 使用同仓库合并提交并按目标分支规划。拒绝 fork、未知事件、版本错配和 `pull_request_target`。PR 不生成部署准入记录。不要在有生产凭据或持久自托管机器上执行不可信代码。由项目保护策略、工作流和 Kit 版本，外部环境变量不能作为不可伪造的身份凭据。正式阶段需由受信上游提供同版本制品和清单，GitHub 适配器从 `KIT_POLICY_ARTIFACT` 读取本地制品 ID。
+
+## 6. 准入、部署与冒烟
+
+阶段通过仅表示当前阶段获准，`admittedFor` 指明范围。预览和提交前检查不产生正式回执。正式手动或 push 阶段成功时，`.kit-delivery/gates/` 记录分支、环境、提交、策略摘要和候选证据摘要。启用 policy 后，经 Delivery CLI 实际执行非 dev 的 `release deploy` 还要匹配这份记录。发布仍需原有候选、部署适配器、审批和读回校验。dev 只额外核对分支与环境。`deploy --check` 是预览，不能证明获得准入。
+
+部署完成后，可在 `test-policy.json` 的 `smoke` 中引用单独配置的动态检查 ID，再执行 `delivery policy smoke --deployment .kit-delivery/deployments/FILE.json --execute yes`。它先核对正式部署记录、候选和读回，再把读回传给接入方的探针。探针须仅有只读权限，失败不会自动重发、切流或回滚。恢复流程见[发布指南](release.md)。
+
+策略记录和回执依赖受信工作区与受保护的存储。多机器需要完整转交候选、准入记录、模块回执和制品。直接调用底层库、独立部署工具或修改项目自己的策略文件不属于这个 CLI 的强制边界。

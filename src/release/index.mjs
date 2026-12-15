@@ -94,7 +94,7 @@ export async function config(root) {
       throw new Error('Invalid adapter');
   return c;
 }
-async function execute(command, root, payload, timeoutMs = 30000, isolated = false) {
+export async function execute(command, root, payload, timeoutMs = 30000, isolated = false) {
   const env = isolated
     ? Object.fromEntries(
         ['PATH', 'Path', 'SYSTEMROOT', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'TMPDIR']
@@ -305,7 +305,7 @@ async function snapshot(root, c, options) {
     configDigest: hash(JSON.stringify(c)),
   };
 }
-function integrationResult(item, result, changed = false) {
+export function integrationResult(item, result, changed = false) {
   let raw;
   try {
     raw = JSON.parse(result.stdout.trim().split('\n').at(-1));

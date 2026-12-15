@@ -1,0 +1,28 @@
+# Optional example. Keep only enabled events. Use an isolated runner and trusted sources.
+name: Project test policy
+on:
+  push:
+    branches: ['develop', 'feature/*']
+  pull_request:
+    branches: ['develop']
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Require a trusted event
+        env:
+          ORIGIN: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            test "$ORIGIN" = "$GITHUB_REPOSITORY"
+          fi
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          submodules: recursive
+          persist-credentials: false
+      # Install project dependencies here using the project's pinned toolchain.
+      - run: node .vibe-coding/delivery/triggers/github.mjs

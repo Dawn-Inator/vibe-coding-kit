@@ -161,7 +161,8 @@
       "build",
       "release",
       "topology",
-      "architecture"
+      "architecture",
+      "policy"
     ],
     "defaultEnabled": false,
     "githubWorkflows": "explicit-opt-in"

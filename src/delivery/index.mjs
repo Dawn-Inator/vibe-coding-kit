@@ -16,7 +16,7 @@ import { createInterface } from 'node:readline/promises';
 
 const kit = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const templateRoot = join(kit, 'templates/delivery');
-const names = ['quality', 'pool', 'coordinator', 'build', 'release', 'topology', 'architecture'];
+const names = ['quality', 'pool', 'coordinator', 'build', 'release', 'topology', 'architecture', 'policy'];
 const statePath = '.vibe-coding/delivery/install.json';
 const workflows = { quality: '.github/workflows/kit-module.yml', build: '.github/workflows/kit-build.yml' };
 const ignoreLine = '/.kit-delivery/';
@@ -239,6 +239,23 @@ async function install(root, action, options) {
     throw new Error('Use delivery disable to deactivate components and their managed workflows before upgrading');
   if (previous?.github && !github) throw new Error('Use delivery disable to deactivate managed workflows');
   const entries = planTemplates(components, pool, example, github);
+  let policy = previous?.policy;
+  if (components.includes('policy')) {
+    if (!components.includes('quality') || !components.includes('architecture'))
+      throw new Error('Select quality and architecture with policy');
+    const { selectPolicy } = await import('../policy/selection.mjs');
+    policy = await selectPolicy(options, policy);
+    for (const [name, data] of Object.entries(policy.files)) {
+      entries.set('.vibe-coding/delivery/' + name, { data: json(data), mode: 0o644 });
+    }
+    policy = policy.selection;
+    if (['pre-commit', 'mixed'].includes(policy.trigger))
+      template(entries, 'policy/pre-commit.mjs', '.vibe-coding/delivery/triggers/pre-commit.mjs');
+    if (['push', 'pr', 'mixed'].includes(policy.trigger))
+      template(entries, 'policy/github.mjs', '.vibe-coding/delivery/triggers/github.mjs');
+  } else if (['branchMode', 'testMode', 'trigger'].some((k) => options[k] !== undefined)) {
+    throw new Error('Policy options require --components including policy');
+  }
   const files = { ...(previous?.files || {}) };
   const conflicts = [];
   const writes = [];
@@ -270,7 +287,7 @@ async function install(root, action, options) {
       Buffer.from(`${ignoreText}${ignoreText && !ignoreText.endsWith('\n') ? '\n' : ''}${ignoreLine}\n`),
       ignore,
     ]);
-  const state = { version: 1, components, pool, example, github, files };
+  const state = { version: 1, components, pool, example, github, ...(policy && { policy }), files };
   const stateBefore = read(root, statePath);
   const next = json(state);
   if (!stateBefore || !stateBefore.equals(next)) writes.push([statePath, next, stateBefore]);
@@ -281,6 +298,7 @@ async function install(root, action, options) {
     action,
     check: !!options.check,
     components,
+    ...(policy && { policy }),
     pool,
     example,
     github,
@@ -300,17 +318,32 @@ async function doctor(root) {
   }
   if (!(read(root, '.gitignore')?.toString('utf8') || '').split(/\r?\n/).includes(ignoreLine))
     problems.push('.gitignore: runtime ignore missing');
+  const reports = {};
+  if (state.components.includes('policy')) {
+    const { inspectPolicy } = await import('../policy/index.mjs');
+    reports.policy = await inspectPolicy(root, state.components);
+  }
   if (state.components.includes('architecture')) {
     const { audit } = await import('../architecture/index.mjs');
-    const architecture = await audit(root, state.components);
-    return { ok: !problems.length && architecture.ok, components: state.components, problems, architecture };
+    reports.architecture = await audit(root, state.components);
   }
-  return { ok: !problems.length, components: state.components, problems };
+  return {
+    ok: !problems.length && Object.values(reports).every((r) => r.ok),
+    components: state.components,
+    problems,
+    ...reports,
+  };
 }
 function disable(root, options) {
   const state = loadState(root);
   if (!state) throw new Error('Delivery is not initialized');
   const disabled = options.components === undefined ? state.components : selections(options.components);
+  if (
+    state.components.includes('policy') &&
+    !disabled.includes('policy') &&
+    disabled.some((name) => ['quality', 'architecture'].includes(name))
+  )
+    throw new Error('Disable policy with its required components');
   const files = { ...state.files };
   const writes = [];
   const conflicts = [];
@@ -382,6 +415,16 @@ export async function run(root, action, options = {}) {
   if (!componentAction || options.positional.length !== 2)
     throw new Error(`Usage: delivery ${action} <action> [options]`);
   const component = await import(`../${action}/index.mjs`);
-  if (action === 'architecture') return component.run(root, componentAction, options, state.components);
+  if (
+    action === 'release' &&
+    componentAction === 'deploy' &&
+    !options.check &&
+    state.components.includes('policy')
+  ) {
+    const { requireAdmission } = await import('../policy/index.mjs');
+    await requireAdmission(root, state.components, options);
+  }
+  if (action === 'architecture' || action === 'policy')
+    return component.run(root, componentAction, options, state.components);
   return component.run(root, componentAction, options);
 }

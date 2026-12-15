@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "branches": [
+    {
+      "pattern": "feature/*",
+      "environment": "dev",
+      "gate": "feedback"
+    },
+    {
+      "pattern": "*/develop",
+      "environment": "dev",
+      "gate": "landing"
+    },
+    {
+      "pattern": "develop",
+      "environment": "dev",
+      "gate": "develop"
+    },
+    {
+      "pattern": "gate/staging",
+      "environment": "stg",
+      "gate": "candidate"
+    },
+    {
+      "pattern": "staging",
+      "environment": "stg",
+      "gate": "staging"
+    },
+    {
+      "pattern": "main",
+      "environment": "prod",
+      "gate": "production"
+    }
+  ]
+}

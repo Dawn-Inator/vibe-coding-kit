@@ -45,6 +45,7 @@
 | [05-bugfix-discipline](05-bugfix-discipline/) | 修 bug 必须补两层自动化回归测试、拒绝建议怎么归档防止被重复提出 | 制定"修 bug 该交付什么"的团队规范时 |
 | [06-codebase-architecture](06-codebase-architecture/) | monorepo 目录划分、服务边界决策框架(M0-M4)、后端读写分层、API 规范、schema/migration 治理 | 一个新项目/新的大重构要决定代码怎么组织时——**这是全教程篇幅最大、案例最具体的模块** |
 | [07-adopting-in-a-new-project](07-adopting-in-a-new-project/) | 分阶段落地 checklist、按模块的复用清单表、可直接复制的初始文件模板 | **准备在一个全新项目里落地这套方法论时,从这个模块开始看** |
+| [分支与测试准入策略](delivery/policy.md) | 静态检查、动态测试、分支预设、事件接线与阶段证据 | 决定什么时间运行哪些检查，以及失败阻断哪个阶段时 |
 | [自动化测试架构规范](../guidance/test-architecture.md) · [接入与审计](delivery/architecture.md) | 目录、所有权、任务登记、独立验收与防腐检查 | 新项目建测试体系或既有项目新增模块时 |
 | [08-test-architecture-governance](08-test-architecture-governance/) | 测试 L0-L3 四层模型、测试架构腐烂的坑点目录、防止"测一次修一次"串行链路的方法 | 测试/门禁开始变多、或者发布链路每跑一轮只暴露一个新问题时——**新项目在搭发布链路之前就该读** |
 
