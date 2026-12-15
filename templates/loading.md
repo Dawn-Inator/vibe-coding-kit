@@ -13,3 +13,5 @@ Use `node engineering/automation/vibe-coding/bootstrap.mjs skills check` to vali
 For ordinary frontend additions or changes, load `frontend-layering-boundaries`; for backend additions or changes, load `backend-layering`. Each guides a reuse-first search and preserves the project's ownership and boundary rules.
 
 Load `glisse` automatically when the user mentions 液态玻璃 or Liquid Glass, names `glisse`, or the target project uses `glisse`. Generic Apple, iOS or macOS styling alone does not trigger it.
+
+For new or changed tests, fixtures, suite registrations and architecture guards, load `test-gate-router` and its test authoring reference when available. Keep module acceptance independent of runner layout and release scenarios. Respect project execution permissions.

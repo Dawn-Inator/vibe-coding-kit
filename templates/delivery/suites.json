@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "project": "demo",
+  "scanRoots": ["orders", "stock", "client", "shared", "integration"],
+  "modules": [
+    {
+      "id": "orders", "root": "orders", "owner": "orders-team",
+      "suites": [
+        { "task": "unit", "kind": "unit", "files": ["orders/check.mjs"] }
+      ]
+    },
+    {
+      "id": "stock", "root": "stock", "owner": "stock-team",
+      "suites": [
+        { "task": "unit", "kind": "unit", "files": ["stock/check.mjs"] },
+        { "task": "contract", "kind": "contract", "files": ["stock/contract.mjs"] }
+      ]
+    },
+    {
+      "id": "client", "root": "client", "owner": "client-team",
+      "suites": [
+        { "task": "unit", "kind": "unit", "files": ["client/check.mjs"] }
+      ]
+    }
+  ],
+  "integrations": [
+    { "integration": "contract", "kind": "contract", "owner": "api-team", "files": ["integration/contract.mjs"] },
+    { "integration": "checkout", "kind": "e2e", "owner": "checkout-team", "files": ["integration/checkout.mjs"] }
+  ]
+}

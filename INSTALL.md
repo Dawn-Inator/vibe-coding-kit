@@ -265,3 +265,9 @@ Kit checkout 中的 `src/`、`skills/`、`tutorial/`、`schemas/` 是 Kit 提供
 Kit 要求 Node.js 20+ 和 Git。Windows worktree 检查使用系统 PowerShell 5.1 及原生进程/文件句柄能力；Kit 不引入 npm 运行时依赖。被系统策略阻止时相关操作会失败关闭。Windows 清理也会拒绝 junction / symlink；若信号排空失败，Kit 会保留恢复锁，确认 Kit 管理的 Git 操作已全部停止前不要移除该锁。
 
 For the optional local delivery example, see the [delivery quickstart](tutorial/delivery/quickstart.md).
+
+### 可选的测试架构检查
+
+先阅读[架构规范](guidance/test-architecture.md)和[接入指南](tutorial/delivery/architecture.md)。已有质量组件的项目升级时保留原组件并加选 `architecture`。新项目可在空目录中按指南安装示例。`delivery architecture check` 只读核对文件归属和执行清单，启用后 `delivery doctor` 会附加检查结果。组件默认关闭。
+
+使用项目自有 Skill 快照时，升级 Kit 后按项目流程同步 `test-gate-router` 入口及 `references/test-architecture.md`，并核对加载规则。仅更新子模块不会改写项目自己维护的快照。

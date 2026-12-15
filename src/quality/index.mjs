@@ -71,7 +71,7 @@ async function atomic(root, rel, data, exclusive = false) {
 async function json(root, rel) {
   return JSON.parse(await readFile(await safe(root, rel), 'utf8'));
 }
-async function config(root) {
+export async function config(root) {
   const cfg = await json(root, '.vibe-coding/delivery/quality.json');
   if (cfg.version !== 1 || !Array.isArray(cfg.modules) || !cfg.modules.length)
     throw new Error('Invalid quality config');
@@ -84,7 +84,7 @@ async function config(root) {
   }
   return cfg;
 }
-function validateModule(m) {
+export function validateModule(m) {
   if (!Array.isArray(m.inputs) || !m.inputs.length || !Array.isArray(m.tasks) || !m.tasks.length)
     throw new Error(`Module ${m.id} needs inputs and tasks`);
   m.inputs.forEach(relative);

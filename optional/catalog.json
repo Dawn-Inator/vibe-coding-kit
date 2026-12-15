@@ -160,7 +160,8 @@
       "coordinator",
       "build",
       "release",
-      "topology"
+      "topology",
+      "architecture"
     ],
     "defaultEnabled": false,
     "githubWorkflows": "explicit-opt-in"

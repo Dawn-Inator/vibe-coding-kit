@@ -4,6 +4,7 @@ These optional components use Node.js 20 or newer. Start with the [local quickst
 
 | Component | Dependencies and compatibility | Guide |
 | --- | --- | --- |
+| Architecture | Optional read-only suite ownership, input and command checks. Requires quality. Release binding is optional. | [Architecture](architecture.md) |
 | Quality | Local Node execution; uses the pool adapter, with a local fallback when pool configuration is absent. Project tasks must report counts. | [Quality](quality.md) |
 | Reporters | Adapters for pytest, Vitest and Playwright counts; install the corresponding project test framework separately. | [Reporters](reporters.md) |
 | Pool | Optional placement configuration for quality; shared, dedicated and mixed layouts change host assignment, not module definitions. | [Pool](pool.md) |

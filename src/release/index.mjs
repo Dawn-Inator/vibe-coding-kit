@@ -56,7 +56,7 @@ function commandValid(c) {
     Array.isArray(c) && c.length > 0 && c.every((v) => typeof v === 'string' && v.length > 0 && !v.includes('\0'))
   );
 }
-async function config(root) {
+export async function config(root) {
   const c = await readJson(root, '.vibe-coding/delivery/release.json');
   if (
     c.version !== 1 ||

@@ -15,6 +15,7 @@
   "contracts/windows-system-diagnostic-workflow.test.mjs",
   "contracts/windows-transport-proof.test.mjs",
   "coordinator/guards.test.mjs",
+  "delivery-architecture/architecture.test.mjs",
   "delivery-e2e/independence.test.mjs",
   "delivery-install/install.test.mjs",
   "dependencies/submodule.test.mjs",

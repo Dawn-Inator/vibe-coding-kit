@@ -1,12 +1,16 @@
 ---
 name: test-gate-router
-description: "Use to select checks by changed surface and choose a permitted local, remote or CI host. For bug fixes apply regression coverage first."
+description: "Use before adding, moving or changing tests, fixtures, suite registrations and guards, or selecting checks and a permitted local, remote or CI host. For bug fixes apply regression coverage first."
 ---
 
 # Test Gate Router
 
 Use the project's current test contract and commands. For fixes preserve both layers of
 [regression coverage](../bugfix-regression-tests/SKILL.md). Selecting a check does not authorize it.
+
+Before adding, moving or changing tests, fixtures, guards or registrations, follow the
+[test architecture and authoring checklist](references/test-architecture.md). Keep module acceptance
+independent of cross-service release checks and runner placement.
 
 ## The two decisions, and why they're kept separate
 

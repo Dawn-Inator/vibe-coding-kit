@@ -16,7 +16,7 @@ import { createInterface } from 'node:readline/promises';
 
 const kit = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const templateRoot = join(kit, 'templates/delivery');
-const names = ['quality', 'pool', 'coordinator', 'build', 'release', 'topology'];
+const names = ['quality', 'pool', 'coordinator', 'build', 'release', 'topology', 'architecture'];
 const statePath = '.vibe-coding/delivery/install.json';
 const workflows = { quality: '.github/workflows/kit-module.yml', build: '.github/workflows/kit-build.yml' };
 const ignoreLine = '/.kit-delivery/';
@@ -28,7 +28,7 @@ const safe = (p) =>
   !isAbsolute(p) &&
   !p.includes('\\') &&
   p.split('/').every((x) => x && x !== '.' && x !== '..');
-function target(root, path) {
+export function target(root, path) {
   if (!safe(path)) throw new Error(`Unsafe path: ${path}`);
   const absolute = resolve(root, path);
   const rel = relative(root, absolute);
@@ -125,6 +125,8 @@ async function choose(options) {
 }
 function planTemplates(components, pool, example, github) {
   const entries = new Map();
+  if (components.includes('architecture'))
+    template(entries, 'suites.json', 'engineering/testing/registry/suites.json');
   if (components.includes('quality')) template(entries, 'quality.json', '.vibe-coding/delivery/quality.json');
   if (components.includes('pool')) template(entries, `pool/${pool}.json`, '.vibe-coding/delivery/pool.json');
   if (components.includes('build')) template(entries, 'build', '.vibe-coding/delivery/build');
@@ -287,7 +289,7 @@ async function install(root, action, options) {
     customized,
   };
 }
-function doctor(root) {
+async function doctor(root) {
   const state = loadState(root);
   if (!state) return { ok: false, problems: ['Delivery is not initialized'] };
   const problems = [];
@@ -298,6 +300,11 @@ function doctor(root) {
   }
   if (!(read(root, '.gitignore')?.toString('utf8') || '').split(/\r?\n/).includes(ignoreLine))
     problems.push('.gitignore: runtime ignore missing');
+  if (state.components.includes('architecture')) {
+    const { audit } = await import('../architecture/index.mjs');
+    const architecture = await audit(root, state.components);
+    return { ok: !problems.length && architecture.ok, components: state.components, problems, architecture };
+  }
   return { ok: !problems.length, components: state.components, problems };
 }
 function disable(root, options) {
@@ -375,5 +382,6 @@ export async function run(root, action, options = {}) {
   if (!componentAction || options.positional.length !== 2)
     throw new Error(`Usage: delivery ${action} <action> [options]`);
   const component = await import(`../${action}/index.mjs`);
+  if (action === 'architecture') return component.run(root, componentAction, options, state.components);
   return component.run(root, componentAction, options);
 }

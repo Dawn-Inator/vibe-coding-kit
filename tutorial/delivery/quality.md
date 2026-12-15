@@ -29,3 +29,5 @@ The API's `run-started` event provides the new run ID before any module runs. `a
 Change discovery also marks a module changed when its prior receipt did not pass, its task evidence is incomplete or malformed, or the runtime environment digest differs. A changed-only no-op reports `status: "no-op"` and `accepted: false`: it is not a new acceptance. `--only-changed no` runs all modules. Internal scheduler and worker options are not exposed through the CLI.
 
 A 40- or 64-character hexadecimal revision is checked against the exact Git HEAD and a clean checkout before and after execution, excluding the quality runtime directory. Failed checks block the module. `revisionVerified` is true only when both checks pass; labels such as `demo-1` are unverified and are suitable only for development or demonstration. Staging and production release consumers must reject unverified revisions.
+
+For directory conventions, ownership, independent acceptance and the optional registry check, see the [test architecture standard](../../guidance/test-architecture.md) and [audit guide](architecture.md).
