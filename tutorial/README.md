@@ -63,3 +63,7 @@
 ## 通用规范索引
 
 从[测试、运行组件、数据安全与协作规范](standards/README.md)按项目需要选择；示例不是自动启用的门禁。
+
+## 环境与规模
+
+从 [三档引导](delivery/onboarding.md#从-rapid-到-standard-再到-scale) 选择方案，查看 [Estate 指南](delivery/estate/README.md)了解网络、运行时、韧性和切换。

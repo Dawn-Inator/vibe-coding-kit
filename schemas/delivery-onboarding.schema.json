@@ -166,6 +166,9 @@
           "debt"
         ]
       }
+    },
+    "scale": {
+      "const": true
     }
   },
   "allOf": [
@@ -306,6 +309,28 @@
           "required": [
             "provider"
           ]
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "scale"
+        ],
+        "properties": {
+          "scale": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "profile": {
+            "const": "standard"
+          },
+          "topology": {
+            "const": true
+          }
         }
       }
     }

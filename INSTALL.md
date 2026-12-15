@@ -170,7 +170,7 @@ export function verifyProjectCandidate(context) {
 
 ## 首次选择交付方式
 
-首次安装或初始化时，可用 `--onboarding rapid|single|dual|standard|custom|skip` 选择交付引导；终端向导会协助选择。AI 在非交互环境也应先与用户讨论尚未决定的分支、测试和机器选择，再执行实际安装；用户已经明确的选择无需重复询问。小团队推荐先选 `rapid` 和默认关闭测试：它使用 `dev` / `main`，启用测试后也只是手动反馈，不签发生产准入。
+首次安装或初始化时，可用 `--onboarding rapid|single|dual|standard|scale|custom|skip` 选择交付引导；终端向导会协助选择。AI 在非交互环境也应先与用户讨论尚未决定的分支、测试和机器选择，再执行实际安装；用户已经明确的选择无需重复询问。小团队推荐先选 `rapid` 和默认关闭测试：它使用 `dev` / `main`，启用测试后也只是手动反馈，不签发生产准入。
 
 完成基础安装后，在项目根目录预览设置：
 
@@ -305,3 +305,7 @@ The optional policy uses quality for development and defaults to affected dynami
 ### 按需选择工程规范
 
 基础安装后可按项目规模与风险参考[通用规范索引](tutorial/standards/README.md)；规范不会自动启用组件或改写项目策略。
+
+### 按规模选择环境
+
+`--onboarding scale` 选择三环境和生产多可用区规划，规范化为 standard 加 `scale: true`；测试默认关闭，拓扑必需。先阅读 [三档引导与迁移](tutorial/delivery/onboarding.md#从-rapid-到-standard-再到-scale) 和 [Estate 指南](tutorial/delivery/estate/README.md)，审阅成本和项目接线。

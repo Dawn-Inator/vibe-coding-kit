@@ -372,7 +372,9 @@ test('install refuses explicit onboarding on an older pinned CLI before project 
   const fixture = consumerProject();
   const sourceCli = join(fixture.source, 'cli.mjs');
   const content = readFileSync(sourceCli, 'utf8');
-  writeFileSync(sourceCli, content.replace('[--onboarding rapid|standard|single|dual|custom|skip]', '[legacy]'));
+  const legacy = content.replace(/\[--onboarding [a-z0-9-]+(?:\|[a-z0-9-]+)+\]/, '[legacy]');
+  assert.notEqual(legacy, content, 'fixture must remove the onboarding help option');
+  writeFileSync(sourceCli, legacy);
   commit(fixture.source, 'fixture older CLI without onboarding');
   const result = run(fixture, ['--onboarding', 'rapid']);
   assert.notEqual(result.status, 0);

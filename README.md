@@ -131,3 +131,7 @@ Kit's own `npm test` runs test files with CPU-aware concurrency capped at four b
 ## 通用工程规范
 
 [规范索引](tutorial/standards/README.md) 汇集测试、运行组件、数据安全和协作实践，新项目和已有项目均可按需选择。
+
+## 环境规模与拓扑
+
+[三档引导](tutorial/delivery/onboarding.md#从-rapid-到-standard-再到-scale)提供 rapid、standard 和 scale 的渐进路径；[Estate 指南](tutorial/delivery/estate/README.md)解释离线规划、跨配置一致性和切换。默认测试关闭，规划不创建云资源。

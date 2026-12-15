@@ -86,9 +86,9 @@ function git(root, args, { allowFailure = false, env = process.env } = {}) {
   return { status: result.status, stdout: result.stdout || '', stderr: result.stderr || '' };
 }
 
-const ONBOARDING_PROFILES = new Set(['rapid', 'standard', 'single', 'dual', 'custom', 'skip']);
+const ONBOARDING_PROFILES = new Set(['rapid', 'standard', 'scale', 'single', 'dual', 'custom', 'skip']);
 function validateOnboarding(options) {
-  if (options.onboarding !== undefined && !ONBOARDING_PROFILES.has(options.onboarding)) throw new Error('--onboarding must be rapid, standard, single, dual, custom, or skip');
+  if (options.onboarding !== undefined && !ONBOARDING_PROFILES.has(options.onboarding)) throw new Error('--onboarding must be rapid, standard, scale, single, dual, custom, or skip');
 }
 function supportsOnboarding(kitRoot) {
   const cli = resolve(kitRoot, 'cli.mjs');
@@ -901,7 +901,7 @@ async function main() {
       if (['init', 'upgrade', 'doctor', 'disable', 'setup'].includes(action) && options.positional.length !== 1) throw new Error(`Unexpected delivery arguments: ${options.positional.slice(1).join(' ')}`);
       if (action === 'setup') {
         const allowed = new Set(['command', 'positional', 'skill', 'optional', 'projectRoot', 'profile', 'testing', 'modules', 'machines', 'provider', 'source', 'pool', 'slots', 'github', 'autoStop', 'builds', 'buildPool', 'trigger', 'testMode', 'topology', 'ops', 'platform', 'confirm', 'check']);
-        if (Object.keys(options).some(key => !allowed.has(key)) || options.skill.length || options.optional.length) throw new Error('Usage: cli.mjs delivery setup [--profile rapid|standard|single|dual|custom] [--testing off|local|remote|hybrid] [--provider aliyun|custom] [--ops all|none|<list>] [--platform all|none|<list>] [--check]');
+        if (Object.keys(options).some(key => !allowed.has(key)) || options.skill.length || options.optional.length) throw new Error('Usage: cli.mjs delivery setup [--profile rapid|standard|scale|single|dual|custom] [--testing off|local|remote|hybrid] [--provider aliyun|custom] [--ops all|none|<list>] [--platform all|none|<list>] [--check]');
       }
       const { run } = await import('./src/delivery/index.mjs');
       const setupKeys = ['profile', 'testing', 'modules', 'machines', 'provider', 'source', 'pool', 'slots', 'github', 'autoStop', 'builds', 'buildPool', 'trigger', 'testMode', 'topology', 'ops', 'platform', 'confirm', 'check'];
@@ -1033,7 +1033,7 @@ async function main() {
       return;
     }
     case 'help':
-      console.log(`Usage: vibe-coding-kit install --project-root <path> --identity-name <name> --identity-email <email> [--url <git-url>] [--ref <tag-or-commit>] [--skill <selection>] [--optional <group>=on|off] [--mirror-policy local|tracked] [--secrets github|vault] [--onboarding rapid|standard|single|dual|custom|skip] [--check]\n       node cli.mjs <init|check|prepare|inspect|secrets|skills|optional configure|worktree|backend-check|hygiene|reuse-catalog|delivery> --project-root <path> [options]\nOptional delivery setup: node cli.mjs delivery setup [--profile rapid|standard|single|dual|custom] [--testing off|local|remote|hybrid] [--provider aliyun|custom] [--ops all|none|<list>] [--platform all|none|<list>] [--check].\nPlatform: node cli.mjs delivery platform validate|plan|demo [--stage dev]; node cli.mjs delivery platform check --stage dev --input <path> [--revision <SHA>]. publishing、supply-chain、contracts、migrations、debt 的 check 必须提供 revision。\nOptional groups: ${OPTIONAL_GROUPS.join(', ')}. Backend: --config <project-relative JSON path>`);
+      console.log(`Usage: vibe-coding-kit install --project-root <path> --identity-name <name> --identity-email <email> [--url <git-url>] [--ref <tag-or-commit>] [--skill <selection>] [--optional <group>=on|off] [--mirror-policy local|tracked] [--secrets github|vault] [--onboarding rapid|standard|scale|single|dual|custom|skip] [--check]\n       node cli.mjs <init|check|prepare|inspect|secrets|skills|optional configure|worktree|backend-check|hygiene|reuse-catalog|delivery> --project-root <path> [options]\nOptional delivery setup: node cli.mjs delivery setup [--profile rapid|standard|scale|single|dual|custom] [--testing off|local|remote|hybrid] [--provider aliyun|custom] [--ops all|none|<list>] [--platform all|none|<list>] [--check].\nEstate: node cli.mjs delivery estate plan|check|render|verify [--config <path>] [--input <path>].\nPlatform: node cli.mjs delivery platform validate|plan|demo [--stage dev]; node cli.mjs delivery platform check --stage dev --input <path> [--revision <SHA>]. publishing、supply-chain、contracts、migrations、debt 的 check 必须提供 revision。\nOptional groups: ${OPTIONAL_GROUPS.join(', ')}. Backend: --config <project-relative JSON path>`);
       return;
     default: throw new Error(`Unknown command: ${options.command}`);
   }

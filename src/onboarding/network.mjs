@@ -29,6 +29,7 @@ export function networkFiles(config, machines) {
     throw new Error('Invalid ops selection');
   const model = JSON.parse(readFileSync(template, 'utf8'));
   model.project = 'project';
+  const fixtureEdges = model.edges.filter((edge) => edge.from === 'light-runner' && ['fixture-db', 'fixture-cache'].includes(edge.to));
   const excluded = new Set(samples);
   if (!github) excluded.add('github-relay');
   if (config.testing === 'off') {
@@ -121,6 +122,11 @@ export function networkFiles(config, machines) {
           }
         : { platforms: host.platforms ?? [], shared: Boolean(host.shared), os: host.os ?? 'unspecified' }),
     });
+    if (kind === 'runner') {
+      for (const edge of fixtureEdges) {
+        if (ids.has(edge.to)) model.edges.push({ ...edge, id: `${id}-${edge.to}`, from: id });
+      }
+    }
     for (const destination of ['repo-mirror', 'tool-mirror', 'artifacts', 'egress', 'observability']) {
       if (!ids.has(destination)) continue;
       model.edges.push({

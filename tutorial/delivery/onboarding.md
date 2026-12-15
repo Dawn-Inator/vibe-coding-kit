@@ -4,7 +4,7 @@ Kit 的基础安装和 Delivery 可选能力分开。第一次安装时，AI 应
 
 建议分两轮问，每轮只问必要的小问题，并给推荐：
 
-1. **分支和发布**：小团队快速开发推荐 `rapid`（`dev` 和 `main`，手动反馈）；只用 `main` 选 `single`；使用 `develop` / `main` 选 `dual`；有 dev、stg、prod 阶段选 `standard`；已有特殊流程选 `custom`；暂不接入 Delivery 选 `skip`。`rapid` 不产生生产准入，即便在 `main` 也一样。
+1. **分支和发布**：小团队快速开发推荐 `rapid`（`dev` 和 `main`，手动反馈）；只用 `main` 选 `single`；使用 `develop` / `main` 选 `dual`；有 dev、stg、prod 阶段选 `standard`；需要生产多可用区规划选 `scale`；已有特殊流程选 `custom`；暂不接入 Delivery 选 `skip`。`rapid` 不产生生产准入，即便在 `main` 也一样。
 2. **测试和机器**：是否现在启用测试？默认 `off`；也可选 `local`、`remote` 或 `hybrid`。远程测试推荐阿里云 ECS 上的 GitHub 自托管 Runner；远程或混合模式再询问现有机器还是新机器、远端机器数量、每台并发槽数和共享方式，也可选择其他提供方或不使用 GitHub。混合模式同时包括本机和所选远端机器。只在确有需要时再问 GitHub、自动停机、构建目标、构建机共享、触发事件和网络声明。给出摘要后，按用户已授权的范围执行，无须对每个可逆配置反复确认。
 
 小团队可以从 `rapid` + `off` 开始：先形成清晰的 `dev` / `main` 分支习惯；真正需要测试时再接入项目的测试清单和受影响范围，手动运行以取得反馈。关闭测试不代表检查通过，也不会授予生产发布资格。准备接入时可以先预览：
@@ -13,7 +13,7 @@ Kit 的基础安装和 Delivery 可选能力分开。第一次安装时，AI 应
 node .vibe-coding/kit/cli.mjs delivery setup --project-root . --profile rapid --testing off --check
 ```
 
-查看预览的文件、组件和冲突后，按选定参数应用。非交互的 `delivery setup` 必须提供 `--profile`，去掉 `--check` 即会应用；`--confirm yes` 可跳过终端提问，`--confirm no` 取消。首次安装或初始化使用 `--onboarding rapid` 时，非交互环境不需要再传 `--confirm`。`--profile` 可选 `rapid|single|dual|standard|custom`，`--testing` 可选 `off|local|remote|hybrid`。首次基础安装或首次初始化的 `--onboarding` 还提供 `skip`；安装入口与非交互例子见[安装说明](install.md)。当前项目已安装时，使用 `delivery setup` 预览和调整，不要假定重新运行基础安装会升级或重置项目。
+查看预览的文件、组件和冲突后，按选定参数应用。非交互的 `delivery setup` 必须提供 `--profile`，去掉 `--check` 即会应用；`--confirm yes` 可跳过终端提问，`--confirm no` 取消。首次安装或初始化使用 `--onboarding rapid` 时，非交互环境不需要再传 `--confirm`。`--profile` 可选 `rapid|single|dual|standard|scale|custom`，`--testing` 可选 `off|local|remote|hybrid`。首次基础安装或首次初始化的 `--onboarding` 还提供 `skip`；安装入口与非交互例子见[安装说明](install.md)。当前项目已安装时，使用 `delivery setup` 预览和调整，不要假定重新运行基础安装会升级或重置项目。
 
 默认方案为 `rapid`、测试 `off`、共享测试机池、每机 2 槽、现有机器、无构建、手动触发、标准测试模式，GitHub 模板和自动停机关闭；`rapid` 默认不生成网络声明，其他方案默认生成。远程或混合模式默认规划 1 台远端机器、`--provider aliyun` 和 `--github yes`；可显式选择 `--provider custom` 或 `--github no`。构建机池默认独占。实际资源和权限需由项目确认。
 
@@ -112,3 +112,22 @@ Runner、控制机与网络不能仅靠模板视为已部署。模块/构建模�
 ## 按项目选用规范
 
 新项目可从[通用规范索引](../standards/README.md)选择测试、运行、安全与协作实践；轻量方案无需一次启用全部能力，标准方案也应先核对实际项目接线。
+
+## 从 rapid 到 standard 再到 scale
+
+三个方案都默认测试关闭；这是拓扑和工作方式的选择，不代表测试通过。`rapid` 使用 dev / main 的轻量手动反馈；`standard` 使用 dev、stg、prod 的常规环境；`scale` 采用 standard 分支规则，并规划生产多可用区、更多隔离资源与韧性目标。`--profile scale` 在持久配置中规范化为 `profile: "standard"` 和 `scale: true`，必须启用 topology；监控只在选择 Ops 的 `monitoring` 时纳入规划，选择不等于采集已接通。
+
+以下依次展示已经完成上一步后如何预览、应用下一步（示例项目根目录为当前目录）：
+
+```sh
+node .vibe-coding/kit/cli.mjs delivery setup --profile rapid --testing off --check
+node .vibe-coding/kit/cli.mjs delivery setup --profile rapid --testing off --confirm yes
+node .vibe-coding/kit/cli.mjs delivery setup --profile standard --testing off --check
+node .vibe-coding/kit/cli.mjs delivery setup --profile standard --testing off --confirm yes
+node .vibe-coding/kit/cli.mjs delivery setup --profile scale --testing off --check
+node .vibe-coding/kit/cli.mjs delivery setup --profile scale --testing off --confirm yes
+node .vibe-coding/kit/cli.mjs delivery estate plan
+node .vibe-coding/kit/cli.mjs delivery estate check
+```
+
+审阅每次预览的写入与冲突；项目修改过的受管理文件可能冲突，先保留并比较项目选择，再按项目流程处理，不能假设自动覆盖。需要独立评估另一模型时，可在项目内自有路径准备模型，用 `delivery estate plan --config <项目相对路径>`；`check` 仍会对照现有引导配置，差异须解释并协调。切换方案不会创建网络、机器或云资源，也不会迁移分支和数据。隔离与多可用区会增加资源、网络与运维成本；实际实施前由项目评估容量和费用，准备迁移、读回和回滚方案。操作细节见 [Estate 指南](estate/README.md)。

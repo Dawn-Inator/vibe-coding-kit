@@ -23,6 +23,7 @@ const names = [
   'build',
   'release',
   'topology',
+  'estate',
   'architecture',
   'policy',
   'ops',
@@ -243,6 +244,7 @@ async function install(root, action, options, setup = null) {
     : options.components !== undefined || !previous
       ? await choose(options)
       : previous.components;
+  if (!setup && action === 'upgrade' && options.components === undefined && components.includes('topology') && !components.includes('estate') && !previous?.estateDisabled) components.push('estate');
   let pool = setup?.config.pool || options.pool || previous?.pool;
   if (!pool && components.includes('pool') && process.stdin.isTTY && process.stdout.isTTY && !options.check) {
     const prompt = createInterface({ input: process.stdin, output: process.stdout });
@@ -275,6 +277,10 @@ async function install(root, action, options, setup = null) {
   if (components.includes('platform') && !setup) {
     const { makeConfig } = await import('../platform/index.mjs');
     entries.set('.vibe-coding/delivery/platform.json', { data: json(makeConfig('all', 'standard')), mode: 0o644 });
+  }
+  if (components.includes('estate') && !setup) {
+    const { createEstate } = await import('../estate/model.mjs');
+    entries.set('.vibe-coding/delivery/estate.json', { data: json(createEstate({ profile: 'standard', ops: [] }, {})), mode: 0o644 });
   }
   let policy = previous?.policy;
   if (components.includes('policy')) {
@@ -358,6 +364,7 @@ async function install(root, action, options, setup = null) {
     example,
     github,
     ...(policy && { policy }),
+    ...(previous?.estateDisabled && !components.includes('estate') && { estateDisabled: true }),
     ...((setup?.config || previous?.onboarding) && { onboarding: setup?.config || previous.onboarding }),
     files,
   };
@@ -372,6 +379,7 @@ async function install(root, action, options, setup = null) {
     check: !!options.check,
     components,
     ...(policy && { policy }),
+    ...(previous?.estateDisabled && !components.includes('estate') && { estateDisabled: true }),
     ...(setup && { onboarding: setup.config, summary: setup.summary, machines: setup.machines }),
     pool,
     example,
@@ -434,6 +442,7 @@ function disable(root, options) {
   const next = {
     ...state,
     components: remaining,
+    ...(disabled.includes('estate') && { estateDisabled: true }),
     github: state.github && remaining.some((item) => Object.hasOwn(workflows, item)),
     ...(state.onboarding &&
       disabled.some((item) => state.components.includes(item)) && { onboardingNeedsReconfigure: true }),
@@ -523,6 +532,10 @@ export async function run(root, action, options = {}) {
         return { ok: true, action, unchanged: true, onboarding: current.onboarding, writes: [] };
       const prior = current?.onboarding || {};
       const inherited = { ...prior };
+      if (options.profile !== undefined) {
+        delete inherited.scale;
+        if (options.topology === undefined && (options.profile === 'scale' || (options.profile === 'standard' && prior.profile === 'rapid'))) inherited.topology = true;
+      }
       const wasRemote = ['remote', 'hybrid'].includes(prior.testing);
       const requestedRemote = ['remote', 'hybrid'].includes(options.testing ?? prior.testing);
       if (
@@ -597,7 +610,7 @@ export async function run(root, action, options = {}) {
         }
         const { setupPlan } = await import('../onboarding/plan.mjs');
         const plan = setupPlan(current.onboarding);
-        if (plan.components.some((name) => !current.components.includes(name)))
+        if (plan.components.some((name) => name !== 'estate' && !current.components.includes(name)))
           throw new Error('A setup component was disabled; use delivery setup to reconfigure');
         return install(root, action, options, plan);
       }

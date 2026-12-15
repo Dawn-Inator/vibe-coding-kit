@@ -12,6 +12,7 @@
 | Build | 构建配方、产物摘要和存储适配，真实工具链由项目负责 | [构建](build.md) |
 | Release | 读取匹配的回执、集成证据和项目要求的制品 | [发布](release.md) |
 | Topology | 离线网络声明和检查 | [网络](topology.md) |
+| Estate | 按规模规划环境、网络、运行时与韧性，检查声明一致性 | [Estate](estate/README.md) |
 | GitHub 模板 | 远程或混合模式默认选择手动模板，可选关闭；项目负责审核和接线 | [GitHub](github.md) |
 | Reporters | 对项目已安装的测试框架适配结果数量 | [报告器](reporters.md) |
 | Ops | 可选运维声明、证据检查与受控只读采集；六个模块可分别选择 | [运维与观测](ops.md) |

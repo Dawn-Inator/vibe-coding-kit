@@ -26,3 +26,19 @@ or identity grants. `../host/cloud-init.yaml.tftpl` is an optional Terraform
 reviewed provisioning workflow to apply it. Compare provider readback against the
 model independently; Kit's `topology policy` creates a closed-intent inventory,
 not provider rules or proof of enforcement.
+
+The estate plan emits `network.terraformVariables` in the variables-file shape.
+For example, from the project root (adjust the kit path and config):
+
+```sh
+node .vibe-coding/kit/cli.mjs delivery estate plan --config .vibe-coding/delivery/estate.json > estate-plan.json
+node -e 'const fs=require("node:fs"); const p=JSON.parse(fs.readFileSync("estate-plan.json")); fs.writeFileSync("network.auto.tfvars.json", JSON.stringify(p.network.terraformVariables,null,2)+"\n")'
+```
+
+Replace every `<aliyun-zone-id:...>` placeholder with an actual zone ID for the
+chosen region and verify CIDR isolation before using the file. `extra_subnets`
+creates additional vSwitches; the first vSwitch retains its existing Terraform
+resource address. Additional outputs are keyed by JSON-encoded environment/name
+pairs. The template covers only VPC and vSwitch resources; dependency and egress
+flows in the plan are candidates requiring explicit provider, port, routing and
+security review, not applied rules.

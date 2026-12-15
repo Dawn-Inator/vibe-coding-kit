@@ -1,0 +1,179 @@
+{
+  "version": 1,
+  "project": "project",
+  "tier": "scale",
+  "stages": [
+    {
+      "id": "dev",
+      "cidr": "10.10.0.0/16",
+      "zones": [
+        {
+          "id": "zone-a",
+          "cidr": "10.10.1.0/24"
+        }
+      ],
+      "hosts": [
+        {
+          "id": "shared-a",
+          "zone": "zone-a",
+          "cpu": 4,
+          "memoryMb": 8192
+        }
+      ],
+      "services": [
+        {
+          "id": "api",
+          "port": 8080,
+          "hosts": [
+            "shared-a"
+          ],
+          "cpu": 1,
+          "memoryMb": 512,
+          "public": true
+        },
+        {
+          "id": "worker",
+          "port": 8081,
+          "hosts": [
+            "shared-a"
+          ],
+          "cpu": 1,
+          "memoryMb": 512,
+          "public": false
+        }
+      ],
+      "domain": "dev.example.invalid",
+      "egress": "nat",
+      "data": {
+        "db": "shared",
+        "cache": "shared",
+        "queue": "shared"
+      },
+      "rpoMinutes": 60,
+      "rtoMinutes": 120
+    },
+    {
+      "id": "stg",
+      "cidr": "10.20.0.0/16",
+      "zones": [
+        {
+          "id": "zone-a",
+          "cidr": "10.20.1.0/24"
+        }
+      ],
+      "hosts": [
+        {
+          "id": "shared-a",
+          "zone": "zone-a",
+          "cpu": 4,
+          "memoryMb": 8192
+        }
+      ],
+      "services": [
+        {
+          "id": "api",
+          "port": 8080,
+          "hosts": [
+            "shared-a"
+          ],
+          "cpu": 1,
+          "memoryMb": 512,
+          "public": true
+        },
+        {
+          "id": "worker",
+          "port": 8081,
+          "hosts": [
+            "shared-a"
+          ],
+          "cpu": 1,
+          "memoryMb": 512,
+          "public": false
+        }
+      ],
+      "domain": "stg.example.invalid",
+      "egress": "nat",
+      "data": {
+        "db": "shared",
+        "cache": "shared",
+        "queue": "shared"
+      },
+      "rpoMinutes": 60,
+      "rtoMinutes": 120
+    },
+    {
+      "id": "prod",
+      "cidr": "10.30.0.0/16",
+      "zones": [
+        {
+          "id": "zone-a",
+          "cidr": "10.30.1.0/24"
+        },
+        {
+          "id": "zone-b",
+          "cidr": "10.30.2.0/24"
+        }
+      ],
+      "hosts": [
+        {
+          "id": "api-a",
+          "zone": "zone-a",
+          "cpu": 4,
+          "memoryMb": 8192
+        },
+        {
+          "id": "api-b",
+          "zone": "zone-b",
+          "cpu": 4,
+          "memoryMb": 8192
+        },
+        {
+          "id": "worker-a",
+          "zone": "zone-a",
+          "cpu": 4,
+          "memoryMb": 8192
+        },
+        {
+          "id": "worker-b",
+          "zone": "zone-b",
+          "cpu": 4,
+          "memoryMb": 8192
+        }
+      ],
+      "services": [
+        {
+          "id": "api",
+          "port": 8080,
+          "hosts": [
+            "api-a",
+            "api-b"
+          ],
+          "cpu": 1,
+          "memoryMb": 512,
+          "public": true
+        },
+        {
+          "id": "worker",
+          "port": 8081,
+          "hosts": [
+            "worker-a",
+            "worker-b"
+          ],
+          "cpu": 1,
+          "memoryMb": 512,
+          "public": false
+        }
+      ],
+      "domain": "prod.example.invalid",
+      "egress": "nat",
+      "data": {
+        "db": "dedicated",
+        "cache": "dedicated",
+        "queue": "dedicated"
+      },
+      "rpoMinutes": 15,
+      "rtoMinutes": 60
+    }
+  ],
+  "monitoring": true
+}

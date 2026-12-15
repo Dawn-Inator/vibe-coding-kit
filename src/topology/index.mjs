@@ -121,6 +121,19 @@ export function validate(model) {
       connections.add(key);
     }
   }
+  // These named fixture nodes represent local test data, never environment services.
+  const fixtures = ['fixture-db', 'fixture-cache'].filter((id) => nodes.has(id));
+  const runners = [...nodes.values()].filter((node) => node.role === 'runner');
+  for (const id of fixtures) {
+    const fixture = nodes.get(id);
+    if (fixture.environment !== 'local' || fixture.trust !== 'data' || fixture.public || fixture.role !== (id === 'fixture-db' ? 'database' : 'cache'))
+      err(id, 'fixture must be private local data of the expected role');
+    for (const runner of runners) {
+      const connected = model.edges.some((edge) => edge && edge.from === runner.id && edge.to === id && edge.environment === 'local' && edge.direction === 'outbound' && edge.public === false);
+      if (!connected) err(id, `missing runner fixture edge from ${runner.id}`);
+    }
+    if (!runners.length) err(id, 'orphan fixture has no runner');
+  }
   return errors;
 }
 

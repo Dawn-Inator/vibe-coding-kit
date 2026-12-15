@@ -4,6 +4,7 @@ import { networkFiles } from './network.mjs';
 import { buildFiles } from './build.mjs';
 import { testingFiles } from './starter.mjs';
 import { makeConfig } from '../ops/index.mjs';
+import { createEstate } from '../estate/model.mjs';
 import { makeConfig as makePlatformConfig } from '../platform/index.mjs';
 
 const branches = {
@@ -34,7 +35,7 @@ export function setupPlan(raw) {
     if (config.profile !== 'rapid') components.push('architecture', 'release');
   }
   if (config.builds.length) components.push('build');
-  if (config.topology) components.push('topology');
+  if (config.topology) components.push('topology', 'estate');
   if (config.ops?.length) components.push('ops');
   if (config.platform?.length) components.push('platform');
   const files = {
@@ -51,6 +52,7 @@ export function setupPlan(raw) {
   if (config.platform?.length)
     files['.vibe-coding/delivery/platform.json'] = makePlatformConfig(config.platform, config.profile, machines);
   if (config.topology) {
+    files['.vibe-coding/delivery/estate.json'] = createEstate(config, machines);
     for (const [path, value] of Object.entries(networkFiles(config, machines)))
       files['.vibe-coding/delivery/' + path] = value;
   }
@@ -103,7 +105,7 @@ export function setupPlan(raw) {
           '- 正式发布前，按启用情况配置真实架构归属与发布集成检查。',
         ]),
     ...(config.builds.length ? ['- 构建配置位于 `.vibe-coding/delivery/build/`，请先审核配方。'] : []),
-    ...(config.topology ? ['- 网络声明位于 `.vibe-coding/delivery/network/`，不代表资源已部署。'] : []),
+    ...(config.topology ? ['- 网络声明位于 `.vibe-coding/delivery/network/`，不代表资源已部署。', '- 基础设施模型位于 `.vibe-coding/delivery/estate.json`；用 `delivery estate plan` 和 `delivery estate check` 审核，运营人员可通过 `--config <项目相对路径>` 指定自有模型。'] : []),
     ...(config.testing !== 'off' || config.builds.length
       ? ['- 机器计划位于 `.vibe-coding/delivery/machine-plan.json`，请核对容量与归属。']
       : []),

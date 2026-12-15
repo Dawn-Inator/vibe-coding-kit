@@ -1,9 +1,8 @@
 # Network topology
 
 The topology component is an offline declaration checker. The delivery installer
-copies `templates/delivery/network/` to `.vibe-coding/delivery/network/` when
-selected. The default `topology.json` is a synthetic local example; `aliyun.json`
-is a synthetic dev/stg/prod example with separate environment nodes. Neither is a
+provides declarations under `.vibe-coding/delivery/network/` when selected. Raw `delivery init` templates are starting examples; `delivery setup` instead tailors `topology.json`, `aliyun.json` and `fleet.json` to the selected environments, machines and ops modules. These three generated views describe the same selected inventory. The raw `topology.json` template is a synthetic local example; the raw `aliyun.json`
+template is a synthetic dev/stg/prod example with separate environment nodes. Neither is a
 claim about deployed infrastructure. Edit the files and substitute real identity
 references, owners and probe descriptions before using them as a design record.
 Do not put credentials in the declaration.
@@ -84,3 +83,5 @@ provider readback. A model's omitted edge does not create a firewall rule. The
 Terraform skeleton is not a complete deployable fleet; provisioning the hosts,
 relay, mirrors, signing, fixture lifecycle and per-environment delivery remains a
 separate implementation and authorization.
+
+使用 `delivery setup` 时，三个视图按项目选择定制，并非直接复制原始模板；任何视图都不是实际部署证明。需要环境、服务与韧性联合规划及一致性检查时，参见 [Estate 指南](estate/README.md)。

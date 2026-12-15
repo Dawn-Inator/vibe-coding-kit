@@ -1,7 +1,7 @@
 import { createInterface } from 'node:readline/promises';
 import { expandSelection, groups } from '../platform/catalog.mjs';
 
-const profiles = ['rapid', 'single', 'dual', 'standard', 'custom'];
+const profiles = ['rapid', 'single', 'dual', 'standard', 'scale', 'custom'];
 const testings = ['off', 'local', 'remote', 'hybrid'];
 const triggers = ['manual', 'push', 'pr', 'mixed', 'pre-commit'];
 const modes = ['standard', 'light', 'strict', 'custom'];
@@ -37,7 +37,9 @@ function number(value, fallback, min, max, name) {
   return n;
 }
 export function normalizeSetup(raw = {}) {
-  const profile = choice(raw.profile ?? 'rapid', profiles, 'profile');
+  const selectedProfile = choice(raw.profile ?? 'rapid', profiles, 'profile');
+  const scale = selectedProfile === 'scale' || (selectedProfile === 'standard' && raw.scale === true);
+  const profile = scale ? 'standard' : selectedProfile;
   const testing = choice(raw.testing ?? 'off', testings, 'testing');
   const remote = testing === 'remote' || testing === 'hybrid';
   const machines = number(raw.machines, remote ? 1 : 0, remote ? 1 : 0, remote ? 64 : 0, 'machines');
@@ -83,9 +85,11 @@ export function normalizeSetup(raw = {}) {
     throw new Error('testing off requires manual trigger, standard mode and no modules');
   if (testing === 'off' && !builds.length && github) throw new Error('GitHub templates require testing or builds');
   const topology = bool(raw.topology, profile !== 'rapid', 'topology');
+  if (scale && !topology) throw new Error('scale requires topology enabled');
   const ops = parseOps(raw.ops);
   return {
     profile,
+    ...(scale ? { scale: true } : {}),
     testing,
     machines,
     source,
@@ -153,6 +157,7 @@ export function summary(c) {
   if (c.github) lines.push('GitHub：拟安装手动工作流模板；Runner 需要另行配置和授权。');
   if (c.ops?.length) lines.push(`运维模块：${c.ops.join('、')}；仅生成声明和配置，不创建资源，也不启用自动修复。`);
   if (c.platform?.length) lines.push(`平台模块：${c.platform.join('、')}；仅生成配置，不自动执行。`);
+  if (c.scale) lines.push('规模方案：沿用 standard 分支规则，并启用拓扑声明。');
   if (c.topology) lines.push('网络拓扑：拟生成声明，实际网络需要独立配置与核验。');
   lines.push('确认后只生成所选配置与模板，不创建或启动机器、不接线 Git 钩子、不运行测试或部署。');
   return lines.join('\n');
@@ -166,6 +171,7 @@ export async function chooseSetup(root, options = {}) {
   const raw = {};
   for (const key of [
     'profile',
+    'scale',
     'testing',
     'machines',
     'provider',
@@ -193,7 +199,7 @@ export async function chooseSetup(root, options = {}) {
   const prompt = createInterface({ input: process.stdin, output: process.stdout });
   try {
     process.stdout.write(
-      '方案：rapid 为 dev/main 小团队手动流程；single 为 main；dual 为 develop/main；standard 为 develop→dev、staging→stg、main→prod 常规流程；custom 可编辑。dev 用于开发反馈，stg 用于候选验证，prod 用于正式发布。\n测试在手动执行或选定事件触发时运行；越全面、机器越多，耗时和成本可能越高。测试默认关闭；需要远程执行时推荐 remote（ECS 自托管，无 GitHub 托管回退）。\n共享机器节省资源，独占机器隔离更强；混合模式按角色分配。GitHub 模板仅按选择安装，自动化默认关闭。iOS 构建需要 macOS。自动停机仅生成规划，不操作资源。\n',
+      '方案：rapid 为 dev/main 小团队手动流程；single 为 main；dual 为 develop/main；standard 为 develop→dev、staging→stg、main→prod 常规流程；scale 沿用 standard 并启用拓扑；custom 可编辑。dev 用于开发反馈，stg 用于候选验证，prod 用于正式发布。\n测试在手动执行或选定事件触发时运行；越全面、机器越多，耗时和成本可能越高。测试默认关闭；需要远程执行时推荐 remote（ECS 自托管，无 GitHub 托管回退）。\n共享机器节省资源，独占机器隔离更强；混合模式按角色分配。GitHub 模板仅按选择安装，自动化默认关闭。iOS 构建需要 macOS。自动停机仅生成规划，不操作资源。\n',
     );
     const validators = {
       profile: (v) => choice(v, profiles, 'profile'),
@@ -238,7 +244,7 @@ export async function chooseSetup(root, options = {}) {
         }
       }
     }
-    await ask('profile', '方案 rapid / single / dual / standard / custom', 'rapid');
+    await ask('profile', '方案 rapid / single / dual / standard / scale / custom', 'rapid');
     await ask('testing', '测试：off 关闭 / local 本机 / remote 远程（推荐）/ hybrid 两者', 'off');
     if (raw.testing === 'remote' || raw.testing === 'hybrid') {
       await ask('machines', '远程测试机器数量 1–64', '1');
