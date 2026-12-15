@@ -12,7 +12,7 @@ Estate 按 rapid、standard、scale 提供离线环境模型、网络、运行�
 
 在项目根目录先以 `delivery setup --profile scale --testing off --check` 预览，再按已有授权应用；完整 rapid → standard → scale 示例见[首次引导](../onboarding.md#从-rapid-到-standard-再到-scale)。项目自有的受管理配置发生冲突时，保留现有文件并审阅差异；可通过 `delivery estate plan --config <项目相对路径>` 评估另一模型，`check` 仍会检查其与已安装配置的一致性。切换前须制定迁移、验证和回滚方案。
 
-`setup` 依照选择生成互相对应的 `network/topology.json`、`network/aliyun.json`、`network/fleet.json` 三个视图；原始网络模板只是通用起点。声明和计划不会创建云资源、执行部署或证明运行状态；真实接线、隔离、监控、成本和获授权的云端验收由项目负责。模型摘要与检查结果也不能代替真实证据。
+`setup` 依照选择生成唯一权威视图 `network/topology.json`；`aliyun.json` 与 `fleet.json` 为虚拟别名，并非三份独立配置。原始网络模板只是通用起点。声明和计划不会创建云资源、执行部署或证明运行状态；真实接线、隔离、监控、成本和获授权的云端验收由项目负责。模型摘要与检查结果也不能代替真实证据。
 
 ## 多服务 scale 示例
 
@@ -39,3 +39,5 @@ jq '.resilience.stages[] | select(.stage == "prod") | .alerts' estate-plan.json 
 ```
 
 这些片段不提供凭据、真实域名或生产准入。项目须验证实际 DNS、TLS、资源容量、监控接线和回滚能力，并防止模板占位值进入真实部署。
+
+生成物签名和可信验证边界见 [签名说明](signatures.md)。

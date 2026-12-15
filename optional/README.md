@@ -15,10 +15,10 @@ optional/
 
 `catalog.json` maps the installation-purpose categories to these sources: `aliyun` and `lark` to their skill components, and `app-store-compliance` to its audit skill.
 
-Choose categories during a new interactive install, or pass repeated flags in scripted installs:
+Choose categories during a new interactive install, or pass repeated flags in scripted installs. Replace the identity placeholders with the current human developer’s actual name and email:
 
 ```sh
-vibe-coding-kit install --project-root . --identity-name 'Your Project AI' --identity-email 'ai@example.org' \
+vibe-coding-kit install --project-root . --identity-name 'Your Name' --identity-email 'you@example.org' \
   --optional aliyun=off --optional lark=on \
   --optional app-store-compliance=off
 ```

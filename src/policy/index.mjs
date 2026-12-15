@@ -4,7 +4,7 @@ import { createPool } from '../pool/index.mjs';
 import { target } from '../delivery/index.mjs';
 import { audit } from '../architecture/index.mjs';
 import { runQuality } from '../quality/index.mjs';
-import { execute, integrationResult, run as release } from '../release/index.mjs';
+import { execute, integrationResult, runIntegrations, run as release } from '../release/index.mjs';
 import { digest, ensure, load, resolveGate } from './config.mjs';
 import { affectedPaths, checkout } from './checkout.mjs';
 import { runTasks } from '../parallel/index.mjs';
@@ -93,9 +93,9 @@ function plan(root, c, options, state) {
     dynamic: [
       ...describe('dynamic').map((item) => ({ ...item, source: 'check' })),
       ...scope.modules.map(({ id, weight }) => ({ id, weight, source: 'module' })),
-      ...(rule.release ? c.release.integrations.map(({ id }) => ({ id, source: 'release' })) : []),
+      ...((rule.release || rule.integrations) ? c.release.integrations.map(({ id }) => ({ id, source: 'release' })) : []),
     ],
-    integrations: rule.release ? c.release.integrations.map((i) => i.id) : [],
+    integrations: (rule.release || rule.integrations) ? c.release.integrations.map((i) => i.id) : [],
     artifactRequired:
       rule.release && (rule.environment === 'prod' || c.release.environments[rule.environment].requireArtifact),
   };
@@ -182,6 +182,12 @@ async function evaluate(root, c, components, options) {
   if (result.dynamic.some((r) => r.status !== 'passed')) return { ...result, blockedAt: 'dynamic' };
   if (outcome && (!outcome.ok || outcome.receipts.length !== p.modules.length))
     return { ...result, blockedAt: 'modules' };
+  if (p.integrations.length && !p.release) {
+    const batch = await runIntegrations(root, c.release);
+    result.integrations = batch.results;
+    result.integrationPeakConcurrency = batch.peakConcurrency;
+    if (!batch.ok) return {...result, blockedAt:'integration'};
+  }
   if (p.release) {
     const candidate = await release(root, 'check', {
       revision: state.revision,
@@ -213,7 +219,8 @@ async function evaluate(root, c, components, options) {
     writeFileSync(target(root, path), JSON.stringify(record, null, 2) + '\n', { flag: 'wx' });
     result.admissionPath = path;
   }
-  if (result.feedbackOnly) return { ...result, ok: true };
+  if (event === 'pr') return { ...result, ok:true, admitted:false };
+  if (p.feedbackOnly || result.feedbackOnly) return { ...result, feedbackOnly:true, ok: true, admitted:false };
   return { ...result, ok: true, admitted: true, admittedFor: p.gate };
 }
 
@@ -297,4 +304,9 @@ export async function run(root, action, options, components) {
   } catch (e) {
     return { ok: false, admitted: false, error: e.message };
   }
+}
+
+export async function planTests(root, options, components) {
+  const c = await load(root, components);
+  return plan(root, c, options);
 }

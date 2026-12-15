@@ -196,7 +196,7 @@ async function work(root, options) {
   const sha = revision(options.revision),
     host = id(options.host, 'host'),
     pool = id(options.pool ?? 'shared', 'pool');
-  if (!['shared', 'dedicated', 'mixed'].includes(pool)) throw new Error('unsupported pool');
+  if (!['shared', 'dedicated', 'mixed', 'exclusive'].includes(pool)) throw new Error('unsupported pool');
   checkCheckout(root, sha);
   const data = await config(root);
   const { eligibleHosts } = await import('../pool/index.mjs');

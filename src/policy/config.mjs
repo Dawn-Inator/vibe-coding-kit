@@ -14,6 +14,16 @@ const engineFiles = [
   './index.mjs',
   './config.mjs',
   './checkout.mjs',
+  './selection.mjs',
+  '../profiles.mjs',
+  '../delivery/catalog.mjs',
+  '../delivery/history.mjs',
+  '../dispatch/index.mjs',
+  '../github-delivery/slots.mjs',
+  '../github-delivery/host-lease.mjs',
+  '../../templates/delivery/policy/branch-policy.json',
+  '../../templates/delivery/policy/gates.json',
+  '../../templates/delivery/policy/test-policy.json',
   '../git-environment.mjs',
   '../architecture/index.mjs',
   '../delivery/index.mjs',
@@ -76,9 +86,12 @@ function read(root, name, keys, editable = false, extra = []) {
 }
 export async function load(root, components) {
   for (const component of ['quality']) ensure(components.includes(component), 'Policy requires ' + component);
-  const branchPolicy = read(root, 'branch-policy', ['branches'], true, ['profile']);
+  const branchPolicy = read(root, 'branch-policy', ['branches'], true, ['profile', 'acceptance']);
   ensure(branchPolicy.profile === undefined || branchPolicy.profile === 'rapid', 'Invalid branch profile');
   const { branches } = branchPolicy;
+  ensure(branchPolicy.acceptance === undefined || ['feedback','integration','release'].includes(branchPolicy.acceptance), 'Invalid acceptance');
+  const acceptance = branchPolicy.acceptance;
+  ensure(branchPolicy.profile !== 'rapid' || acceptance === undefined, 'Rapid requires legacy feedback policy');
   const rapid = branchPolicy.profile === 'rapid';
   const { gates } = read(root, 'gates', ['gates'], true);
   const tests = read(root, 'test-policy', ['events', 'lightTaskIds', 'checks', 'smoke'], false, ['maxParallel']);
@@ -186,7 +199,9 @@ export async function load(root, components) {
   validateTasks(tests.smoke.map((key) => checks.get(key)));
   ensure(gates && !Array.isArray(gates) && Object.hasOwn(gates, 'precommit'), 'Missing precommit gate');
   for (const [name, g] of Object.entries(gates)) {
-    fields(g, ['scope', 'checks', 'release'], name, ['architecture']);
+    fields(g, ['scope', 'checks', 'release'], name, ['architecture', 'integrations']);
+    ensure(g.integrations === undefined || typeof g.integrations === 'boolean', 'Invalid integrations setting');
+    ensure(!g.integrations || (!g.release && acceptance === 'integration'), 'Invalid integration gate');
     ensure(g.architecture === undefined || typeof g.architecture === 'boolean', 'Invalid architecture setting');
     ensure(!g.release || g.architecture !== false, 'Formal release requires architecture');
     ensure(
@@ -222,13 +237,19 @@ export async function load(root, components) {
     );
     patterns.add(row.pattern);
     const gate = gates[row.gate];
-    ensure(rapid || row.environment !== 'prod' || gate.release, 'Production requires release evidence');
+    ensure(rapid || acceptance === 'feedback' || acceptance === 'integration' || row.environment !== 'prod' || gate.release, 'Production requires release evidence');
+    if (acceptance === 'feedback' || acceptance === 'integration') {
+      ensure(!gate.release && gate.architecture === false, 'Feedback policy cannot admit releases');
+      ensure(!gate.integrations || row.environment !== 'dev', 'Integrations require a formal stage');
+      if (acceptance === 'integration' && row.environment === 'prod') ensure(gate.integrations === true, 'Missing production integration gate');
+    }
     ensure(rapid || row.environment === 'dev' || gate.scope === 'all', 'Non-dev requires every module');
     ensure(!gate.release || row.environment !== 'dev', 'Formal gates require a non-dev environment');
   }
   const quality = await qualityConfig(root);
   quality.modules.forEach(validateModule);
   const release = components.includes('release') ? await releaseConfig(root) : null;
+  if (acceptance === 'integration') ensure(release, 'Integration acceptance requires release component');
   if (release) {
     ensure(quality.project === release.project, 'Project mismatch');
     for (const row of branches)
@@ -241,6 +262,7 @@ export async function load(root, components) {
   const kitDigest = engineDigest();
   const policyDigest = digest({
     kitDigest,
+    acceptance: acceptance ?? null,
     profile: branchPolicy.profile ?? null,
     branches,
     gates,
@@ -261,6 +283,7 @@ export async function load(root, components) {
     checks,
     policyDigest,
     kitDigest,
+    acceptance: acceptance ?? null,
     profile: branchPolicy.profile ?? null,
   };
 }
@@ -294,6 +317,6 @@ export function resolveGate(config, branch, event, requestedEnvironment) {
     gate,
     ...rule,
     architecture: rule.release || rule.architecture === true,
-    ...(config.profile === 'rapid' ? { feedbackOnly: true } : {}),
+    ...((config.profile === 'rapid' && !config.acceptance) || ['feedback','integration'].includes(config.acceptance) ? { feedbackOnly: true } : {}),
   };
 }

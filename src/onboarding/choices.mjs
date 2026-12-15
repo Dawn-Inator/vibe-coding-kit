@@ -1,7 +1,8 @@
 import { createInterface } from 'node:readline/promises';
 import { expandSelection, groups } from '../platform/catalog.mjs';
+import { profileIds } from '../profiles.mjs';
 
-const profiles = ['rapid', 'single', 'dual', 'standard', 'scale', 'custom'];
+const profiles = profileIds;
 const testings = ['off', 'local', 'remote', 'hybrid'];
 const triggers = ['manual', 'push', 'pr', 'mixed', 'pre-commit'];
 const modes = ['standard', 'light', 'strict', 'custom'];
@@ -44,8 +45,9 @@ export function normalizeSetup(raw = {}) {
   const remote = testing === 'remote' || testing === 'hybrid';
   const machines = number(raw.machines, remote ? 1 : 0, remote ? 1 : 0, remote ? 64 : 0, 'machines');
   const source = choice(raw.source ?? 'existing', ['existing', 'new'], 'source');
-  const pool = choice(raw.pool ?? 'shared', ['shared', 'dedicated', 'mixed'], 'pool');
-  const slots = number(raw.slots, 2, 1, 32, 'slots');
+  const pool = choice(raw.pool ?? 'shared', ['shared', 'dedicated', 'mixed', 'exclusive'], 'pool');
+  const slots = number(raw.slots, pool === 'exclusive' ? 1 : 2, 1, 32, 'slots');
+  if (pool === 'exclusive' && slots !== 1) throw new Error('exclusive pool requires one slot');
   let modules = raw.modules ?? [];
   if (typeof modules === 'string') modules = modules.trim() ? modules.split(',').map((x) => x.trim()) : [];
   if (
@@ -56,10 +58,19 @@ export function normalizeSetup(raw = {}) {
     new Set(modules).size !== modules.length
   )
     throw new Error('modules must contain unique safe lowercase IDs, excluding global and policy');
+  let moduleInputs = raw.moduleInputs ?? {};
+  if (typeof moduleInputs === 'string') {
+    const pairs = moduleInputs.trim() ? moduleInputs.split(',').map(x => x.trim().split('=')) : [];
+    if (pairs.some(p => p.length !== 2) || new Set(pairs.map(p => p[0])).size !== pairs.length) throw new Error('moduleInputs must contain unique module=path pairs');
+    moduleInputs = Object.fromEntries(pairs);
+  }
+  if (!moduleInputs || typeof moduleInputs !== 'object' || Array.isArray(moduleInputs) || Object.entries(moduleInputs).some(([id, path]) => !modules.includes(id) || typeof path !== 'string' || !path || path.split('/').some(part => !/^[a-zA-Z0-9_][a-zA-Z0-9._-]*$/.test(part) || part === '.' || part === '..'))) throw new Error('moduleInputs require named modules and safe project-relative paths');
+  const acceptance = raw.acceptance === undefined ? undefined : choice(raw.acceptance, ['feedback', 'integration', 'release'], 'acceptance');
+  if (acceptance !== undefined && (profile === 'rapid' || testing === 'off')) throw new Error('acceptance requires non-rapid testing');
   const hosts = testing === 'local' ? 1 : testing === 'hybrid' ? machines + 1 : machines;
   if (testing !== 'off' && pool === 'dedicated' && modules.length > hosts)
     throw new Error('dedicated pool needs at least one host per named module');
-  if (testing !== 'off' && pool === 'mixed' && (hosts < 2 || (modules.length > 0 && modules.length < 2)))
+  if (testing !== 'off' && pool === 'mixed' && (hosts < 2 || modules.length < 2))
     throw new Error('mixed pool needs at least two hosts and, if named, two modules');
   const github = bool(raw.github, remote, 'github');
   const provider = remote ? choice(raw.provider ?? 'aliyun', ['aliyun', 'custom'], 'provider') : undefined;
@@ -96,6 +107,8 @@ export function normalizeSetup(raw = {}) {
     pool,
     slots,
     modules: [...modules],
+    ...(Object.keys(moduleInputs).length ? { moduleInputs: { ...moduleInputs } } : {}),
+    ...(acceptance && acceptance !== 'release' ? { acceptance } : {}),
     github,
     autoStop,
     builds: [...builds],
@@ -138,8 +151,9 @@ export function summary(c) {
               : '开发阶段检查完整的受影响模块；正式阶段检查全部并要求发布证据';
     lines.push(
       `测试：${timing}时按配置运行；${scope}。没有变更基线时保守选择全部模块。`,
-      `测试执行：本机 ${['local', 'hybrid'].includes(c.testing) ? 1 : 0} 台，远程 ${c.machines} 台；${c.pool}，每机 ${c.slots} 槽；模块 ${c.modules.join('、') || (c.pool === 'shared' ? '自动 app' : '按机器自动生成')}。`,
+      `测试执行：本机 ${['local', 'hybrid'].includes(c.testing) ? 1 : 0} 台，远程 ${c.machines} 台；${c.pool}，每机 ${c.slots} 槽；模块 ${c.modules.join('、') || '默认 app'}。`,
     );
+    if (c.modules.length) lines.push('模块路径未映射时，变更范围无法可靠归属，将保守选择全部模块。');
     if (['pre-commit', 'mixed'].includes(c.trigger))
       lines.push('提交前仅在配置了额外轻量静态检查时运行该检查；选择事件本身不会安装钩子。');
     if (['push', 'pr', 'mixed'].includes(c.trigger))
@@ -179,6 +193,8 @@ export async function chooseSetup(root, options = {}) {
     'pool',
     'slots',
     'modules',
+    'moduleInputs',
+    'acceptance',
     'github',
     'autoStop',
     'builds',
@@ -208,15 +224,17 @@ export async function chooseSetup(root, options = {}) {
       provider: (v) => choice(v, ['aliyun', 'custom'], 'provider'),
       slots: (v) => number(v, 2, 1, 32, 'slots'),
       source: (v) => choice(v, ['existing', 'new'], 'source'),
-      pool: (v) => choice(v, ['shared', 'dedicated', 'mixed'], 'pool'),
+      pool: (v) => choice(v, ['shared', 'dedicated', 'mixed', 'exclusive'], 'pool'),
       buildPool: (v) => choice(v, ['shared', 'dedicated'], 'buildPool'),
       trigger: (v) => choice(v, triggers, 'trigger'),
       testMode: (v) => choice(v, modes, 'testMode'),
+      acceptance: (v) => choice(v, ['feedback', 'integration', 'release'], 'acceptance'),
       github: (v) => bool(v, false, 'github'),
       autoStop: (v) => bool(v, false, 'autoStop'),
       topology: (v) => bool(v, false, 'topology'),
       ops: (v) => parseOps(v),
       platform: (v) => expandSelection(v),
+      moduleInputs: (v) => { if (v && v.split(',').some(x => !/^[a-z][a-z0-9-]*=[a-zA-Z0-9_][a-zA-Z0-9._/-]*$/.test(x))) throw Error('映射无效'); },
       builds: (v) => {
         const items = v === 'none' || !v ? [] : v.split(',').map((x) => x.trim());
         if (items.some((x) => !platforms.includes(x)) || new Set(items).size !== items.length)
@@ -253,9 +271,10 @@ export async function chooseSetup(root, options = {}) {
       await ask('autoStop', '生成自动停机规划（不执行）yes / no', 'no');
     }
     if (raw.testing !== 'off') {
-      await ask('pool', '测试机器分配 shared / dedicated / mixed', 'shared');
-      await ask('slots', '每机并发槽位 1–32', '2');
-      await ask('modules', '模块 ID（逗号分隔，留空自动生成）', '');
+      await ask('pool', '测试机器分配 shared / dedicated / mixed / exclusive', 'shared');
+      await ask('slots', '每机并发槽位 1–32', raw.pool === 'exclusive' ? '1' : '2');
+      await ask('modules', '模块 ID（逗号分隔，留空使用 app）', '');
+      if (typeof raw.modules === 'string' ? raw.modules.trim() : raw.modules?.length) await ask('moduleInputs', '模块路径映射（如 orders=apps/orders，留空表示未映射）', '');
     }
     await ask('builds', '构建平台 android、ios（需 macOS）、web，逗号分隔；none 不启用', 'none');
     if (raw.builds !== 'none' && raw.builds !== '' && !(Array.isArray(raw.builds) && !raw.builds.length))
@@ -264,6 +283,7 @@ export async function chooseSetup(root, options = {}) {
       process.stdout.write(
         '触发时机：manual 手动；push 推送；pr 拉取请求；mixed 混合；pre-commit 提交前。请按团队成本与反馈需求选择。\n',
       );
+      await ask('acceptance', '验收范围 feedback / integration / release', 'release');
       await ask('trigger', '触发 manual / push / pr / mixed / pre-commit', 'manual');
       await ask(
         'testMode',
@@ -338,7 +358,9 @@ export async function chooseSetup(root, options = {}) {
                             ? 'rapid'
                             : key === 'testing'
                               ? 'off'
-                              : key === 'trigger'
+                              : key === 'acceptance'
+                                ? 'release'
+                                : key === 'trigger'
                                 ? 'manual'
                                 : key === 'testMode'
                                   ? 'standard'

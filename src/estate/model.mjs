@@ -1,10 +1,5 @@
-const profiles = {
-  rapid: ['dev', 'prod'],
-  single: ['prod'],
-  dual: ['dev', 'prod'],
-  standard: ['dev', 'stg', 'prod'],
-  custom: ['dev', 'stg', 'prod'],
-};
+import { stagesFor, profileIds } from '../profiles.mjs';
+
 const obj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const id = (v) => typeof v === 'string' && /^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(v);
 const integer = (v) => Number.isSafeInteger(v) && v > 0;
@@ -39,7 +34,7 @@ function subnet(value) {
 }
 const overlap = (a, b) => a.start <= b.end && b.start <= a.end;
 export function createEstate(config, machines) {
-  if (!obj(config) || !Object.hasOwn(profiles, config.profile)) throw new Error('Unknown profile');
+  if (!obj(config) || !profileIds.includes(config.profile)) throw new Error('Unknown profile');
   if (
     config.ops !== undefined &&
     (!Array.isArray(config.ops) || config.ops.some((v) => typeof v !== 'string'))
@@ -47,8 +42,8 @@ export function createEstate(config, machines) {
     throw new Error('Invalid ops');
   if (config.scale !== undefined && typeof config.scale !== 'boolean') throw new Error('Invalid scale');
   if (config.scale && config.profile !== 'standard') throw new Error('Scale requires standard profile');
-  const tier = config.scale ? 'scale' : config.profile === 'rapid' ? 'rapid' : 'standard';
-  const stages = profiles[config.profile].map((id, index) => {
+  const tier = config.scale || config.profile === 'scale' ? 'scale' : config.profile === 'rapid' ? 'rapid' : 'standard';
+  const stages = stagesFor(config.profile).map((id, index) => {
     const octet = { dev: 10, stg: 20, prod: 30 }[id];
     const redundant = tier === 'scale' && id === 'prod';
     const zones = [

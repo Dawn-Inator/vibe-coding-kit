@@ -210,15 +210,11 @@ test('actual release gate binds its decision to the candidate and policy, reject
   // An identical external checkout can verify the same record, but changing its checker invalidates it.
   const external = mkdtempSync(join(tmpdir(), 'kit-external-'));
   t.after(() => rmSync(external, { recursive: true, force: true }));
-  for (const file of [
-    'cli.mjs',
-    'src/git-environment.mjs',
-    ...['architecture', 'delivery', 'policy', 'env-config', 'quality', 'pool', 'release', 'parallel'].map(
-      (x) => 'src/' + x,
-    ),
-  ]) {
+  for (const file of ['cli.mjs', 'src']) {
     cpSync(new URL('../../' + file, import.meta.url), join(external, file), { recursive: true });
   }
+  mkdirSync(join(external, 'templates/delivery'), { recursive: true });
+  cpSync(new URL('../../templates/delivery/policy', import.meta.url), join(external, 'templates/delivery/policy'), { recursive: true });
   const other = await import(pathToFileURL(join(external, 'src/policy/index.mjs')).href);
   await other.requireAdmission(root, components.split(','), opts);
   appendFileSync(join(external, 'src/architecture/index.mjs'), '\n// implementation drift');

@@ -23,7 +23,7 @@ node .vibe-coding/kit/cli.mjs delivery setup --project-root . --profile rapid --
 | --- | --- | --- |
 | 测试位置 | `off` / `local` / `remote` / `hybrid` | 接入方定义真实任务、测试数据隔离及权限；远程执行需要相应主机和协调服务 |
 | 远端机器 | `--provider aliyun\|custom`，现有 / 新建，台数及每台槽数 | 推荐阿里云 ECS；Kit 记录意向和配置，不代购或创建机器；本机不计入远端台数 |
-| 机池 | `shared` / `dedicated` / `mixed` | 按机器能力和资源调整部署配置；资源共享不改变模块验收范围 |
+| 机池 | `shared` / `dedicated` / `mixed` / `exclusive` | `dedicated` 严格按模块分机；`exclusive` 每机一槽，按任务独占；按资源调整，资源共享不改变模块验收范围 |
 | GitHub 与自动停机 | 各自 `yes` / `no` | 远程模式默认生成 GitHub 手动模板；自动停机默认关闭。仍需项目接线、凭证和授权，不能假定 Runner 或停机已启用 |
 | 构建 | `android`、`ios`、`web` 的组合，或 `none`；机池可共享或独占 | 项目负责真实工具链、制品存储和签名；配置不等于构建或上传 |
 | 触发 | `manual` / `push` / `pr` / `mixed` / `pre-commit` | 声明事件后仍需项目自行接入工作流或 hook，并检查分支保护；push 之后的检查不能阻止已发生的推送 |
@@ -36,10 +36,10 @@ node .vibe-coding/kit/cli.mjs delivery setup --project-root . --profile rapid --
 例如，已决定在本机接入订单与库存两个测试模块时，可先预览：
 
 ```sh
-node .vibe-coding/kit/cli.mjs delivery setup --project-root . --profile rapid --testing local --modules orders,stock --check
+node .vibe-coding/kit/cli.mjs delivery setup --project-root . --profile rapid --testing local --modules orders,stock --module-inputs orders=apps/orders,stock=apps/stock --check
 ```
 
-这里的模块名只是示例，应换成自己的小写标识。预览无冲突且选择已确定时，可用同一组参数去掉 `--check` 应用；在终端可加 `--confirm yes` 跳过向导提问。初始测试脚本位于 `engineering/testing/modules/<id>/`，是故意失败的占位检查；需要替换成项目真实断言，并把模块输入根目录改成实际代码、测试和共享依赖，才有意义。独占布局需要每个模块至少一台测试主机，混合布局至少两台且至少两个模块；混合模式的本机也计入测试主机总数。
+这里的模块名和路径只是示例，应换成项目实际的小写标识和项目相对源码路径。机器数量不会自动生成模块名。预览无冲突且选择已确定时，可用同一组参数去掉 `--check` 应用；在终端可加 `--confirm yes` 跳过向导提问。初始测试脚本位于 `engineering/testing/modules/<id>/`，是故意失败的占位检查；需要替换成项目真实断言，并把模块输入根目录改成实际代码、测试和共享依赖，才有意义。严格分机的 `dedicated` 布局需要每个模块至少一台测试主机，混合布局至少两台且至少两个模块；混合模式的本机也计入测试主机总数。
 
 配置生成后，先审阅 `.vibe-coding/delivery/onboarding.json`、项目实际任务和所选模板，运行 `delivery doctor`。需要动态测试时，先按[质量指南](quality.md)声明模块与任务；运行时选择受影响的范围和适合的主机，并遵守项目权限。生产、预发布、数据、签名和外部服务各由项目指定负责人和授权，Kit 不会从 dev 自动推断这些权限。参考[测试策略](policy.md)、[机池](pool.md)、[构建](build.md)和[发布](release.md)。
 
@@ -54,8 +54,8 @@ npx --yes --package=github:Dawn-Inator/vibe-coding-kit vibe-coding-kit install -
 检查并按项目流程提交初始化变更。之后若团队决定在本机为两个模块启用手动反馈，先预览，再应用已选配置：
 
 ```sh
-node .vibe-coding/kit/cli.mjs delivery setup --project-root . --profile rapid --testing local --modules orders,stock --check
-node .vibe-coding/kit/cli.mjs delivery setup --project-root . --profile rapid --testing local --modules orders,stock --confirm yes
+node .vibe-coding/kit/cli.mjs delivery setup --project-root . --profile rapid --testing local --modules orders,stock --module-inputs orders=apps/orders,stock=apps/stock --check
+node .vibe-coding/kit/cli.mjs delivery setup --project-root . --profile rapid --testing local --modules orders,stock --module-inputs orders=apps/orders,stock=apps/stock --confirm yes
 node .vibe-coding/kit/cli.mjs delivery doctor --project-root .
 ```
 
@@ -131,3 +131,9 @@ node .vibe-coding/kit/cli.mjs delivery estate check
 ```
 
 审阅每次预览的写入与冲突；项目修改过的受管理文件可能冲突，先保留并比较项目选择，再按项目流程处理，不能假设自动覆盖。需要独立评估另一模型时，可在项目内自有路径准备模型，用 `delivery estate plan --config <项目相对路径>`；`check` 仍会对照现有引导配置，差异须解释并协调。切换方案不会创建网络、机器或云资源，也不会迁移分支和数据。隔离与多可用区会增加资源、网络与运维成本；实际实施前由项目评估容量和费用，准备迁移、读回和回滚方案。操作细节见 [Estate 指南](estate/README.md)。
+
+## 模块、验收与隔离执行
+
+启用测试时，`--modules` 由项目明确提供，`--module-inputs orders=apps/orders,stock=apps/stock` 映射真实输入范围；详见 [模块接入](modules.md)。非 rapid 且启用测试时可选 `--acceptance feedback|integration|release`，默认 `release`；rapid 采用 feedback，测试关闭时不指定该参数。验收级别只定义计划，真实任务和证据仍由项目接入。详见 [测试与验收](test.md)。
+
+可信 main 工作流和隔离执行有不同权限与接线边界；运行不可信代码时应使用隔离方案，详见 [隔离执行](isolated.md)。

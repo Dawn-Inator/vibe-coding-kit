@@ -1,0 +1,52 @@
+# OPT-IN EXAMPLE: install only after provisioning the isolated runner group.
+# This is feedback, never a release or admission gate. See isolated.md.
+name: Isolated feedback
+on:
+  push:
+    branches: [develop, 'feature/**']
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  feedback:
+    # Never let fork PRs or a push to main reach a self-hosted runner.
+    if: >-
+      (github.event_name == 'push' && github.ref != 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.repo.full_name == github.repository)
+    # Provision this group as single-job ephemeral VMs, never a persistent host.
+    runs-on:
+      group: kit-isolated-feedback
+      labels: [self-hosted, linux, kit-feedback-ephemeral]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          submodules: false
+          persist-credentials: false
+      - name: Verify event and exact checkout
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EXPECTED_SHA: ${{ github.sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          node <<'NODE'
+          const fs = require('node:fs');
+          const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+          const sha = process.env.EXPECTED_SHA;
+          if (!/^[a-f0-9]{40}$/.test(sha) || event.repository?.full_name !== process.env.REPOSITORY) throw Error('Invalid event');
+          if (process.env.EVENT_NAME === 'push') {
+            if (event.deleted || event.after !== sha || !/^refs\/heads\/(develop|feature\/.+)$/.test(event.ref)) throw Error('Invalid push');
+          } else if (process.env.EVENT_NAME === 'pull_request') {
+            const pr = event.pull_request;
+            if (pr?.head?.repo?.full_name !== process.env.REPOSITORY || pr.base?.repo?.full_name !== process.env.REPOSITORY || pr.merge_commit_sha !== sha) throw Error('Invalid PR merge');
+          } else throw Error('Unsupported event');
+          NODE
+      # Replace with a project-owned feedback-only test command after reviewing it.
+      # No credentials, deployment, external writes, admission or artifact promotion.
+      - name: Run project feedback tests
+        run: node --test tests/feedback/*.test.mjs

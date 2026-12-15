@@ -4,7 +4,7 @@ import { appendFile, access, realpath } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { resolve, relative, isAbsolute, join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { acquireHostLease } from './host-lease.mjs';
+import { withHostBudget } from './slots.mjs';
 
 const idPattern = /^[a-z][a-z0-9-]{0,62}$/;
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -179,6 +179,10 @@ export function selectAssignedHost(env, pool, root, plan, moduleId, configured) 
   assert(assignedHost, 'module has no tasks');
   return assignedHost;
 }
+export async function runWithQualityBudget(directory, pool, run) {
+  if (pool.HOST_BUDGET_VERSION === 1) return run(false);
+  return withHostBudget({ directory, exclusive: true }, () => run(true));
+}
 async function qualityUnlocked(env, api) {
   selectRunner(env);
   await verifyRevision(env, api);
@@ -239,12 +243,13 @@ async function qualityUnlocked(env, api) {
       else throw e;
     }
     const assignedHost = selectAssignedHost(env, pool, root, plan, moduleId, configured);
-    result = await qualityModule.runQuality(root, {
+    result = await runWithQualityBudget(env.KIT_HOST_LOCK_DIRECTORY, pool, ownedHostLease => qualityModule.runQuality(root, {
       revision: env.INPUT_REVISION,
       module: moduleId,
       ...(configured ? { assignedHost } : { pool: 'local' }),
       onProgress,
-    });
+      ...(ownedHostLease ? { ownedHostLease: true } : {}),
+    }));
   } catch (error) {
     errorText = error.message;
     result = { ok: false };
@@ -276,12 +281,9 @@ async function qualityUnlocked(env, api) {
   return { passed, notificationError };
 }
 export async function quality(env, api) {
-  const release = acquireHostLease(env.KIT_HOST_LOCK_DIRECTORY);
-  try {
-    return await qualityUnlocked(env, api);
-  } finally {
-    release();
-  }
+  // Quality's per-task scheduler acquires the same host budget using actual task resources.
+  assert(env.KIT_HOST_LOCK_DIRECTORY && process.env.KIT_HOST_LOCK_DIRECTORY === env.KIT_HOST_LOCK_DIRECTORY, 'quality requires the host budget directory in the worker environment');
+  return qualityUnlocked(env, api);
 }
 export function assertNode26(version = process.versions.node) {
   assert(/^26\.\d+\.\d+$/.test(version), 'Node 26.x is required');
@@ -300,8 +302,7 @@ export async function main(env = process.env) {
   } else if (action === 'build') {
     selectRunner(env);
     await verifyRevision(env, githubApi(env));
-    const release = acquireHostLease(env.KIT_HOST_LOCK_DIRECTORY);
-    try {
+    await withHostBudget({directory:env.KIT_HOST_LOCK_DIRECTORY, exclusive:true}, async () => {
       const root = await sourceRoot(env);
       id(env.INPUT_RECIPE, 'recipe');
       assert(['plan', 'build'].includes(env.INPUT_ACTION), 'build action must be plan or build');
@@ -318,9 +319,7 @@ export async function main(env = process.env) {
       });
       console.log(JSON.stringify(result));
       if (!result.ok) throw new Error('build operation failed');
-    } finally {
-      release();
-    }
+    });
   } else throw new Error('expected select, quality, or build');
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))

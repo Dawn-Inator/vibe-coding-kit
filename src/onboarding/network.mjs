@@ -1,20 +1,15 @@
+import { stagesFor } from '../profiles.mjs';
 import { readFileSync } from 'node:fs';
 import { validate } from '../topology/index.mjs';
 
 const template = new URL('../../templates/delivery/network/fleet.json', import.meta.url);
-const profileEnvironments = {
-  rapid: ['dev', 'prod'],
-  dual: ['dev', 'prod'],
-  single: ['prod'],
-  standard: ['dev', 'stg', 'prod'],
-  custom: ['dev', 'stg', 'prod'],
-};
+
 const samples = new Set(['light-runner', 'heavy-runner', 'load-runner', 'android-builder', 'macos-builder']);
 
 /** Generate review-only declarations. The caller owns installation and conflict handling. */
 export function networkFiles(config, machines) {
   if (!config?.topology) return {};
-  const envs = profileEnvironments[config.profile];
+  const envs = stagesFor(config.profile);
   if (!envs) throw new Error('Unknown onboarding profile');
   if (!machines || !Array.isArray(machines.hosts) || !Array.isArray(machines.buildHosts))
     throw new Error('Machine inventory requires hosts and buildHosts arrays');
@@ -151,11 +146,5 @@ export function networkFiles(config, machines) {
   machines.buildHosts.forEach((host, index) => addHost(host, index, 'builder'));
   const errors = validate(model);
   if (errors.length) throw new Error(`Generated topology invalid: ${errors.join('; ')}`);
-  // All installed views are intentionally tailored. Neither "aliyun" nor "fleet"
-  // is evidence that a cloud provider or host is actually deployed.
-  return {
-    'network/topology.json': structuredClone(model),
-    'network/fleet.json': structuredClone(model),
-    'network/aliyun.json': structuredClone(model),
-  };
+  return { 'network/topology.json': model };
 }

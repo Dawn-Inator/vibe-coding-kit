@@ -3,6 +3,9 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
 
+// Version 1 guarantees per-task participation in the shared host lease protocol.
+export const HOST_BUDGET_VERSION = 1;
+
 const ID = /^[a-z][a-z0-9-]{0,62}$/;
 const KEYS = ['cpu', 'memoryMb', 'db', 'diskMb'];
 const pools = new Map();
@@ -63,12 +66,12 @@ function readConfig(root, requested, requireConfigured = false) {
   if (
     !raw ||
     raw.version !== 1 ||
-    !['shared', 'dedicated', 'mixed'].includes(raw.mode) ||
+    !['shared', 'dedicated', 'mixed', 'exclusive'].includes(raw.mode) ||
     !Array.isArray(raw.hosts) ||
     !raw.hosts.length
   )
     throw new Error('Invalid pool configuration');
-  if (requested && !['local', 'shared', 'dedicated', 'mixed'].includes(requested))
+  if (requested && !['local', 'shared', 'dedicated', 'mixed', 'exclusive'].includes(requested))
     throw new Error('Invalid pool selection');
   if (requested === 'local') raw = local;
   else if (requested && raw.mode !== requested)
@@ -84,6 +87,8 @@ function readConfig(root, requested, requireConfigured = false) {
     if (!Number.isInteger(h.slots) || h.slots < 1) throw new Error(`Invalid slots for ${h.id}`);
     const host = {
       ...h,
+      slots: raw.mode === 'exclusive' ? 1 : h.slots,
+      exclusive: raw.mode === 'exclusive',
       capabilities: names(h.capabilities, 'capabilities'),
       projects: names(h.projects, 'projects', true),
       modules: names(h.modules, 'modules', true),
@@ -186,6 +191,8 @@ function available(state, host, req) {
   const physical = [...state.active.values()].filter((x) => x.host.physicalHost === host.physicalHost);
   return (
     u.slots < host.slots &&
+    (!host.exclusive || physical.length === 0) &&
+    !physical.some((x) => x.host.exclusive) &&
     physical.length < host.physicalSlots &&
     KEYS.every(
       (k) =>
@@ -284,7 +291,15 @@ export function createPool(root, { pool, assignedHost } = {}) {
             );
           const item = {
             request: req,
-            execute,
+            execute: async (host) => {
+              const directory = process.env.KIT_HOST_LOCK_DIRECTORY;
+              if (!directory) return execute(host);
+              const { withHostBudget } = await import('../github-delivery/slots.mjs');
+              return withHostBudget({ directory, slots: 1, exclusive: host.exclusive === true, exclusiveResource: req.exclusiveResource, resources: req.resources }, async () => {
+                if (req.signal?.aborted) throw new Error('Cancelled');
+                return execute(host);
+              });
+            },
             resolve,
             reject,
             hosts,

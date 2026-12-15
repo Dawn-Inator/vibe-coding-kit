@@ -16,19 +16,8 @@ import { createInterface } from 'node:readline/promises';
 
 const kit = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const templateRoot = join(kit, 'templates/delivery');
-const names = [
-  'quality',
-  'pool',
-  'coordinator',
-  'build',
-  'release',
-  'topology',
-  'estate',
-  'architecture',
-  'policy',
-  'ops',
-  'platform',
-];
+import { componentNames as names, assertDependencies, validateVersion } from './catalog.mjs';
+import { recordChange, rollback } from './history.mjs';
 const statePath = '.vibe-coding/delivery/install.json';
 const workflows = { quality: '.github/workflows/kit-module.yml', build: '.github/workflows/kit-build.yml' };
 const ignoreLine = '/.kit-delivery/';
@@ -87,6 +76,7 @@ function loadState(root) {
     Object.entries(state.files).some(([p, h]) => !safe(p) || !/^[a-f0-9]{64}$/.test(h))
   )
     throw new Error('Invalid delivery install state');
+  validateVersion(state);
   for (const path of Object.keys(state.files)) {
     if (path.startsWith('.github/workflows/') && !Object.values(workflows).includes(path))
       throw new Error(`Unrecognized managed workflow: ${path}`);
@@ -137,13 +127,13 @@ async function choose(options) {
 }
 function planTemplates(components, pool, example, github, setup = false) {
   const entries = new Map();
-  if (components.includes('architecture'))
+  if (components.includes('architecture') && !setup)
     template(entries, 'suites.json', 'engineering/testing/registry/suites.json');
   if (components.includes('quality')) template(entries, 'quality.json', '.vibe-coding/delivery/quality.json');
-  if (components.includes('pool')) template(entries, `pool/${pool}.json`, '.vibe-coding/delivery/pool.json');
+  if (components.includes('pool')) template(entries, `pool/${pool === 'exclusive' && setup ? 'shared' : pool}.json`, '.vibe-coding/delivery/pool.json');
   if (components.includes('build') && !setup) template(entries, 'build', '.vibe-coding/delivery/build');
   if (components.includes('release')) template(entries, 'release.json', '.vibe-coding/delivery/release.json');
-  if (components.includes('topology')) template(entries, 'network', '.vibe-coding/delivery/network');
+  if (components.includes('topology') && !setup) template(entries, 'network', '.vibe-coding/delivery/network');
   if (example) template(entries, 'example', '');
   if (github)
     for (const component of components) {
@@ -236,7 +226,7 @@ async function install(root, action, options, setup = null) {
     ? [
         ...new Set([
           ...(previous?.components || []).filter(
-            (name) => !['ops', 'platform'].includes(name) || setup.components.includes(name),
+            (name) => !['ops', 'platform', 'architecture', 'release'].includes(name) || setup.components.includes(name),
           ),
           ...setup.components,
         ]),
@@ -245,18 +235,19 @@ async function install(root, action, options, setup = null) {
       ? await choose(options)
       : previous.components;
   if (!setup && action === 'upgrade' && options.components === undefined && components.includes('topology') && !components.includes('estate') && !previous?.estateDisabled) components.push('estate');
+  assertDependencies(components);
   let pool = setup?.config.pool || options.pool || previous?.pool;
   if (!pool && components.includes('pool') && process.stdin.isTTY && process.stdout.isTTY && !options.check) {
     const prompt = createInterface({ input: process.stdin, output: process.stdout });
     try {
-      pool = (await prompt.question('Pool layout (shared/dedicated/mixed) [shared]: ')).trim() || 'shared';
+      pool = (await prompt.question('Pool layout (shared/dedicated/mixed/exclusive) [shared]: ')).trim() || 'shared';
     } finally {
       prompt.close();
     }
   }
   pool ||= 'shared';
-  if (!['shared', 'dedicated', 'mixed'].includes(pool))
-    throw new Error('--pool must be shared, dedicated, or mixed');
+  if (!['shared', 'dedicated', 'mixed', 'exclusive'].includes(pool))
+    throw new Error('--pool must be shared, dedicated, mixed, or exclusive');
   const example = setup
     ? previous?.example || false
     : yesNo(options.example, 'example', previous?.example || false);
@@ -264,11 +255,10 @@ async function install(root, action, options, setup = null) {
   if (
     previous &&
     previous.components.some(
-      (name) => !components.includes(name) && !(setup && ['ops', 'platform'].includes(name)),
+      (name) => !components.includes(name) && !(setup && ['ops', 'platform', 'architecture', 'release'].includes(name)),
     )
   )
     throw new Error('Use delivery disable to deactivate components and their managed workflows before upgrading');
-  if (previous?.github && !github) throw new Error('Use delivery disable to deactivate managed workflows');
   const entries = planTemplates(components, pool, example, github, !!setup);
   if (components.includes('ops') && !setup) {
     const { makeConfig } = await import('../ops/index.mjs');
@@ -292,6 +282,7 @@ async function install(root, action, options, setup = null) {
           branchMode: setup.config.profile,
           testMode: setup.config.testMode,
           trigger: setup.config.trigger,
+          acceptance: setup.config.acceptance ?? (setup.config.profile === 'rapid' ? 'feedback' : 'release'),
         }
       : options;
     policy = await selectPolicy(policyOptions, policy);
@@ -314,6 +305,7 @@ async function install(root, action, options, setup = null) {
         branchMode: setup.config.profile,
         testMode: setup.config.testMode,
         trigger: setup.config.trigger,
+        acceptance: setup.config.acceptance ?? (setup.config.profile === 'rapid' ? 'feedback' : 'release'),
         check: true,
       });
       entries.set('.vibe-coding/delivery/branch-policy.json', {
@@ -349,6 +341,18 @@ async function install(root, action, options, setup = null) {
     files[path] = digest(data);
     if (!current || !current.equals(data)) writes.push([path, data, current, mode]);
   }
+  {
+    const obsolete = new Set(setup ? ['.vibe-coding/delivery/network/fleet.json', '.vibe-coding/delivery/network/aliyun.json'] : []);
+    for (const path of Object.values(workflows)) if (!github) obsolete.add(path);
+    if (setup) for (const path of ['.vibe-coding/delivery/triggers/pre-commit.mjs', '.vibe-coding/delivery/triggers/github.mjs']) if (!entries.has(path)) obsolete.add(path);
+    for (const path of obsolete) {
+      if (!files[path] || entries.has(path)) continue;
+      const current = read(root, path);
+      if (current && digest(current) !== files[path]) { conflicts.push({ path, currentSha256: digest(current), managedSha256: files[path] }); continue; }
+      if (current) writes.push([path, null, current]);
+      delete files[path];
+    }
+  }
   const ignore = read(root, '.gitignore');
   const ignoreText = ignore?.toString('utf8') || '';
   if (!ignoreText.split(/\r?\n/).includes(ignoreLine))
@@ -359,6 +363,7 @@ async function install(root, action, options, setup = null) {
     ]);
   const state = {
     version: 1,
+    configVersion: 2,
     components,
     pool,
     example,
@@ -372,6 +377,7 @@ async function install(root, action, options, setup = null) {
   const next = json(state);
   if (!stateBefore || !stateBefore.equals(next)) writes.push([statePath, next, stateBefore]);
   if (conflicts.length) return { ok: false, action, conflicts, unmanaged, customized, writes: [] };
+  if (previous && writes.length) writes.push(...recordChange(root, writes, previous, state, read));
   if (!options.check) applyTransaction(root, writes);
   return {
     ok: true,
@@ -393,10 +399,28 @@ async function doctor(root) {
   const state = loadState(root);
   if (!state) return { ok: false, problems: ['Delivery is not initialized'] };
   const problems = [];
+  const customized = [];
   for (const [path, expected] of Object.entries(state.files)) {
     const current = read(root, path);
-    if (!current) problems.push(`${path}: missing`);
-    else if (digest(current) !== expected) problems.push(`${path}: modified`);
+    if (!current) { problems.push(`${path}: missing`); continue; }
+    const modified = digest(current) !== expected;
+    if (modified && (path.startsWith('.github/workflows/') || path.startsWith('.vibe-coding/delivery/triggers/'))) { problems.push(`${path}: modified executable`); continue; }
+    if (path.endsWith('.json')) {
+      try {
+        const value = JSON.parse(current.toString('utf8'));
+        let errors = [];
+        if (path.endsWith('/estate.json')) errors = (await import('../estate/model.mjs')).validateEstate(value);
+        else if (path.endsWith('/network/topology.json') || path.endsWith('/network/fleet.json') || path.endsWith('/network/aliyun.json')) errors = (await import('../topology/index.mjs')).validate(value);
+        else if (path.endsWith('/ops.json')) errors = (await import('../ops/index.mjs')).validate(value);
+        else if (path.endsWith('/platform.json')) errors = (await import('../platform/index.mjs')).validate(value);
+        else if (path.endsWith('/onboarding.json')) (await import('../onboarding/choices.mjs')).normalizeSetup(value);
+        else if (path.endsWith('/pool.json')) { const result = await (await import('../pool/index.mjs')).run(root, 'plan'); if (!result.ok) throw new Error(result.error || 'Invalid pool configuration'); }
+        else if (path.endsWith('/quality.json')) await (await import('../quality/index.mjs')).config(root);
+        else if (path.endsWith('/release.json')) await (await import('../release/index.mjs')).config(root);
+        if (errors.length) throw new Error(errors.join('; '));
+      } catch (error) { problems.push(`${path}: invalid: ${error.message}`); continue; }
+    }
+    if (modified) customized.push(path);
   }
   if (!(read(root, '.gitignore')?.toString('utf8') || '').split(/\r?\n/).includes(ignoreLine))
     problems.push('.gitignore: runtime ignore missing');
@@ -413,6 +437,7 @@ async function doctor(root) {
     ok: !problems.length && Object.values(reports).every((r) => r.ok),
     components: state.components,
     problems,
+    customized,
     ...reports,
   };
 }
@@ -507,6 +532,8 @@ export async function run(root, action, options = {}) {
         'ops',
         'platform',
         'modules',
+        'moduleInputs',
+        'acceptance',
         'trigger',
         'testMode',
         'confirm',
@@ -532,8 +559,18 @@ export async function run(root, action, options = {}) {
         return { ok: true, action, unchanged: true, onboarding: current.onboarding, writes: [] };
       const prior = current?.onboarding || {};
       const inherited = { ...prior };
+      if (options.pool === 'exclusive' && options.slots === undefined && prior.pool !== 'exclusive') delete inherited.slots;
+      if (!options.modules && Array.isArray(prior.modules) && !prior.modules.length && ['dedicated', 'mixed'].includes(prior.pool)) {
+        const quality = read(root, '.vibe-coding/delivery/quality.json');
+        if (quality) {
+          const saved = JSON.parse(quality.toString());
+          if (Array.isArray(saved.modules) && saved.modules.length) inherited.modules = saved.modules.map(item => item.id);
+        }
+      }
+
       if (options.profile !== undefined) {
         delete inherited.scale;
+        if (options.profile === 'rapid' && options.acceptance === undefined) delete inherited.acceptance;
         if (options.topology === undefined && (options.profile === 'scale' || (options.profile === 'standard' && prior.profile === 'rapid'))) inherited.topology = true;
       }
       const wasRemote = ['remote', 'hybrid'].includes(prior.testing);
@@ -567,16 +604,16 @@ export async function run(root, action, options = {}) {
       if (current?.onboarding) {
         if (
           current.components.some((name) => ['quality', 'architecture'].includes(name)) &&
-          JSON.stringify(current.onboarding.modules) !== JSON.stringify(plan.config.modules)
+          JSON.stringify(inherited.modules) !== JSON.stringify(plan.config.modules)
         )
           throw new Error(
             'Changing modules requires disabling quality, policy, architecture and release first; review retained starter files before reconfiguring',
           );
-        const previousPlan = setupPlan(current.onboarding);
+        const previousPlan = setupPlan({ ...current.onboarding, modules: inherited.modules });
         if (
           previousPlan.components.some(
             (name) =>
-              !['ops', 'platform'].includes(name) &&
+              !['ops', 'platform', 'architecture', 'release'].includes(name) &&
               current.components.includes(name) &&
               !plan.components.includes(name),
           )
@@ -609,7 +646,12 @@ export async function run(root, action, options = {}) {
           );
         }
         const { setupPlan } = await import('../onboarding/plan.mjs');
-        const plan = setupPlan(current.onboarding);
+        let saved = current.onboarding;
+        if (Array.isArray(saved.modules) && !saved.modules.length && ['dedicated', 'mixed'].includes(saved.pool)) {
+          const quality = read(root, '.vibe-coding/delivery/quality.json');
+          if (quality) { const parsed = JSON.parse(quality.toString()); if (parsed.modules?.length) saved = { ...saved, modules: parsed.modules.map(item => item.id) }; }
+        }
+        const plan = setupPlan(saved);
         if (plan.components.some((name) => name !== 'estate' && !current.components.includes(name)))
           throw new Error('A setup component was disabled; use delivery setup to reconfigure');
         return install(root, action, options, plan);
@@ -618,7 +660,19 @@ export async function run(root, action, options = {}) {
     };
     return options.check ? operation() : locked(root, operation);
   }
+  if (action === 'rollback') {
+    const allowed = new Set(['command', 'positional', 'skill', 'optional', 'projectRoot', 'check', 'confirm']);
+    if ((options.positional && (options.positional.length !== 1 || options.positional[0] !== 'rollback')) || options.skill?.length || options.optional?.length || Object.keys(options).some(key => !allowed.has(key))) throw new Error('Usage: delivery rollback [--check] [--confirm yes]');
+    const operation = () => rollback(root, options, { read, applyTransaction, loadState });
+    return options.check ? operation() : locked(root, operation);
+  }
   if (action === 'doctor') return doctor(root);
+  if (action === 'test') {
+    const state = loadState(root);
+    if (!state) throw new Error('Delivery is not initialized');
+    const dispatch = await import('../dispatch/index.mjs');
+    return dispatch.run(root, options, state.components);
+  }
   if (!names.includes(action)) throw new Error(`Unknown delivery command: ${action}`);
   const state = loadState(root);
   if (!state?.components.includes(action)) throw new Error(`Delivery component '${action}' is not enabled`);
@@ -626,6 +680,7 @@ export async function run(root, action, options = {}) {
   if (!componentAction || options.positional.length !== 2)
     throw new Error(`Usage: delivery ${action} <action> [options]`);
   const component = await import(`../${action}/index.mjs`);
+  if (action === 'release' && componentAction === 'deploy' && state.onboarding && (state.onboarding.acceptance ?? (state.onboarding.profile === 'rapid' ? 'feedback' : 'release')) !== 'release') throw new Error('Release deploy requires release acceptance');
   if (
     action === 'release' &&
     componentAction === 'deploy' &&

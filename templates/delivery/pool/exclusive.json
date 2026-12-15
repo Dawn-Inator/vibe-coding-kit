@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "mode": "exclusive",
+  "hosts": [
+    {
+      "id": "exclusive-local",
+      "environment": "local",
+      "capabilities": [
+        "node"
+      ],
+      "slots": 1,
+      "resources": {
+        "cpu": 1,
+        "memoryMb": 8192,
+        "db": 0,
+        "diskMb": 10240
+      },
+      "projects": [
+        "demo"
+      ],
+      "modules": [
+        "orders",
+        "stock",
+        "client"
+      ],
+      "physicalHost": "local-machine",
+      "physicalSlots": 1,
+      "physicalResources": {
+        "cpu": 1,
+        "memoryMb": 8192,
+        "db": 0,
+        "diskMb": 10240
+      }
+    }
+  ]
+}

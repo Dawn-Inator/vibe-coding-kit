@@ -173,14 +173,15 @@ export function checkConsistency(root, model) {
         new Set(ids(machine.buildHosts)).size !== machine.buildHosts.length
       )
         errors.push('invalid machine host IDs');
-      if (pool && (pool.mode !== config.pool || !same(ids(pool.hosts), ids(machine.hosts))))
-        errors.push('pool differs from machine plan');
-      if (
-        machine.pool &&
-        (machine.pool.mode !== config.pool || !same(ids(machine.pool.hosts), ids(machine.hosts)))
-      )
-        errors.push('machine pool differs from hosts');
+      const hostFields = (hosts) => Array.isArray(hosts) ? hosts.map((h) => ({ id: h?.id, physicalHost: h?.physicalHost || h?.id, environment: h?.environment, slots: h?.slots, modules: Array.isArray(h?.modules) ? [...h.modules].sort() : null })).sort((a, b) => String(a.id).localeCompare(String(b.id))) : null;
+      if (machine.hosts.some((h) => !h || typeof h.id !== 'string' || !h.id || !Number.isInteger(h.slots) || h.slots < 1 || !Array.isArray(h.modules))) errors.push('invalid runner identity, slots or modules');
+      if (pool && (pool.mode !== config.pool || !equal(hostFields(pool.hosts), hostFields(machine.hosts)))) errors.push('pool differs from machine plan');
+      if (machine.pool && (machine.pool.mode !== config.pool || !equal(hostFields(machine.pool.hosts), hostFields(machine.hosts)))) errors.push('machine pool differs from hosts');
     }
+  }
+  for (const name of ['aliyun', 'fleet']) {
+    const path = prefix + `network/${name}.json`;
+    if (!loaded.has(path)) loaded.set(path, read(root, path, false, errors));
   }
   const networks = ['topology', 'aliyun', 'fleet']
     .map((n) => [n, loaded.get(prefix + `network/${n}.json`)])
@@ -222,6 +223,14 @@ export function checkConsistency(root, model) {
         errors.push(`${name}: runners differ from machine plan`);
       if (!same(hostIds('builder'), ids(machine.buildHosts)))
         errors.push(`${name}: builders differ from machine plan`);
+      for (const node of nodes.filter((n) => n.role === 'runner' && n.hostId)) {
+        const host = machine.hosts.find((h) => h.id === node.hostId);
+        if (!host || node.slots !== host.slots || !Array.isArray(node.modules) || !same(node.modules, host.modules || []) || node.physicalHost !== (host.physicalHost || host.id)) errors.push(`${name}: runner identity, slots or modules differ from machine plan`);
+      }
+      for (const node of nodes.filter((n) => n.role === 'builder' && n.hostId)) {
+        const host = machine.buildHosts.find((h) => h.id === node.hostId);
+        if (!host || node.physicalHost !== (host.physicalHost || host.id) || !Array.isArray(node.platforms) || !same(node.platforms, host.platforms || [])) errors.push(`${name}: builder identity or platforms differ from machine plan`);
+      }
       if (nodes.some((n) => n.role === 'runner' && n.hostId && n.pool !== config.pool))
         errors.push(`${name}: runner pool differs`);
     }

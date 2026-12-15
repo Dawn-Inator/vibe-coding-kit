@@ -19,3 +19,5 @@ Platform 按 `src/platform/<领域>/<模块ID>.mjs` 组织，指南对应 `tutor
 跨领域实践及项目选用示例见 [通用规范索引](standards/README.md)。规范属于参考文档，实际配置与接入由项目维护。
 
 可选 Estate 模型由项目维护在 `.vibe-coding/delivery/estate.json`，Kit 提供只读规划与检查；参见 [Estate 指南](delivery/estate/README.md)。生成声明、项目配置与实际云资源各有自己的责任边界。
+
+规范内容以 [通用规范索引](standards/README.md)及其页面为真源；skills 提供触发与操作入口，guidance 作为参考。技能选择见 [技能包](skill-bundles.md)，项目迁移见 [Delivery 迁移](delivery/migrations.md)。

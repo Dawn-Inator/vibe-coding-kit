@@ -25,3 +25,5 @@
 例如一个新 Web 项目可以先选 [测试隔离](testing.md#i07)、[API Client](runtime.md#j01) 与 [测试凭证](data-security.md#k06)，在项目配置中明确负责人与检查方式；扩大团队后再考虑 [分片](testing.md#i05)、[多机协作](collaboration.md#l05) 和 [真实验收](collaboration.md#l06)。这是选择示例，不是预设门禁或已实现能力。
 
 优先复用 Kit 既有资料：[测试架构](../../guidance/test-architecture.md)、[测试并行](../../guidance/test-parallelism.md)、[环境与密钥](../../guidance/environment-and-secrets.md)、[交付组件](../delivery/README.md)及 [Platform](../delivery/platform/README.md)。具体工具可用性以所固定 Kit 版本和项目接线为准；文档示例、声明与演练均不等于真实验收。
+
+本目录是这些规范内容的唯一维护源；skills 提供按任务触发的入口，`guidance/` 提供参考资料。项目仍自行决定是否采用和如何验证。

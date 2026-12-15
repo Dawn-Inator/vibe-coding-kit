@@ -326,3 +326,23 @@ test('symlinked Node version authority is preserved without following it', { ski
   assert.equal(existsSync(join(fixture.project, '.nvmrc')), false);
   assert.equal(readlinkSync(join(fixture.project, '.nvmrc')), '/nonexistent-outside-version');
 });
+
+test('repeating init preserves explicit reduced bundle and project snapshots', () => {
+  const fixture = freshRegisteredProject();
+  const args = ['init', '--project-root', fixture.project, '--url', pathToFileURL(fixture.source).href,
+    '--identity-name', 'Fixture User', '--identity-email', 'fixture@example.invalid'];
+  const configPath = join(fixture.project, '.vibe-coding/project.config.json');
+  const first = cli([...args, '--skill-bundles', 'core']);
+  assert.equal(first.status, 0, first.stderr || first.stdout);
+  const before = readFileSync(configPath, 'utf8');
+  const decisions = JSON.parse(before).skills.skills;
+  assert.equal(decisions['client-routing-and-deeplink'].mode, 'exclude');
+  const snapshot = join(fixture.project, '.vibe-coding/skills/test-gate-router/SKILL.md');
+  const original = readFileSync(snapshot, 'utf8');
+  for (const extra of [[], ['--skill-bundles', 'core']]) {
+    const repeat = cli([...args, ...extra]);
+    assert.equal(repeat.status, 0, repeat.stderr || repeat.stdout);
+    assert.equal(readFileSync(configPath, 'utf8'), before);
+    assert.equal(readFileSync(snapshot, 'utf8'), original);
+  }
+});

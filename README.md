@@ -10,7 +10,7 @@ Vibe Coding Kit is a versioned set of reusable AI-assisted engineering tools, pr
 npx --yes --package=github:Dawn-Inator/vibe-coding-kit vibe-coding-kit install --project-root . --identity-name 'Your Name' --identity-email 'you@example.org'
 ```
 
-这里的 `you@example.org` 是格式示意，不能原样使用。首次 install/init 在项目没有现有 Node 版本固定配置时生成 `.nvmrc`，内容为 `26`；已有固定配置予以保留。运行 Kit 前由开发者自行准备 Node.js 26.x，安装过程不会全局安装或切换 Node，也不会自动修改其他消费项目。默认将公开 skill 复制到项目自有的 `.vibe-coding/skills/`，再同步到工具目录；项目可按需调整。新项目默认关闭可选类别；例如可附加 `--optional lark=on`。安装不会因可选组件配置登录账号、创建仓库或云资源。命令将 Kit 注册为 `.vibe-coding/kit` submodule，并生成项目自有配置、接入文件及根目录边界声明和检查入口；项目需按实际情况适配边界。安装不会替项目配置门禁、提交变更或安装业务依赖。完整安装、技能选择、适配和升级步骤见[中文安装与项目适配指南](INSTALL.md)。
+这里的 `you@example.org` 是格式示意，不能原样使用。首次 install/init 在项目没有现有 Node 版本固定配置时生成 `.nvmrc`，内容为 `26`；已有固定配置予以保留。运行 Kit 前由开发者自行准备 Node.js 26.x，安装过程不会全局安装或切换 Node，也不会自动修改其他消费项目。按所选技能包将公开 skill 复制到项目自有的 `.vibe-coding/skills/`，再同步到工具目录；项目可按需调整。新项目默认关闭可选类别；例如可附加 `--optional lark=on`。安装不会因可选组件配置登录账号、创建仓库或云资源。命令将 Kit 注册为 `.vibe-coding/kit` submodule，并生成项目自有配置、接入文件及根目录边界声明和检查入口；项目需按实际情况适配边界。安装不会替项目配置门禁、提交变更或安装业务依赖。完整安装、技能选择、适配和升级步骤见[中文安装与项目适配指南](INSTALL.md)。
 
 ### 可选交付配置
 
@@ -26,7 +26,7 @@ node .vibe-coding/kit/cli.mjs delivery setup --project-root . --profile rapid --
 
 This repository is the public source of the kit. A consuming project checks it out as a Git submodule at `.vibe-coding/kit/`; that path is a consumer convention and is not an extra directory inside this repository. The parent project's gitlink pins the exact kit commit used by that checkout.
 
-The runtime under `src/` is called directly from the pinned checkout. Consumers must not copy the runtime into their own source tree. Files under `templates/` are initial project scaffolding. By default initialization copies public skills into project-owned `.vibe-coding/skills/` sources and generates tool mirrors. Upgrades do not overwrite or automatically update these snapshots; projects selectively merge upstream changes. Explicit `adopt` and `extend` selections retain shared-source behavior.
+The runtime under `src/` is called directly from the pinned checkout. Consumers must not copy the runtime into their own source tree. Files under `templates/` are initial project scaffolding. Initialization copies selected public skills into project-owned `.vibe-coding/skills/` sources and generates tool mirrors. Upgrades do not overwrite or automatically update these snapshots; projects selectively merge upstream changes. Explicit `adopt` and `extend` selections retain shared-source behavior.
 
 ## Contents
 
@@ -135,3 +135,7 @@ Kit's own `npm test` runs test files with CPU-aware concurrency capped at four b
 ## 环境规模与拓扑
 
 [三档引导](tutorial/delivery/onboarding.md#从-rapid-到-standard-再到-scale)提供 rapid、standard 和 scale 的渐进路径；[Estate 指南](tutorial/delivery/estate/README.md)解释离线规划、跨配置一致性和切换。默认测试关闭，规划不创建云资源。
+
+## 技能包与测试接入
+
+首次 rapid 安装默认 `core`；可通过 `--skill-bundles core,frontend,backend,mobile,testing,cloud,scale` 选择所需包，或选择 `all`。详见 [技能包](tutorial/skill-bundles.md)、[模块与输入](tutorial/delivery/modules.md)、[测试与验收](tutorial/delivery/test.md)和[隔离执行](tutorial/delivery/isolated.md)。

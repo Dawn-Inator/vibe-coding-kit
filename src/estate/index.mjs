@@ -7,6 +7,7 @@ import { networkPlan } from './network.mjs';
 import { runtimePlan } from './runtime.mjs';
 import { resiliencePlan, verifyResilience } from './resilience.mjs';
 import { checkConsistency } from './consistency.mjs';
+import { verifySignature } from './signatures.mjs';
 
 function readJson(root, name) {
   if (typeof root !== 'string' || !isAbsolute(root) || typeof name !== 'string' || !name || isAbsolute(name))
@@ -80,11 +81,12 @@ export function run(root, action, options = {}) {
     const errors = validateEstate(model);
     if (errors.length) return { ok: false, errors };
     const modelDigest = digest(model);
+    const placement = model.stages.map((stage) => ({ stage: stage.id, services: stage.services.map((service) => ({ id: service.id, port: service.port, public: service.public, hosts: service.hosts.map((id) => ({ id, zone: stage.hosts.find((host) => host.id === id).zone })) })) }));
     const network = networkPlan(model),
       runtime = runtimePlan(model),
       resilience = resiliencePlan(model);
-    if (action === 'plan') return { ok: true, errors: [], digest: modelDigest, network, runtime, resilience };
-    if (action === 'render') return { ok: true, errors: [], digest: modelDigest, diagram: diagram(model) };
+    if (action === 'plan') return { ok: true, errors: [], digest: modelDigest, placement, network, runtime, resilience };
+    if (action === 'render') return { ok: true, errors: [], digest: modelDigest, placement, diagram: diagram(model) };
     errors.push(...checkConsistency(root, model));
     if (action === 'verify') {
       if (!options.input) errors.push('verify 需要 --input');
@@ -93,6 +95,7 @@ export function run(root, action, options = {}) {
         if (input.digest !== modelDigest) errors.push('证据摘要与配置不匹配');
         if (input.project !== model.project) errors.push('证据项目与配置不匹配');
         errors.push(...verifyResilience(model, input));
+        errors.push(...verifySignature(root, model, input));
       }
     }
     return { ok: errors.length === 0, errors, digest: modelDigest };

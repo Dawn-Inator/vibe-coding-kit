@@ -1,3 +1,4 @@
+import { stagesFor, profileIds } from '../profiles.mjs';
 import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import * as monitoring from './monitoring.mjs';
@@ -10,13 +11,7 @@ import * as costGovernance from './cost-governance.mjs';
 const implementations = { monitoring, logging, tracing, operations, 'cost-governance': costGovernance, alerting };
 const names = Object.keys(implementations);
 const stageNames = ['dev', 'stg', 'prod'];
-const profiles = {
-  rapid: ['dev', 'prod'],
-  single: ['prod'],
-  dual: ['dev', 'prod'],
-  standard: stageNames,
-  custom: stageNames,
-};
+
 const identifier = (value) => typeof value === 'string' && /^[a-z][a-z0-9-]{0,62}$/.test(value);
 const object = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 const secretKey =
@@ -75,7 +70,7 @@ function safeRead(root, relative) {
   return JSON.parse(readFileSync(current, 'utf8'));
 }
 export function makeConfig(modules, profile, machines) {
-  if (!Object.hasOwn(profiles, profile)) throw new Error('Unknown profile');
+  if (!profileIds.includes(profile)) throw new Error('Unknown profile');
   const selected = modules === 'all' ? names : modules;
   if (
     !Array.isArray(selected) ||
@@ -84,7 +79,7 @@ export function makeConfig(modules, profile, machines) {
     selected.some((name) => !Object.hasOwn(implementations, name))
   )
     throw new Error('Unknown or duplicate ops module');
-  const stages = [...profiles[profile]];
+  const stages = stagesFor(profile);
   return {
     version: 1,
     project: 'project',

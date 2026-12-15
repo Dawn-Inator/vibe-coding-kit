@@ -52,7 +52,8 @@
       "enum": [
         "shared",
         "dedicated",
-        "mixed"
+        "mixed",
+        "exclusive"
       ]
     },
     "slots": {
@@ -169,6 +170,23 @@
     },
     "scale": {
       "const": true
+    },
+    "acceptance": {
+      "enum": [
+        "feedback",
+        "integration",
+        "release"
+      ]
+    },
+    "moduleInputs": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]{0,62}$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9._-]*(/[a-zA-Z0-9_][a-zA-Z0-9._-]*)*$"
+      }
     }
   },
   "allOf": [
@@ -330,6 +348,22 @@
           },
           "topology": {
             "const": true
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "pool": {
+            "const": "exclusive"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "slots": {
+            "const": 1
           }
         }
       }

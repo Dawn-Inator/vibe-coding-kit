@@ -192,7 +192,9 @@ test('onboarding generates only chosen environment profiles and valid tailored v
     ['custom', ['dev', 'stg', 'prod']],
   ]) {
     const views = networkFiles({ ...config, profile }, machines);
-    for (const name of ['network/topology.json', 'network/fleet.json', 'network/aliyun.json']) {
+    assert.equal(views['network/fleet.json'], undefined);
+    assert.equal(views['network/aliyun.json'], undefined);
+    for (const name of ['network/topology.json']) {
       const model = views[name];
       assert.deepEqual(validate(model), [], name);
       assert.equal(model.project, 'project');

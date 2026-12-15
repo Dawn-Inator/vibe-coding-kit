@@ -15,7 +15,8 @@
       "enum": [
         "shared",
         "dedicated",
-        "mixed"
+        "mixed",
+        "exclusive"
       ]
     },
     "hosts": {
@@ -188,5 +189,29 @@
         }
       }
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "mode": {
+            "const": "exclusive"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "hosts": {
+            "items": {
+              "properties": {
+                "slots": {
+                  "const": 1
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

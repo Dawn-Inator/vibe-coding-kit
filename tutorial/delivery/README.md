@@ -19,3 +19,5 @@
 | Platform | 基础设施、安全、发布与工程的 22 个独立可选模块；配置和证据检查不执行云操作 | [平台能力](platform/README.md) |
 
 [安装与恢复](install.md)介绍预览、升级、冲突和停用；[本地演练](quickstart.md)使用合成示例。选择事件、构建或机器只是配置，不自动购买机器、完成签名、部署或接通项目触发器。检查与发布权限仍由项目决定。
+
+按需阅读 [测试与验收](test.md)、[模块输入](modules.md)、[隔离执行](isolated.md)、[迁移](migrations.md)及 [Estate 签名](estate/signatures.md)。可信 main 与隔离执行的权限边界应分别配置。

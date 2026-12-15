@@ -44,7 +44,7 @@ npx --yes --package='github:Dawn-Inator/vibe-coding-kit#<approved-cli-sha>' vibe
 
 ## 安装生成什么
 
-Kit 作为名为 `vibe-coding-kit` 的 submodule 注册在 `.vibe-coding/kit`。父项目提交的 gitlink 是版本真源。首次安装将公开 skill 的完整快照放入项目自有的 `.vibe-coding/skills/`，再从本地源文件生成工具镜像。安装还创建项目配置、加载规则、bootstrap 和 adapter，以及默认的忽略/镜像设置。
+Kit 作为名为 `vibe-coding-kit` 的 submodule 注册在 `.vibe-coding/kit`。父项目提交的 gitlink 是版本真源。首次安装将选定公开 skill 的快照放入项目自有的 `.vibe-coding/skills/`，再从本地源文件生成工具镜像。安装还创建项目配置、加载规则、bootstrap 和 adapter，以及默认的忽略/镜像设置。
 
 首次接入后的项目相关目录如下；只在选择 `extend` 时会出现对应 `EXTENSION.md`，memory 和 history 由项目按需维护，不是安装生成的目录：
 
@@ -67,7 +67,7 @@ docs/repository-layout.md        # 项目自有根目录职责声明
 AGENTS.md / CLAUDE.md            # 由 skills:sync 生成的根指令投影
 ```
 
-默认镜像策略会忽略前两个镜像目录和生成的角色定义；它们及根指令文件都是投影，实际生成范围由 skills 同步配置决定。Kit 中的 `templates/` 仅在首次安装时作为输入，不会复制成项目里的模板目录；`templates/claude-agents/` 例外，它是 `skills sync` 每次生成角色定义的来源。
+默认镜像策略会忽略前两个镜像目录和生成的角色定义；它们及根指令文件都是投影，实际生成范围由 skills 同步配置决定。基础脚手架在首次安装时以 `templates/` 为输入，不会复制成项目里的模板目录；Delivery 升级也会按其受管理文件的规则审阅模板更新；`templates/claude-agents/` 例外，它是 `skills sync` 每次生成角色定义的来源。
 
 默认 `--mirror-policy local` 会把生成的 `.agents/skills/`、`.claude/skills/` 镜像和这四个生成的角色文件留在 Git 之外；项目明确要版本化这些投影时可传 `--mirror-policy tracked`。安装只维护自己标记的 `.gitignore` 区块，会保留其他条目。
 
@@ -114,7 +114,7 @@ node .vibe-coding/kit/cli.mjs help
 --skill my-project-only-skill=local
 ```
 
-公开 skill 支持 `adopt`、`extend`、`replace:<原因>`、`exclude:<原因>`；`local` 用于项目专属 skill。`extend` 会创建项目自有的 `EXTENSION.md` 起始文件；`replace` 要求已有项目自有的 `SKILL.md` 并提供原因。默认将未显式选择的公开 skill 复制为本地快照，并配置为 `replace`；显式 `adopt` 和 `extend` 则继续使用 Kit 中的共享源文件。安装后可在项目自己的 `.vibe-coding/project.config.json` 调整选择。
+公开 skill 支持 `adopt`、`extend`、`replace:<原因>`、`exclude:<原因>`；`local` 用于项目专属 skill。`extend` 会创建项目自有的 `EXTENSION.md` 起始文件；`replace` 要求已有项目自有的 `SKILL.md` 并提供原因。将选定且未显式指定其他方式的公开 skill 复制为本地快照，并配置为 `replace`；显式 `adopt` 和 `extend` 则继续使用 Kit 中的共享源文件。安装后可在项目自己的 `.vibe-coding/project.config.json` 调整选择。
 
 项目拥有默认快照；修改 `.vibe-coding/skills/` 后运行 `node .vibe-coding/kit/cli.mjs skills sync --project-root .` 更新镜像。Kit 升级不会覆盖或自动更新本地快照；需要时应手动审阅并合并上游修改。skill 不会替项目定义门禁或发布策略。
 
@@ -280,7 +280,7 @@ node .vibe-coding/kit/cli.mjs skills check --project-root .
 
 Kit checkout 中的 `src/`、`skills/`、`tutorial/`、`schemas/` 是 Kit 提供的可复用内容。消费项目自己维护 `.vibe-coding/project.config.json`、`.vibe-coding/loading.md`、本地 skills 与扩展、adapter、bootstrap、memory、history 和项目文档。skill 镜像、根指令文件等是生成投影，应修改其源文件后再用项目工具重生。
 
-`templates/` 只供首次脚手架生成。后续 `prepare`、skill 同步和 Kit 升级不会将模板复制到项目中；初始化后生成的配置与 adapter 由项目维护。
+基础脚手架模板用于首次生成；后续 `prepare`、skill 同步和 Kit 子模块升级不会自动覆盖项目文件。Delivery 显式升级可提出受管理模板更新和冲突；初始化后生成的配置与 adapter 由项目维护。
 
 Kit 要求 Node.js 26.x 和 Git。Windows worktree 检查使用系统 PowerShell 5.1 及原生进程/文件句柄能力；Kit 不引入 npm 运行时依赖。被系统策略阻止时相关操作会失败关闭。Windows 清理也会拒绝 junction / symlink；若信号排空失败，Kit 会保留恢复锁，确认 Kit 管理的 Git 操作已全部停止前不要移除该锁。
 
@@ -309,3 +309,7 @@ The optional policy uses quality for development and defaults to affected dynami
 ### 按规模选择环境
 
 `--onboarding scale` 选择三环境和生产多可用区规划，规范化为 standard 加 `scale: true`；测试默认关闭，拓扑必需。先阅读 [三档引导与迁移](tutorial/delivery/onboarding.md#从-rapid-到-standard-再到-scale) 和 [Estate 指南](tutorial/delivery/estate/README.md)，审阅成本和项目接线。
+
+### 技能包
+
+`--skill-bundles core,frontend,backend,mobile,testing,cloud,scale` 可按需选择，也可指定 `all`；首次 rapid 安装默认 `core`。保留既有项目选择与显式排除，详见[技能包指南](tutorial/skill-bundles.md)。

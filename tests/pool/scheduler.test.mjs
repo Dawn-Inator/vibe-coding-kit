@@ -439,8 +439,8 @@ test('onboarding starters use the planned modules and leave assertions explicitl
     builds: [],
     buildPool: 'dedicated',
   };
-  assert.deepEqual(moduleNames(base), ['module-1', 'module-2']);
-  assert.deepEqual(moduleNames({ ...base, modules: [] }), ['module-1', 'module-2']);
+  assert.deepEqual(moduleNames(base), ['app']);
+  assert.deepEqual(moduleNames({ ...base, modules: [] }), ['app']);
   assert.deepEqual(moduleNames({ ...base, testing: 'off', machines: 0, modules: [] }), ['app']);
   const machines = machinePlan(base),
     files = testingFiles(base, machines);

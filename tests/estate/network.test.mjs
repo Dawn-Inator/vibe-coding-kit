@@ -26,8 +26,8 @@ test('scale topology preserves runner fixture edges in every testing mode', () =
     const files = generated(mode);
     const model = files['network/topology.json'];
     assert.deepEqual(validate(model), [], mode);
-    assert.deepEqual(files['network/fleet.json'], model);
-    assert.deepEqual(files['network/aliyun.json'], model);
+    assert.equal(files['network/fleet.json'], undefined);
+    assert.equal(files['network/aliyun.json'], undefined);
     const runners = model.nodes.filter((n) => n.role === 'runner');
     const fixtures = model.nodes.filter((n) => ['fixture-db', 'fixture-cache'].includes(n.id));
     if (mode === 'off') {

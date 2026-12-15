@@ -1,4 +1,5 @@
 import { moduleNames } from './machines.mjs';
+import { stagesFor } from '../profiles.mjs';
 
 // These are deliberately failing starting points, not acceptance evidence.
 export function testingFiles(config, machines) {
@@ -16,18 +17,18 @@ export function testingFiles(config, machines) {
     project: 'project',
     modules: definitions.map(({ id, root, script }) => ({
       id,
-      inputs: [root],
+      inputs: [root, ...(config.moduleInputs?.[id] ? [config.moduleInputs[id]] : [])],
       tasks: [{ id: 'unit', command: ['node', script], requires: ['node'], timeoutMs: 30000, report: 'counts' }],
     })),
   };
-  if (config.profile === 'rapid') return files;
+  if (config.profile === 'rapid' || config.acceptance === 'feedback') return files;
   const integrations = ['contract', 'e2e'].map((id) => {
     const script = `engineering/testing/integration/${id}.mjs`;
     files[script] =
       `// Starter ${id} integration. Replace with real assertions.\nconsole.error(${JSON.stringify(`Implement the ${id} integration test before a formal release.`)});\nprocess.exitCode = 1;\n`;
     return { id, script };
   });
-  files['engineering/testing/registry/suites.json'] = {
+  if (config.acceptance !== 'integration') files['engineering/testing/registry/suites.json'] = {
     version: 1,
     project: 'project',
     scanRoots: ['engineering/testing/modules', 'engineering/testing/integration'],
@@ -44,8 +45,7 @@ export function testingFiles(config, machines) {
       files: [script],
     })),
   };
-  const environments =
-    config.profile === 'single' ? ['prod'] : config.profile === 'dual' ? ['dev', 'prod'] : ['dev', 'stg', 'prod'];
+  const environments = stagesFor(config.profile);
   files['.vibe-coding/delivery/release.json'] = {
     version: 1,
     project: 'project',

@@ -3,7 +3,10 @@
   "title": "Branch routing and target environments",
   "type": "object",
   "additionalProperties": false,
-  "required": ["version", "branches"],
+  "required": [
+    "version",
+    "branches"
+  ],
   "properties": {
     "version": {
       "const": 1
@@ -21,19 +24,49 @@
       "items": {
         "$ref": "#/$defs/route"
       }
+    },
+    "acceptance": {
+      "enum": [
+        "feedback",
+        "integration",
+        "release"
+      ]
     }
   },
   "allOf": [
     {
-      "if": { "required": ["profile"], "properties": { "profile": { "const": "rapid" } } },
-      "then": { "properties": { "branches": {
-        "minItems": 2,
-        "maxItems": 2,
-        "items": { "enum": [
-          { "pattern": "dev", "environment": "dev", "gate": "rapid-dev" },
-          { "pattern": "main", "environment": "prod", "gate": "rapid-prod" }
-        ] }
-      } } }
+      "if": {
+        "required": [
+          "profile"
+        ],
+        "properties": {
+          "profile": {
+            "const": "rapid"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "branches": {
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "enum": [
+                {
+                  "pattern": "dev",
+                  "environment": "dev",
+                  "gate": "rapid-dev"
+                },
+                {
+                  "pattern": "main",
+                  "environment": "prod",
+                  "gate": "rapid-prod"
+                }
+              ]
+            }
+          }
+        }
+      }
     }
   ],
   "$defs": {
@@ -44,7 +77,11 @@
     "route": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["pattern", "environment", "gate"],
+      "required": [
+        "pattern",
+        "environment",
+        "gate"
+      ],
       "properties": {
         "pattern": {
           "type": "string",

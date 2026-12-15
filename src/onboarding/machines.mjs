@@ -1,15 +1,7 @@
 const ID = /^[a-z][a-z0-9-]{0,62}$/;
 
 export function moduleNames(config) {
-  const count = (config.testing === 'local' || config.testing === 'hybrid' ? 1 : 0) + (config.machines || 0);
-  const defaults =
-    config.testing !== 'off' && config.pool !== 'shared' && count > 1
-      ? Array.from({ length: count }, (_, i) => `module-${i + 1}`)
-      : ['app'];
-  const names =
-    config.modules === undefined || (Array.isArray(config.modules) && config.modules.length === 0)
-      ? defaults
-      : config.modules;
+  const names = config.modules === undefined || (Array.isArray(config.modules) && config.modules.length === 0) ? ['app'] : config.modules;
   if (
     !Array.isArray(names) ||
     !names.length ||
@@ -29,7 +21,7 @@ export function machinePlan(config) {
     profile: ['rapid', 'standard', 'dual', 'single', 'custom'],
     testing: ['off', 'local', 'remote', 'hybrid'],
     source: ['existing', 'new'],
-    pool: ['shared', 'dedicated', 'mixed'],
+    pool: ['shared', 'dedicated', 'mixed', 'exclusive'],
     buildPool: ['dedicated', 'shared'],
   })) {
     if (!values.includes(config[key])) throw new Error(`Invalid ${key}`);
@@ -47,6 +39,7 @@ export function machinePlan(config) {
     new Set(config.builds).size !== config.builds.length
   )
     throw new Error('Invalid builds');
+  if (config.pool === 'exclusive' && config.slots !== 1) throw new Error('Exclusive pool requires one slot per host');
   const hasLocal = config.testing === 'local' || config.testing === 'hybrid';
   const hasRemote = config.testing === 'remote' || config.testing === 'hybrid';
   const provider = hasRemote ? (config.provider ?? 'aliyun') : null;
@@ -78,7 +71,7 @@ export function machinePlan(config) {
     const ordinal = index - (hasLocal ? 1 : 0) + 1;
     const hostId = isLocal ? 'planned-local' : `planned-remote-${ordinal}`;
     const bindings =
-      config.pool === 'shared'
+      ['shared', 'exclusive'].includes(config.pool)
         ? ['*']
         : config.pool === 'dedicated'
           ? [modules[index % modules.length]]

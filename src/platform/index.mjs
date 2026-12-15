@@ -1,3 +1,4 @@
+import { stagesFor, profileIds } from '../profiles.mjs';
 import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -7,13 +8,7 @@ import { groups, expandSelection, revisionModules } from './catalog.mjs';
 const require = createRequire(import.meta.url);
 const kitRoot = fileURLToPath(new URL('../../', import.meta.url));
 const names = Object.values(groups).flat();
-const profiles = {
-  rapid: ['dev', 'prod'],
-  single: ['prod'],
-  dual: ['dev', 'prod'],
-  standard: ['dev', 'stg', 'prod'],
-  custom: ['dev', 'stg', 'prod'],
-};
+
 const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const identifier = (v) => typeof v === 'string' && /^[a-z][a-z0-9-]{0,62}$/.test(v);
 const secret =
@@ -60,10 +55,10 @@ function read(root, relative) {
   return JSON.parse(readFileSync(current, 'utf8'));
 }
 export function makeConfig(modules, profile, machines) {
-  if (!Object.hasOwn(profiles, profile)) throw new Error('Unknown profile');
+  if (!profileIds.includes(profile)) throw new Error('Unknown profile');
   const selected = expandSelection(modules);
   if (!selected.length) throw new Error('Select at least one module');
-  const stages = [...profiles[profile]];
+  const stages = stagesFor(profile);
   const ctx = {
     project: 'project',
     profile,
@@ -92,7 +87,7 @@ export function validate(config) {
     errors.push('unknown config property');
   if (config.version !== 1) errors.push('version must be 1');
   if (!identifier(config.project)) errors.push('project must be a safe identifier');
-  if (!Object.hasOwn(profiles, config.profile)) errors.push('unknown profile');
+  if (!profileIds.includes(config.profile)) errors.push('unknown profile');
   if (
     !Array.isArray(config.stages) ||
     !config.stages.length ||
@@ -101,9 +96,9 @@ export function validate(config) {
   )
     errors.push('invalid stages');
   if (
-    Object.hasOwn(profiles, config.profile) &&
+    profileIds.includes(config.profile) &&
     Array.isArray(config.stages) &&
-    config.stages.some((stage) => !profiles[config.profile].includes(stage))
+    config.stages.some((stage) => !stagesFor(config.profile).includes(stage))
   )
     errors.push('stages must be allowed by profile');
   if (

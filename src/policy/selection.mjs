@@ -34,6 +34,11 @@ export async function selectPolicy(options, previous) {
   } finally {
     prompt?.close();
   }
+  let acceptance = options.acceptance ?? previous?.acceptance;
+  if (selection.branchMode === 'rapid' && acceptance !== undefined && acceptance !== 'feedback') throw new Error('Rapid permits feedback acceptance only');
+  if ((selection.branchMode === 'rapid' && acceptance === 'feedback') || (selection.branchMode !== 'rapid' && acceptance === 'release')) acceptance = undefined;
+  if (acceptance !== undefined && !['feedback','integration','release'].includes(acceptance)) throw new Error('Invalid acceptance');
+  if (acceptance !== undefined) selection.acceptance = acceptance;
   const branches = template('branch-policy');
   const tests = template('test-policy');
   const gates = template('gates');
@@ -65,6 +70,21 @@ export async function selectPolicy(options, previous) {
     gates.gates.feedback.scope = 'affected';
     gates.gates.landing.scope = 'affected';
     gates.gates.develop.scope = 'all';
+  }
+  if (acceptance !== undefined) {
+    branches.acceptance = acceptance;
+    for (const row of branches.branches) {
+      const gate = gates.gates[row.gate];
+      if (acceptance !== 'release') {
+        const wasRelease = gate.release;
+        gate.release = false;
+        gate.architecture = false;
+        if (row.environment !== 'dev') gate.scope = 'all';
+        if (acceptance === 'integration' && wasRelease) gate.integrations = true;
+      } else if (row.environment !== 'dev') {
+        gate.scope = 'all'; gate.release = true; gate.architecture = true;
+      }
+    }
   }
   // Custom profiles seed editable examples. Acknowledgement in the corresponding file is mandatory.
   if (branchMode === 'custom') branches.configured = false;

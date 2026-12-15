@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 
 // A deliberately conservative, host-local mutex. Never infer that a lease is
 // stale from a PID or clock: process death leaves it for an administrator.
-export function acquireHostLease(directory) {
+export function validateHostDirectory(directory) {
   if (
     typeof directory !== 'string' ||
     !directory ||
@@ -36,6 +36,9 @@ export function acquireHostLease(directory) {
       throw new Error('Host lock parent is writable by untrusted users');
   }
   if (!parts.length) throw new Error('Filesystem root cannot be the host lock directory');
+}
+export function acquireHostLease(directory) {
+  validateHostDirectory(directory);
   const lock = join(directory, 'kit-delivery-host.lock');
   try {
     mkdirSync(lock, { mode: 0o700 });

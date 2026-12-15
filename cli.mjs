@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { selectBundles, parseBundles } from './src/skills/bundles.mjs';
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
@@ -136,10 +137,11 @@ async function install(root, options) {
     throw new Error('The managed Dock setup options are retired and no longer supported.');
   }
   validateOnboarding(options);
-  const allowed = new Set(['command', 'positional', 'skill', 'optional', 'projectRoot', 'url', 'ref', 'identityName', 'identityEmail', 'mirrorPolicy', 'check', 'secrets', 'onboarding']);
+  const allowed = new Set(['command', 'positional', 'skill', 'optional', 'projectRoot', 'url', 'ref', 'identityName', 'identityEmail', 'mirrorPolicy', 'check', 'secrets', 'onboarding', 'skillBundles']);
   const unsupported = Object.keys(options).filter((key) => !allowed.has(key));
   if (unsupported.length) throw new Error(`Unsupported install option(s): ${unsupported.map((key) => `--${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`).join(', ')}`);
   if (options.positional.length) throw new Error(`Unexpected install argument(s): ${options.positional.join(' ')}`);
+  parseBundles(options.skillBundles);
   const optionalOverrides = parseOptionalOverrides(options.optional);
   const url = options.url || DEFAULT_URL;
   const mirrorPolicy = options.mirrorPolicy || 'local';
@@ -167,6 +169,7 @@ async function install(root, options) {
         throw new Error(`Project is pinned to ${ready.commit}, while --ref '${options.ref}' resolves locally to ${requestedCommit}; install does not upgrade registered kits. Use the project's explicit kit update workflow to change the pin.`);
       }
     }
+    if (options.skillBundles !== undefined) console.log('Existing skill selections and snapshots are preserved; --skill-bundles does not change an initialized project.');
     if (options.onboarding && options.onboarding !== 'skip' && !supportsOnboarding(resolve(rootReal, KIT_PATH))) throw new Error('The pinned Kit revision does not support delivery onboarding; update the Kit pin before opting in.');
     if (options.check) {
       if (options.onboarding && options.onboarding !== 'skip') await onboarding(rootReal, options.onboarding, { check: true });
@@ -262,6 +265,7 @@ async function install(root, options) {
   if (!existsSync(targetCli)) throw new Error(`Kit submodule is registered at ${KIT_PATH}${resolvedRef ? ` (${resolvedRef})` : ''}, but that revision has no cli.mjs to run init. Registration remains; inspect the pin and use a supported kit revision.`);
   const help = spawnSync(process.execPath, [targetCli, 'help'], { cwd: rootReal, encoding: 'utf8' });
   if (help.error || help.status !== 0 || !help.stdout.includes('--identity-name')) throw new Error(`Selected kit revision does not support the required init options; kit registration remains. Choose a compatible revision before configuring project configuration.`);
+  if (options.skillBundles !== undefined && !help.stdout.includes('--skill-bundles')) throw new Error('Selected Kit revision does not support --skill-bundles; choose a compatible pin before initialization');
   if (options.onboarding && options.onboarding !== 'skip' && !supportsOnboarding(resolve(rootReal, KIT_PATH))) throw new Error('Selected Kit revision does not support delivery onboarding. Registration remains; choose a compatible pin before initialization.');
   if (secrets?.method === 'github') {
     try { createSecretRepository(rootReal, secrets); } catch (error) {
@@ -271,6 +275,7 @@ async function install(root, options) {
   }
   const initArgs = ['init', '--project-root', rootReal, '--url', url, '--identity-name', options.identityName, '--identity-email', options.identityEmail, '--mirror-policy', mirrorPolicy];
   if (options.onboarding !== undefined && supportsOnboarding(resolve(rootReal, KIT_PATH))) initArgs.push('--onboarding', options.onboarding);
+  if (options.skillBundles !== undefined) initArgs.push('--skill-bundles', options.skillBundles);
   if (secrets?.method) initArgs.push('--secrets', secrets.method);
   if (secrets?.method === 'github') initArgs.push('--secrets-repository', secrets.repository, '--secrets-local-path', secrets.localPath);
   for (const skill of options.skill) initArgs.push('--skill', skill);
@@ -645,8 +650,9 @@ function plannedInitFiles(root, options) {
   else if (options.secrets) throw new Error('init requires a valid secrets method and GitHub repository details');
   const mirrorPolicy = options.mirrorPolicy || 'local';
   if (!['local', 'tracked'].includes(mirrorPolicy)) throw new Error('--mirror-policy must be local or tracked');
-  configTemplate.skills = { ...configTemplate.skills, mirrorPolicy, skills: {} };
-  const selected = new Map();
+  configTemplate.skills = { ...configTemplate.skills, ...(freshProject ? {} : existingConfig.skills), mirrorPolicy: options.mirrorPolicy || existingConfig.skills?.mirrorPolicy || mirrorPolicy, skills: {} };
+  const selected = new Map(Object.entries(freshProject ? {} : (existingConfig.skills?.skills || {})));
+  const explicitSkills = new Set();
   const snapshots = new Map();
   const optionalSkills = [];
   {
@@ -675,7 +681,8 @@ function plannedInitFiles(root, options) {
       const match = /^([a-z0-9]+(?:-[a-z0-9]+)*):?(?:=)?(adopt|extend|replace|local|exclude)?(?::(.+))?$/.exec(specification);
       if (!match) throw new Error(`Invalid --skill '${specification}'; use name=adopt, name=extend, name=replace:rationale, or name=exclude:rationale`);
       const [, name, mode = 'adopt', rationale] = match;
-      if (selected.has(name)) throw new Error(`Skill ${name} was selected more than once`);
+      if (explicitSkills.has(name)) throw new Error(`Skill ${name} was selected more than once`);
+      explicitSkills.add(name);
       if (optionalNames.has(name) && !optionalSourceRoots.has(name) && mode !== 'exclude') {
         throw new Error(`Optional skill ${name} belongs to the disabled ${optionalGroups.get(name)} category; enable it with --optional ${optionalGroups.get(name)}=on before selecting this mode`);
       }
@@ -693,13 +700,14 @@ function plannedInitFiles(root, options) {
     if (optionalName) {
       const otherName = method === 'github' ? 'vault-secret-access' : 'secret-repository-access';
       if (localNames.includes(otherName) || selected.has(otherName)) throw new Error(`Conflicting secret access skill ${otherName}; preserve it and resolve the project authority before installing`);
-      if (selected.has(optionalName)) throw new Error(`Secret access skill ${optionalName} is selected automatically; do not pass --skill for it`);
-      selected.set(optionalName, { mode: 'local' });
-      optionalSkills.push(optionalName);
+      if (explicitSkills.has(optionalName)) throw new Error(`Secret access skill ${optionalName} is selected automatically; do not pass --skill for it`);
+      if (!selected.has(optionalName)) { selected.set(optionalName, { mode: 'local' }); optionalSkills.push(optionalName); }
     }
+    const bundled = selectBundles(options.skillBundles, {kitRoot:REPO_ROOT, onboarding:options.onboarding, fresh:freshProject});
     for (const name of commonNames) {
       if (selected.has(name)) continue;
-      if (localNames.includes(name) && !existsSync(configPath)) continue;
+      if (!bundled.has(name) && !localNames.includes(name)) { selected.set(name, {mode:'exclude', rationale:'Not selected by skill bundles.'}); continue; }
+      if (localNames.includes(name) && !existsSync(configPath)) { selected.set(name, {mode:'replace', rationale:'Preserve existing project-owned skill.', replaces:name}); continue; }
       selected.set(name, { mode: 'replace', rationale: 'Project-owned snapshot initialized from the kit.', replaces: name });
       if (!existsSync(configPath)) snapshots.set(name, commonSkills);
     }
@@ -841,6 +849,8 @@ function requireReaddirSync(path) {
 async function init(root, options) {
   validateOnboarding(options);
   const firstInit = !existsSync(resolve(root, '.vibe-coding/project.config.json'));
+  if (!firstInit && options.skillBundles !== undefined) console.log('Existing skill selections and snapshots are preserved; --skill-bundles does not change an initialized project.');
+  selectBundles(options.skillBundles, {kitRoot:REPO_ROOT, onboarding:options.onboarding, fresh:firstInit});
   if (options.onboarding && options.onboarding !== 'skip' && !supportsOnboarding(resolve(root, KIT_PATH))) throw new Error('The pinned Kit revision does not support delivery onboarding; update the Kit pin before opting in.');
   if (options.managedDockOptIn !== undefined || options.installMediated !== undefined) {
     throw new Error('The managed Dock setup options are retired and no longer supported.');
@@ -900,11 +910,11 @@ async function main() {
       if (!action) throw new Error('Usage: cli.mjs delivery <init|upgrade|doctor|disable|component> [action] [options]');
       if (['init', 'upgrade', 'doctor', 'disable', 'setup'].includes(action) && options.positional.length !== 1) throw new Error(`Unexpected delivery arguments: ${options.positional.slice(1).join(' ')}`);
       if (action === 'setup') {
-        const allowed = new Set(['command', 'positional', 'skill', 'optional', 'projectRoot', 'profile', 'testing', 'modules', 'machines', 'provider', 'source', 'pool', 'slots', 'github', 'autoStop', 'builds', 'buildPool', 'trigger', 'testMode', 'topology', 'ops', 'platform', 'confirm', 'check']);
+        const allowed = new Set(['command', 'positional', 'skill', 'optional', 'projectRoot', 'profile', 'testing', 'modules', 'machines', 'provider', 'source', 'pool', 'slots', 'github', 'autoStop', 'builds', 'buildPool', 'trigger', 'testMode', 'topology', 'ops', 'platform', 'moduleInputs', 'acceptance', 'confirm', 'check']);
         if (Object.keys(options).some(key => !allowed.has(key)) || options.skill.length || options.optional.length) throw new Error('Usage: cli.mjs delivery setup [--profile rapid|standard|scale|single|dual|custom] [--testing off|local|remote|hybrid] [--provider aliyun|custom] [--ops all|none|<list>] [--platform all|none|<list>] [--check]');
       }
       const { run } = await import('./src/delivery/index.mjs');
-      const setupKeys = ['profile', 'testing', 'modules', 'machines', 'provider', 'source', 'pool', 'slots', 'github', 'autoStop', 'builds', 'buildPool', 'trigger', 'testMode', 'topology', 'ops', 'platform', 'confirm', 'check'];
+      const setupKeys = ['profile', 'testing', 'modules', 'machines', 'provider', 'source', 'pool', 'slots', 'github', 'autoStop', 'builds', 'buildPool', 'trigger', 'testMode', 'topology', 'ops', 'platform', 'moduleInputs', 'acceptance', 'confirm', 'check'];
       const forwarded = action === 'setup' ? Object.fromEntries(setupKeys.filter(key => options[key] !== undefined).map(key => [key, options[key]])) : options;
       const result = await run(root, action, forwarded);
       if (action === 'setup') printSetupResult(result, { check: options.check });
@@ -1033,7 +1043,7 @@ async function main() {
       return;
     }
     case 'help':
-      console.log(`Usage: vibe-coding-kit install --project-root <path> --identity-name <name> --identity-email <email> [--url <git-url>] [--ref <tag-or-commit>] [--skill <selection>] [--optional <group>=on|off] [--mirror-policy local|tracked] [--secrets github|vault] [--onboarding rapid|standard|scale|single|dual|custom|skip] [--check]\n       node cli.mjs <init|check|prepare|inspect|secrets|skills|optional configure|worktree|backend-check|hygiene|reuse-catalog|delivery> --project-root <path> [options]\nOptional delivery setup: node cli.mjs delivery setup [--profile rapid|standard|scale|single|dual|custom] [--testing off|local|remote|hybrid] [--provider aliyun|custom] [--ops all|none|<list>] [--platform all|none|<list>] [--check].\nEstate: node cli.mjs delivery estate plan|check|render|verify [--config <path>] [--input <path>].\nPlatform: node cli.mjs delivery platform validate|plan|demo [--stage dev]; node cli.mjs delivery platform check --stage dev --input <path> [--revision <SHA>]. publishing、supply-chain、contracts、migrations、debt 的 check 必须提供 revision。\nOptional groups: ${OPTIONAL_GROUPS.join(', ')}. Backend: --config <project-relative JSON path>`);
+      console.log(`Usage: vibe-coding-kit install --project-root <path> --identity-name <name> --identity-email <email> [--url <git-url>] [--ref <tag-or-commit>] [--skill <selection>] [--skill-bundles core,frontend,backend,mobile,testing,cloud,scale|all] [--optional <group>=on|off] [--mirror-policy local|tracked] [--secrets github|vault] [--onboarding rapid|standard|scale|single|dual|custom|skip] [--check]\n       node cli.mjs <init|check|prepare|inspect|secrets|skills|optional configure|worktree|backend-check|hygiene|reuse-catalog|delivery> --project-root <path> [options]\nOptional delivery setup: node cli.mjs delivery setup [--profile rapid|standard|scale|single|dual|custom] [--testing off|local|remote|hybrid] [--provider aliyun|custom] [--ops all|none|<list>] [--platform all|none|<list>] [--module-inputs <path>] [--acceptance feedback|integration|release] [--pool exclusive] [--check].\nTest: delivery test [--executor local|coordinator|github] [--execute yes]. Rollback: delivery rollback [--check] [--confirm yes].\nEstate: node cli.mjs delivery estate plan|check|render|verify [--config <path>] [--input <path>].\nPlatform: node cli.mjs delivery platform validate|plan|demo [--stage dev]; node cli.mjs delivery platform check --stage dev --input <path> [--revision <SHA>]. publishing、supply-chain、contracts、migrations、debt 的 check 必须提供 revision。\nOptional groups: ${OPTIONAL_GROUPS.join(', ')}. Backend: --config <project-relative JSON path>`);
       return;
     default: throw new Error(`Unknown command: ${options.command}`);
   }

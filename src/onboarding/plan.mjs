@@ -7,20 +7,7 @@ import { makeConfig } from '../ops/index.mjs';
 import { createEstate } from '../estate/model.mjs';
 import { makeConfig as makePlatformConfig } from '../platform/index.mjs';
 
-const branches = {
-  rapid: ['dev → dev: 可选变更反馈', 'main → prod: 可选变更反馈'],
-  single: ['main → prod: 正式发布'],
-  dual: ['develop → dev: 开发反馈', 'main → prod: 正式发布'],
-  standard: [
-    'feature/* → dev: 开发反馈',
-    '*/develop → dev: 个人集成反馈',
-    'develop → dev: 开发反馈',
-    'gate/staging → stg: 候选验证',
-    'staging → stg: 正式发布',
-    'main → prod: 正式发布',
-  ],
-  custom: ['请配置并审核自己的分支、环境和阶段映射。'],
-};
+import { branchLines } from '../profiles.mjs';
 
 // This is a plan for project-owned configuration. It never contacts a provider or starts jobs.
 export function setupPlan(raw) {
@@ -32,7 +19,9 @@ export function setupPlan(raw) {
   if (config.testing !== 'off') {
     components.push('quality', 'pool', 'policy');
     if (config.testing === 'remote' || config.testing === 'hybrid') components.push('coordinator');
-    if (config.profile !== 'rapid') components.push('architecture', 'release');
+    const acceptance = config.acceptance ?? (config.profile === 'rapid' ? 'feedback' : 'release');
+    if (acceptance === 'integration' || acceptance === 'release') components.push('release');
+    if (acceptance === 'release') components.push('architecture');
   }
   if (config.builds.length) components.push('build');
   if (config.topology) components.push('topology', 'estate');
@@ -53,8 +42,7 @@ export function setupPlan(raw) {
     files['.vibe-coding/delivery/platform.json'] = makePlatformConfig(config.platform, config.profile, machines);
   if (config.topology) {
     files['.vibe-coding/delivery/estate.json'] = createEstate(config, machines);
-    for (const [path, value] of Object.entries(networkFiles(config, machines)))
-      files['.vibe-coding/delivery/' + path] = value;
+    files['.vibe-coding/delivery/network/topology.json'] = networkFiles(config, machines)['network/topology.json'];
   }
   if (config.builds.length) {
     for (const [path, value] of Object.entries(buildFiles(config, machines)))
@@ -67,7 +55,7 @@ export function setupPlan(raw) {
     '',
     '## 分支与触发方式',
     'dev 是日常开发环境，stg 是预发布验证环境，prod 是正式环境；main 是正式发布分支。分支映射是计划，不会创建或切换分支。',
-    ...branches[config.profile].map((row) => `- ${row}`),
+    ...branchLines(config.profile).map((row) => `- ${row}`),
     `- 触发方式：${config.testing === 'off' ? '测试关闭，不启用测试触发器' : config.trigger}`,
     '- 分支映射保存在 `.vibe-coding/delivery/branch-policy.json`；本指南与已保存选择位于 `.vibe-coding/delivery/`。',
     '',

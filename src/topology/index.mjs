@@ -183,7 +183,13 @@ export async function run(root, action, options = {}) {
   try {
     if (!['check', 'plan', 'render', 'policy', 'diff'].includes(action))
       return { ok: false, error: `Unknown topology action: ${action}` };
-    const desired = readProjectJson(root, options.config || '.vibe-coding/delivery/network/topology.json');
+    const configPath = options.config || '.vibe-coding/delivery/network/topology.json';
+    let desired;
+    try { desired = readProjectJson(root, configPath); }
+    catch (error) {
+      if (error.code !== 'ENOENT' || !['.vibe-coding/delivery/network/fleet.json', '.vibe-coding/delivery/network/aliyun.json'].includes(configPath)) throw error;
+      desired = readProjectJson(root, '.vibe-coding/delivery/network/topology.json');
+    }
     const errors = validate(desired);
     if (errors.length) return { ok: false, errors };
     if (action === 'check')

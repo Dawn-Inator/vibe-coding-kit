@@ -25,6 +25,10 @@ function fixture(root) {
   model.monitoring = true;
   return model;
 }
+function seedLegacy(root, name) {
+  const base = join(root, '.vibe-coding/delivery/network');
+  writeFileSync(join(base, `${name}.json`), readFileSync(join(base, 'topology.json')));
+}
 test('offline model without installation', () => {
   const root = dir();
   try {
@@ -41,6 +45,7 @@ test('installed choices and network drift', () => {
     model.tier = 'rapid';
     assert.ok(checkConsistency(root, model).some((x) => x.includes('tier')));
     model.tier = 'standard';
+    seedLegacy(root, 'fleet');
     const path = join(root, '.vibe-coding/delivery/network/fleet.json');
     const data = JSON.parse(readFileSync(path));
     data.nodes = data.nodes.filter((x) => x.id !== 'dev-service');
@@ -55,7 +60,6 @@ test('missing fixtures and symlinks fail closed', () => {
   try {
     const model = fixture(root);
     const path = join(root, '.vibe-coding/delivery/network/fleet.json');
-    rmSync(path);
     symlinkSync('/tmp/nonexistent', path);
     assert.ok(checkConsistency(root, model).some((x) => x.includes('symlink')));
   } finally {
@@ -80,7 +84,7 @@ test('real delivery setup: hybrid builders and monitoring', async (t) => {
   const base = join(root, '.vibe-coding/delivery');
   const model = JSON.parse(readFileSync(join(base, 'estate.json'), 'utf8'));
   assert.deepEqual(checkConsistency(root, model), []);
-  for (const name of ['topology', 'aliyun', 'fleet']) {
+  for (const name of ['topology']) {
     const path = join(base, 'network', `${name}.json`),
       net = JSON.parse(readFileSync(path, 'utf8'));
     net.edges = net.edges.filter((e) => !(e.to === 'fixture-db' && e.from.startsWith('configured-runner-')));
@@ -107,6 +111,7 @@ test('network placeholder inherits customized project; explicit project must mat
     const model = fixture(root);
     model.project = 'my-project';
     assert.deepEqual(checkConsistency(root, model), []);
+    seedLegacy(root, 'fleet');
     const p = join(root, '.vibe-coding/delivery/network/fleet.json');
     const n = JSON.parse(readFileSync(p));
     n.project = 'other-project';
@@ -121,6 +126,7 @@ test('checks security fields and actual monitoring module', () => {
   try {
     const model = fixture(root),
       base = join(root, '.vibe-coding/delivery');
+    seedLegacy(root, 'fleet');
     const p = join(base, 'network/fleet.json');
     const n = JSON.parse(readFileSync(p));
     n.nodes[0].owner = 'different-owner';
@@ -145,10 +151,39 @@ test('install onboarding mismatch and non-regular files are rejected', () => {
     writeFileSync(join(base, 'install.json'), JSON.stringify({ onboarding: config }));
     assert.ok(checkConsistency(root, model).some((x) => x.includes('onboarding differs')));
     const p = join(base, 'network/fleet.json');
-    rmSync(p);
     mkdirSync(p);
     assert.ok(checkConsistency(root, model).some((x) => x.includes('not a regular file')));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('legacy aliases are optional but each existing alias is checked', () => {
+  const root = dir();
+  try {
+    const model = fixture(root);
+    assert.deepEqual(checkConsistency(root, model), []);
+    for (const name of ['fleet', 'aliyun']) {
+      seedLegacy(root, name);
+      const file = join(root, `.vibe-coding/delivery/network/${name}.json`);
+      const data = JSON.parse(readFileSync(file)); data.project = 'other-project'; writeFileSync(file, JSON.stringify(data));
+      assert.ok(checkConsistency(root, model).some((e) => e.includes(`${name}: project differs`)));
+      rmSync(file);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('custom host identity is accepted when machine, pool and topology agree', () => {
+  const root = dir();
+  try {
+    const model = fixture(root), base = join(root, '.vibe-coding/delivery');
+    const machinePath = join(base, 'machine-plan.json'), poolPath = join(base, 'pool.json'), topologyPath = join(base, 'network/topology.json');
+    const machine = JSON.parse(readFileSync(machinePath)), pool = JSON.parse(readFileSync(poolPath)), topology = JSON.parse(readFileSync(topologyPath));
+    for (const hosts of [machine.hosts, machine.pool.hosts, pool.hosts]) { hosts[0].id = 'custom-runner'; hosts[0].physicalHost = 'actual-host'; }
+    const node = topology.nodes.find((n) => n.role === 'runner'); node.hostId = 'custom-runner'; node.physicalHost = 'actual-host';
+    writeFileSync(machinePath, JSON.stringify(machine)); writeFileSync(poolPath, JSON.stringify(pool)); writeFileSync(topologyPath, JSON.stringify(topology));
+    assert.deepEqual(checkConsistency(root, model), []);
+    node.slots++; writeFileSync(topologyPath, JSON.stringify(topology));
+    assert.ok(checkConsistency(root, model).some((e) => e.includes('slots or modules')));
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setupPlan } from '../../src/onboarding/plan.mjs';
+import { run } from '../../src/topology/index.mjs';
+import { stagesFor, branchLines } from '../../src/profiles.mjs';
+
+test('profiles return detached stage and branch lists', () => {
+  assert.deepEqual(stagesFor('scale'), stagesFor('standard'));
+  assert.deepEqual(branchLines('scale'), branchLines('standard'));
+  const stages = stagesFor('dual');
+  stages.push('stg');
+  assert.deepEqual(stagesFor('dual'), ['dev', 'prod']);
+});
+
+test('new setup uses one topology, missing legacy views resolve virtually', async () => {
+  const plan = setupPlan({ profile: 'standard', testing: 'off', topology: true });
+  const files = plan.files,
+    prefix = '.vibe-coding/delivery/network/';
+  assert.ok(files[prefix + 'topology.json']);
+  assert.equal(files[prefix + 'fleet.json'], undefined);
+  assert.equal(files[prefix + 'aliyun.json'], undefined);
+  const root = mkdtempSync(join(tmpdir(), 'qt-topology-'));
+  try {
+    mkdirSync(join(root, prefix), { recursive: true });
+    writeFileSync(join(root, prefix, 'topology.json'), JSON.stringify(files[prefix + 'topology.json']));
+    assert.equal((await run(root, 'check', { config: prefix + 'fleet.json' })).ok, true);
+    writeFileSync(join(root, prefix, 'fleet.json'), '{}');
+    assert.equal((await run(root, 'check', { config: prefix + 'fleet.json' })).ok, false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('exclusive pool generated for onboarding and runner is accepted by schema enums', () => {
+  const plan = setupPlan({ profile: 'standard', testing: 'local', topology: true, pool: 'exclusive', slots: 1 });
+  const topology = plan.files['.vibe-coding/delivery/network/topology.json'];
+  const schema = JSON.parse(readFileSync(new URL('../../schemas/delivery-network.schema.json', import.meta.url), 'utf8'));
+  assert.equal(topology.onboarding.pool, 'exclusive');
+  assert.ok(schema.properties.onboarding.properties.pool.enum.includes(topology.onboarding.pool));
+  const runner = topology.nodes.find((node) => node.role === 'runner');
+  assert.equal(runner.pool, 'exclusive');
+  assert.ok(schema.$defs.node.properties.pool.enum.includes(runner.pool));
+});

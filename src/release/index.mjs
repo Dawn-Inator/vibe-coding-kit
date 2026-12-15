@@ -404,8 +404,8 @@ export function integrationResult(item, result, changed = false) {
     counts: valid ? { passed: raw.passed, failed: raw.failed, skipped: raw.skipped } : null,
   };
 }
-async function check(root, c, options) {
-  const before = await snapshot(root, c, options);
+export async function runIntegrations(root, c) {
+  const inputsBefore = await Promise.all(c.integrations.map(item => digestInputs(root, item.inputs)));
   const queuedAt = performance.now();
   let active = 0,
     peak = 0;
@@ -443,6 +443,13 @@ async function check(root, c, options) {
     queueMs: item.queueMs ?? Math.max(0, performance.now() - queuedAt),
     durationMs: item.durationMs ?? 0,
   }));
+  const inputsAfter = await Promise.all(c.integrations.map(item => digestInputs(root, item.inputs)));
+  for (let i = 0; i < results.length; i++) if (inputsBefore[i] !== inputsAfter[i]) results[i] = {...results[i],status:'failed',reason:'Inputs changed'};
+  return {results,peakConcurrency:peak,ok:results.every(x=>x.status==='passed')};
+}
+async function check(root, c, options) {
+  const before = await snapshot(root, c, options);
+  const {results, peakConcurrency, ok} = await runIntegrations(root, c);
   const after = await snapshot(root, await config(root), options);
   if (JSON.stringify(before) !== JSON.stringify(after))
     throw new Error('Candidate changed during integration checks');
@@ -452,8 +459,8 @@ async function check(root, c, options) {
     candidate: before,
     candidateDigest: hash(JSON.stringify(before)),
     results,
-    peakConcurrency: peak,
-    ok: results.every((x) => x.status === 'passed'),
+    peakConcurrency,
+    ok,
     createdAt: new Date().toISOString(),
   };
   const evidencePath = await writeEvidence(root, 'candidates', evidence);
@@ -590,6 +597,20 @@ export async function run(root, action, options = {}) {
     }
     if (action === 'deploy') {
       if (options.check) return { ok: true, preview: true, candidate: await snapshot(root, c, options) };
+      if (process.env.GITHUB_EVENT_NAME === 'pull_request' || process.env.GITHUB_EVENT_NAME === 'pull_request_target') throw new Error('PR events cannot deploy');
+      let install;
+      try { install = await readJson(root, '.vibe-coding/delivery/install.json'); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+      if (install) {
+        if (install.version !== 1 || !Array.isArray(install.components)) throw new Error('Invalid delivery install state');
+        if (install.components.includes('policy')) {
+          const { requireAdmission } = await import('../policy/index.mjs');
+          await requireAdmission(root, install.components, options);
+        }
+      } else {
+        try { await fs.lstat(await safe(root, '.vibe-coding/delivery/branch-policy.json')); throw new Error('Policy install state required for deploy'); }
+        catch (error) { if (error.code !== 'ENOENT') throw error; }
+      }
       if (options.approve !== 'yes') throw new Error('Deploy requires --approve yes');
       if (!c.adapters.deploy || !c.adapters.readback)
         throw new Error('Deploy and readback adapters must both be configured');

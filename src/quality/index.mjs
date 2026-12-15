@@ -702,7 +702,7 @@ export async function runQuality(root, options = {}) {
       ? cfg.modules.filter((m) => options.modules.includes(m.id))
       : cfg.modules;
   if (!modules.length) throw new Error('Unknown module');
-  if (options.pool && !['local', 'shared', 'dedicated', 'mixed'].includes(options.pool))
+  if (options.pool && !['local', 'shared', 'dedicated', 'mixed', 'exclusive'].includes(options.pool))
     throw new Error('Invalid pool');
   if (
     options.assignedHost !== undefined &&

@@ -9,7 +9,7 @@ node /path/to/kit/cli.mjs delivery quality run --revision demo-1 --project-root 
 node /path/to/kit/cli.mjs delivery quality status --project-root /path/to/project
 ```
 
-The example contains isolated orders, stock and client modules, with separate integration checks. The pool can be `shared`, `dedicated`, or `mixed`; this changes placement, not module source or acceptance rules. Receipts are stored under `.kit-delivery/receipts/`. A module can finish while another is still running; a module failure does not invalidate a different module's receipt.
+The example contains isolated orders, stock and client modules, with separate integration checks. The pool can be `shared`, `dedicated`, `mixed`, or `exclusive`; this changes placement, not module source or acceptance rules. Receipts are stored under `.kit-delivery/receipts/`. A module can finish while another is still running; a module failure does not invalidate a different module's receipt.
 
 For an offline failure exercise, create `stock/fail.flag` and `client/slow.flag` in the project before running quality. Stock fails and the client pauses for two seconds. Remove the stock flag and retry only that module, using the run ID returned by the first command:
 
