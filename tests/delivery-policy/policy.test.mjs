@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync, appendFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run } from '../../src/delivery/index.mjs';
@@ -190,6 +191,20 @@ test('actual release gate binds its decision to the candidate and policy, reject
   const candidate = output.candidate.evidencePath;
   const opts = { revision, environment: 'stg', candidate };
   await requireAdmission(root, components.split(','), opts);
+  // An identical external checkout can verify the same record, but changing its checker invalidates it.
+  const external = mkdtempSync(join(tmpdir(), 'kit-external-'));
+  t.after(() => rmSync(external, { recursive: true, force: true }));
+  for (const file of [
+    'cli.mjs',
+    'src/git-environment.mjs',
+    ...['architecture', 'delivery', 'policy', 'env-config', 'quality', 'pool', 'release'].map((x) => 'src/' + x),
+  ]) {
+    cpSync(new URL('../../' + file, import.meta.url), join(external, file), { recursive: true });
+  }
+  const other = await import(pathToFileURL(join(external, 'src/policy/index.mjs')).href);
+  await other.requireAdmission(root, components.split(','), opts);
+  appendFileSync(join(external, 'src/architecture/index.mjs'), '\n// implementation drift');
+  await assert.rejects(other.requireAdmission(root, components.split(','), opts), /stale/);
   const original = readFileSync(join(root, candidate));
   writeFileSync(join(root, candidate), '{}');
   await assert.rejects(requireAdmission(root, components.split(','), opts), /stale/);

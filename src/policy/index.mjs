@@ -21,6 +21,7 @@ export async function inspectPolicy(root, components) {
     return {
       ok: true,
       policyDigest: config.policyDigest,
+      kitDigest: config.kitDigest,
       events: config.tests.events,
       routes: config.branches.map((row) => ({
         ...row,
@@ -77,6 +78,7 @@ function plan(root, c, options, state) {
     ...rule,
     ...scope,
     policyDigest: c.policyDigest,
+    kitDigest: c.kitDigest,
     static: [{ id: 'architecture', weight: 'light' }, ...describe('static')],
     dynamic: [
       ...describe('dynamic').map((item) => ({ ...item, source: 'check' })),
@@ -162,6 +164,7 @@ async function evaluate(root, c, components, options) {
       revision: p.revision,
       environment: p.environment,
       policyDigest: p.policyDigest,
+      kitDigest: p.kitDigest,
       evidenceDigest: digest(evidence),
       candidate: evidencePath,
     };
@@ -194,6 +197,7 @@ export async function requireAdmission(root, components, options) {
       record.environment === environment &&
       ['manual', 'push'].includes(record.event) &&
       c.tests.events.includes(record.event) &&
+      record.kitDigest === c.kitDigest &&
       record.policyDigest === c.policyDigest,
     'Missing, mismatched or stale branch admission',
   );

@@ -6,6 +6,31 @@ import { config as qualityConfig, validateModule } from '../quality/index.mjs';
 import { config as releaseConfig } from '../release/index.mjs';
 
 export const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+// An external Kit checkout can move without changing the project's Git revision.
+// Bind the executing policy and its admission dependencies, independent of install path.
+const engineFiles = [
+  '../../cli.mjs',
+  './index.mjs',
+  './config.mjs',
+  './checkout.mjs',
+  '../git-environment.mjs',
+  '../architecture/index.mjs',
+  '../delivery/index.mjs',
+  '../env-config/index.mjs',
+  '../pool/index.mjs',
+  '../quality/index.mjs',
+  '../release/index.mjs',
+];
+function engineDigest() {
+  return digest(
+    engineFiles.map((file) => [
+      file,
+      createHash('sha256')
+        .update(readFileSync(new URL(file, import.meta.url)))
+        .digest('hex'),
+    ]),
+  );
+}
 export function ensure(value, message) {
   if (!value) throw new Error(message);
 }
@@ -135,7 +160,9 @@ export async function load(root, components) {
           'Missing release environment ' + row.environment,
         );
   }
+  const kitDigest = engineDigest();
   const policyDigest = digest({
+    kitDigest,
     branches,
     gates,
     tests,
@@ -143,7 +170,7 @@ export async function load(root, components) {
     release,
     registry: readFileSync(target(root, 'engineering/testing/registry/suites.json'), 'utf8'),
   });
-  return { branches, gates, tests, quality, release, checks, policyDigest };
+  return { branches, gates, tests, quality, release, checks, policyDigest, kitDigest };
 }
 
 export function resolveGate(config, branch, event, requestedEnvironment) {

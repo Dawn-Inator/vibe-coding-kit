@@ -107,7 +107,7 @@ node "$KIT/cli.mjs" delivery policy run --project-root . --execute yes --artifac
 
 ## 6. 准入、部署与冒烟
 
-阶段通过仅表示当前阶段获准，`admittedFor` 指明范围。预览和提交前检查不产生正式回执。正式手动或 push 阶段成功时，`.kit-delivery/gates/` 记录分支、环境、提交、策略摘要和候选证据摘要。启用 policy 后，经 Delivery CLI 实际执行非 dev 的 `release deploy` 还要匹配这份记录。发布仍需原有候选、部署适配器、审批和读回校验。dev 只额外核对分支与环境。`deploy --check` 是预览，不能证明获得准入。
+阶段通过仅表示当前阶段获准，`admittedFor` 指明范围。预览和提交前检查不产生正式回执。正式手动或 push 阶段成功时，`.kit-delivery/gates/` 记录分支、环境、提交、策略摘要、Kit 门禁执行代码摘要和候选证据摘要。外部 Kit 目录中的策略、架构检查、验收或发布代码发生变化时，要重新运行正式阶段。启用 policy 后，经 Delivery CLI 实际执行非 dev 的 `release deploy` 还要匹配这份记录。发布仍需原有候选、部署适配器、审批和读回校验。dev 只额外核对分支与环境。`deploy --check` 是预览，不能证明获得准入。
 
 部署完成后，可在 `test-policy.json` 的 `smoke` 中引用单独配置的动态检查 ID，再执行 `delivery policy smoke --deployment .kit-delivery/deployments/FILE.json --execute yes`。它先核对正式部署记录、候选和读回，再把读回传给接入方的探针。探针须仅有只读权限，失败不会自动重发、切流或回滚。恢复流程见[发布指南](release.md)。
 
