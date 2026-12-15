@@ -230,3 +230,32 @@ test('collection caps concurrency, preserves declaration order and isolates fail
   assert.ok(peak <= 4);
   for (const { args } of seen) assert.equal(Number(args[args.indexOf('--StartTime') + 1]), now - 99 * 60000);
 });
+
+test('ambiguous device series and conflicting latest values cannot hide a breached series', async () => {
+  const one = { ...config, rules: [config.rules[0]] };
+  const response = (points) => ({ Code: '200', Datapoints: JSON.stringify(points) });
+  const collectPoints = (points) =>
+    collect({ modules: { monitoring: one } }, { ...ctx, call: async () => response(points) });
+  const diskPoints = [
+    { timestamp: now - 100, Average: 99, instanceId: 'example-host', device: 'disk-a' },
+    { timestamp: now, Average: 2, instanceId: 'example-host', device: 'disk-b' },
+  ];
+  const mixed = await collectPoints(diskPoints);
+  assert.ok(mixed.modules.monitoring.samples[0].error);
+  assert.equal(evaluate(one, mixed.modules.monitoring, ctx).ok, false);
+  const objects = await collectPoints([
+    { timestamp: now, Average: 3, Dimensions: { instanceId: 'example-host', device: 'disk-a' } },
+    { timestamp: now, Average: 4, Dimensions: { instanceId: 'example-host', device: 'disk-b' } },
+  ]);
+  assert.ok(objects.modules.monitoring.samples[0].error);
+  const conflict = await collectPoints([
+    { timestamp: now, Average: 3, instanceId: 'example-host', device: 'disk-a' },
+    { timestamp: now, Average: 99, instanceId: 'example-host', device: 'disk-a' },
+  ]);
+  assert.ok(conflict.modules.monitoring.samples[0].error);
+  const consistent = await collectPoints([
+    { timestamp: now - 1, Average: 4, instanceId: 'example-host', device: 'disk-a' },
+    { timestamp: now, Average: 3, instanceId: 'example-host', device: 'disk-a' },
+  ]);
+  assert.equal(consistent.modules.monitoring.samples[0].value, 3);
+});

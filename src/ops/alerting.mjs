@@ -225,13 +225,12 @@ export function evaluate(config, input, ctx) {
         object(result) && typeof result.ok === 'boolean' && Array.isArray(result.findings),
         'Invalid module result',
       );
-      let actionable = 0;
+      if (result.disabled === true) continue;
       for (const finding of result.findings) {
         ensure(object(finding), 'Invalid finding');
         const findingCode = code(finding.code);
         const severity = level(finding.severity ?? (result.ok ? 'warning' : 'critical'));
         if (LEVELS[severity] < LEVELS[config.minSeverity]) continue;
-        actionable++;
         const dimensions = objects(finding);
         const key = alertKey(module, findingCode, dimensions);
         if (!active.has(key) || LEVELS[severity] > LEVELS[active.get(key).severity])
@@ -242,7 +241,7 @@ export function evaluate(config, input, ctx) {
             ...(Object.keys(dimensions).length ? { objects: dimensions } : {}),
           });
       }
-      if (!result.ok && actionable === 0)
+      if (!result.ok && result.findings.length === 0)
         active.set(`${module}:module-failed`, { module, code: 'module-failed', severity: 'critical' });
     }
     const next = {};
@@ -275,7 +274,11 @@ export function evaluate(config, input, ctx) {
     for (const [key, prior] of Object.entries(previous)) {
       if (active.has(key)) continue;
       // An absent or unsuccessful module is not evidence of recovery.
-      if (!Object.hasOwn(results, prior.module) || !results[prior.module].ok) {
+      if (
+        !Object.hasOwn(results, prior.module) ||
+        !results[prior.module].ok ||
+        results[prior.module].disabled === true
+      ) {
         next[key] = prior;
         continue;
       }

@@ -193,3 +193,42 @@ test('standalone external findings require explicit evidence and permit explicit
     false,
   );
 });
+
+test('filtered low-severity findings do not become critical fallback alerts', () => {
+  const strict = { ...config(), minSeverity: 'critical' };
+  const warning = evaluate(
+    strict,
+    {},
+    ctx(100, { monitoring: { ok: false, findings: [{ code: 'warn', severity: 'warning' }] } }),
+  );
+  assert.equal(warning.ok, true);
+  assert.equal(warning.notifications.length, 0);
+  assert.equal(Object.keys(warning.nextState.alerts).length, 0);
+  const info = evaluate(
+    strict,
+    {},
+    ctx(100, { monitoring: { ok: false, findings: [{ code: 'low', severity: 'info' }] } }),
+  );
+  assert.equal(info.notifications.length, 0);
+  const missing = evaluate(strict, {}, ctx(100, { monitoring: { ok: false, findings: [] } }));
+  assert.equal(missing.notifications[0].code, 'module-failed');
+  assert.equal(missing.notifications[0].severity, 'critical');
+});
+
+test('disabled modules preserve earlier alerts and never claim recovery', () => {
+  const first = evaluate(config(), {}, ctx(100, { monitoring: failed() }));
+  const disabled = evaluate(
+    config(),
+    { state: first.nextState },
+    ctx(101, { monitoring: { ok: true, disabled: true, findings: [] } }),
+  );
+  assert.equal(disabled.ok, true);
+  assert.equal(disabled.notifications.length, 0);
+  assert.deepEqual(disabled.nextState.alerts, first.nextState.alerts);
+  const restored = evaluate(
+    config(),
+    { state: disabled.nextState },
+    ctx(102, { monitoring: { ok: true, findings: [] } }),
+  );
+  assert.equal(restored.notifications[0].kind, 'recovered');
+});

@@ -34,7 +34,7 @@ node .vibe-coding/kit/cli.mjs delivery setup --project-root . --profile standard
 
 `all` 选择六项，`none` 不选，逗号列表选择指定模块。检查预览后使用相同选项去掉 `--check`，并按向导确认；非交互执行可显式传 `--confirm yes`。选择只生成项目配置，不开通服务或启动采集。对已启用的项目，使用 `--ops none` 预览并应用后停用运维组件，已保存的项目配置文件包括自定义内容会保留；不会清理云资源。以后重新启用时仍须审阅保留文件和冲突提示，勿通过覆盖丢弃项目修改。具体使用范围见[引导](onboarding.md)与[安装和恢复](install.md)。
 
-项目配置位于 `.vibe-coding/delivery/ops.json`。修改项目标识、环境及所选模块的实际绑定。监控默认的 `region` 为空、`rules` 为空，因此直接验证会失败；每条规则必须明确 `stage`，并填写非空维度。日志的 `streams` 和链路的 `services` 默认也是空列表，需要按实际服务配置，否则检查会报告未配置。核对地区、指标名称、统计方式、维度、单位、时间窗口、阈值、日志与链路字段、告警路由和预算等；占位值与示例阈值不能直接视作生产配置。只声明真实存在且属于相应环境的资源。敏感凭证不要写入配置、证据文件或命令参数。
+项目配置位于 `.vibe-coding/delivery/ops.json`。修改项目标识、环境及所选模块的实际绑定。监控默认的 `region` 和 `rules` 为空；这是未绑定状态，`validate` 可通过，`plan` 会标记 `unbound`，但当前环境没有规则时 `collect` 和 `check` 会失败，不能视作健康。接入时每条规则必须明确 `stage`，并填写区域与非空维度。日志的 `streams` 和链路的 `services` 默认也是空列表，需要按实际服务配置，否则检查会报告未配置。核对地区、指标名称、统计方式、维度、单位、时间窗口、阈值、日志与链路字段、告警路由和预算等；占位值与示例阈值不能直接视作生产配置。只声明真实存在且属于相应环境的资源。敏感凭证不要写入配置、证据文件或命令参数。
 
 以下是只选 `monitoring` 的完整最小配置结构示例，保存为 `.vibe-coding/delivery/ops.json`。地区、实例、指标、维度、周期和阈值均为演示值；项目必须根据实际资源和 CloudMonitor 指标定义替换并核对：
 
@@ -87,7 +87,26 @@ node .vibe-coding/kit/cli.mjs delivery ops check --project-root . --stage dev --
 | `tracing` | `services`：标识、`observedAt`、`windowMs`、`connected`、请求总数、链路数、错误数、`p95LatencyMs` | 检查样本量、覆盖率、错误率和延迟阈值 |
 | `operations` | `heartbeat`、`delivery`、`probe` 的 `at`/`status`，及 `actions` 授权审计数组 | 给出缺失、过期、失败和授权绑定异常等建议 |
 | `cost-governance` | `spend` 的金额、币种、观察时间，及 `hosts` 的角色、状态、租约和闲置观察 | 检查预算和已声明测试/构建机的闲置情况；没有预算也会提示 |
-| `alerting` | 可选同项目、同环境的上次告警 `state`；首次可提供空对象 | 汇总其他模块的 findings，计算去重、升级和恢复通知计划，不在 `check` 中发送 |
+| `alerting` | 同项目、同环境的上次告警 `state`；可另提供外部 `results` 或 `findings` | 汇总其他模块或外部观察，计算去重、升级和恢复通知计划，不在 `check` 中发送 |
+
+单独选择 `--ops alerting` 时，没有其他已选模块提供检查结果，必须在 `modules.alerting.results` 或 `modules.alerting.findings` 中提供项目从外部取得的证据；空对象不能表示健康。比如，以下为字段结构示例，`observedAt` 必须替换成采集时的当前 Unix 毫秒，`example` 和 `external-monitor` 必须与项目及实际来源一致：
+
+```json
+{
+  "project": "example",
+  "stage": "dev",
+  "observedAt": 1735689600000,
+  "modules": {
+    "alerting": {
+      "results": {
+        "external-monitor": { "ok": true, "findings": [] }
+      }
+    }
+  }
+}
+```
+
+异常可用 `results` 中的 `ok: false` 和 `findings` 数组，或在 `modules.alerting.findings` 中提供带 `module`、`code` 和可选 `severity` 的异常项。外部模块不能与同次其他模块结果同名，否则会拒绝重复证据。恢复需要同一来源提供 `ok: true` 的新鲜结果以及同项目、同环境的上次 `state`；仅提供空的异常列表、缺失来源或来源仍失败都不能证明恢复。证据时间、来源可信度和完整性由项目负责。
 
 告警模块提供独立的可选飞书发送函数，但默认关闭；启用配置或得到通知计划不等于已经发送。项目若单独接入发送能力，需自行指定可信目标并核对送达；状态只有在所需通知得到确认后才应提交。采集延迟或数据缺失不能作为恢复证据。
 

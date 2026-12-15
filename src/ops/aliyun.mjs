@@ -61,25 +61,65 @@ export async function collect(config, ctx = {}) {
         const number = (value) =>
           (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) &&
           Number.isFinite(Number(value));
-        const dimensionMatch = (p) => {
-          let dimensions = p.Dimensions ?? p.dimensions ?? p;
-          if (typeof dimensions === 'string') {
+        // CMS may return dimensions as an object or as fields on each datapoint.
+        // A broad instance query can return multiple disk/device series: never choose
+        // the newest point across them and accidentally hide another series.
+        const measurementFields = new Set([
+          'timestamp',
+          'Timestamp',
+          'Average',
+          'Maximum',
+          'Minimum',
+          'Sum',
+          'Value',
+          'SampleCount',
+          'Count',
+          'Unit',
+          'unit',
+          'Period',
+          'period',
+          'Dimensions',
+          'dimensions',
+        ]);
+        const seriesKey = (point) => {
+          let explicit = point.Dimensions ?? point.dimensions;
+          if (typeof explicit === 'string') {
             try {
-              dimensions = JSON.parse(dimensions);
+              explicit = JSON.parse(explicit);
             } catch {
-              return false;
+              return null;
             }
           }
-          if (Array.isArray(dimensions)) dimensions = dimensions.length === 1 ? dimensions[0] : null;
-          return (
-            dimensions &&
-            typeof dimensions === 'object' &&
-            Object.entries(rule.dimensions).every(([key, value]) => dimensions[key] === value)
-          );
+          if (Array.isArray(explicit)) explicit = explicit.length === 1 ? explicit[0] : null;
+          if (explicit !== undefined && (!explicit || typeof explicit !== 'object' || Array.isArray(explicit)))
+            return null;
+          const dimensions = { ...(explicit ?? {}) };
+          for (const [key, value] of Object.entries(point)) {
+            if (measurementFields.has(key)) continue;
+            if (Object.hasOwn(dimensions, key) && dimensions[key] !== value) return null;
+            dimensions[key] = value;
+          }
+          if (!Object.entries(rule.dimensions).every(([key, value]) => dimensions[key] === value)) return null;
+          if (Object.values(dimensions).some((value) => typeof value !== 'string' && typeof value !== 'number'))
+            return null;
+          return JSON.stringify(Object.entries(dimensions).sort(([a], [b]) => a.localeCompare(b)));
         };
-        const valid = points
-          .filter((p) => p && dimensionMatch(p) && number(p.timestamp) && number(p[rule.statistic]))
-          .sort((a, b) => Number(b.timestamp) - Number(a.timestamp));
+        const valid = points.filter(
+          (p) => p && typeof p === 'object' && number(p.timestamp) && number(p[rule.statistic]),
+        );
+        const signatures = valid.map(seriesKey);
+        if (signatures.some((signature) => signature === null) || new Set(signatures).size > 1)
+          throw new Error('CloudMonitor response has ambiguous series');
+        valid.sort((a, b) => Number(b.timestamp) - Number(a.timestamp));
+        if (
+          valid.length > 1 &&
+          valid.some(
+            (point) =>
+              Number(point.timestamp) === Number(valid[0].timestamp) &&
+              Number(point[rule.statistic]) !== Number(valid[0][rule.statistic]),
+          )
+        )
+          throw new Error('CloudMonitor response has conflicting latest datapoints');
         if (!valid.length) samples[index] = { ruleId: rule.id, error: 'No usable datapoint' };
         else
           samples[index] = {
