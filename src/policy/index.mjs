@@ -1,4 +1,6 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { createPool } from '../pool/index.mjs';
 import { target } from '../delivery/index.mjs';
 import { audit } from '../architecture/index.mjs';
 import { runQuality } from '../quality/index.mjs';
@@ -100,10 +102,24 @@ function plan(root, c, options, state) {
 
 async function custom(root, c, names, payload) {
   const items = names.map((name) => c.checks.get(name));
+  if (!items.length) return [];
+  const pool = createPool(realpathSync(root), {});
+  const runId = `policy-${randomBytes(12).toString('hex')}`;
   return runTasks(
     items,
     async (item) => {
-      const r = await execute(item.command, root, payload, item.timeoutMs, true);
+      const r = await pool.schedule(
+        {
+          project: c.quality.project,
+          module: 'policy',
+          task: item.id,
+          runId,
+          requires: [],
+          resources: { cpu: 1 },
+          exclusiveResource: item.exclusiveResource,
+        },
+        () => execute(item.command, root, payload, item.timeoutMs, true),
+      );
       const ok =
         item.type === 'static' ? r.code === 0 && !r.timedOut : integrationResult(item, r).status === 'passed';
       return { id: item.id, status: ok ? 'passed' : 'failed', ok, exitCode: r.code ?? null, timedOut: r.timedOut };
@@ -120,6 +136,10 @@ async function unchanged(root, components, c, state, event) {
 async function evaluate(root, c, components, options) {
   ensure(options.execute === 'yes', 'Execution requires --execute yes');
   const event = options.event ?? 'manual';
+  ensure(
+    !['push', 'pr'].includes(event) || options.base === undefined,
+    'Cannot override event baseline during push or PR execution',
+  );
   const state = checkout(root, event, options);
   const p = plan(root, c, options, state);
   ensure(!(options.runId && options.runs), 'Use one receipt selector');
@@ -133,19 +153,6 @@ async function evaluate(root, c, components, options) {
   }
   const staticIds = p.static.filter((x) => x.id !== 'architecture').map((x) => x.id);
   const dynamicIds = p.dynamic.filter((x) => x.source === 'check').map((x) => x.id);
-  const customResources = new Set(
-    [...staticIds, ...dynamicIds].map((id) => c.checks.get(id).exclusiveResource).filter(Boolean),
-  );
-  const moduleResources = new Set(
-    c.quality.modules
-      .filter((m) => p.modules.some((selected) => selected.id === m.id))
-      .flatMap((m) => m.tasks.map((task) => task.exclusiveResource).filter(Boolean)),
-  );
-  const conflict = [...customResources].find((resource) => moduleResources.has(resource));
-  ensure(
-    !conflict,
-    `Exclusive resource '${conflict}' is shared by custom checks and module tests; use distinct resources or separate gates`,
-  );
   const [checkResults, outcome] = await Promise.all([
     custom(root, c, [...staticIds, ...dynamicIds], p),
     !reuse && p.modules.length

@@ -2,7 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync, appendFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+  rmSync,
+  appendFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run } from '../../src/delivery/index.mjs';
@@ -314,17 +323,24 @@ test('formal release cannot disable architecture and missing component blocks re
   assert.match(result.error, /Architecture component is required/);
 });
 
-test('manual run derives HEAD parent and selects impacted module', async (t) => {
+test('manual run with no verified baseline includes earlier untested commits', async (t) => {
   const root = await fixture(t, { components: 'quality,policy' });
-  repo(root, 'develop');
-  appendFileSync(join(root, 'orders/service.mjs'), '\n// changed');
+  const base = repo(root, 'develop');
+  appendFileSync(join(root, 'orders/service.mjs'), '\n// first untested commit');
+  commit(root);
+  appendFileSync(join(root, 'stock/service.mjs'), '\n// second untested commit');
   const revision = commit(root);
   const result = await invoke(root);
   assert.equal(result.plan.revision, revision);
-  assert.equal(result.plan.reason, 'declared-inputs');
+  assert.equal(result.plan.reason, 'no-base');
   assert.deepEqual(
     result.plan.modules.map((m) => m.id),
-    ['orders'],
+    ['orders', 'stock', 'client'],
+  );
+  const scoped = await invoke(root, { base });
+  assert.deepEqual(
+    scoped.plan.modules.map((m) => m.id),
+    ['orders', 'stock'],
   );
 });
 
@@ -399,12 +415,15 @@ test('push before and PR base select affected modules, absent baselines expand s
     result.plan.modules.map((m) => m.id),
     ['orders'],
   );
+  assert.match((await invoke(root, { event: 'push', base })).error, /Cannot override event baseline/);
+  assert.equal((await plan(root, 'develop', { event: 'push', base, revision })).ok, true);
   writeFileSync(
     eventPath,
     JSON.stringify({ repository: repoInfo, ref: env.GITHUB_REF, before: '0'.repeat(40), after: revision }),
   );
   result = await invoke(root, { event: 'push' });
   assert.equal(result.plan.modules.length, 3);
+  assert.match((await invoke(root, { event: 'push', base })).error, /Cannot override event baseline/);
   process.env.GITHUB_EVENT_NAME = 'pull_request';
   process.env.GITHUB_REF = 'refs/pull/1/merge';
   const previousBaseRef = process.env.GITHUB_BASE_REF;
@@ -430,9 +449,10 @@ test('push before and PR base select affected modules, absent baselines expand s
     result.plan.modules.map((m) => m.id),
     ['orders'],
   );
+  assert.match((await invoke(root, { event: 'pr', base })).error, /Cannot override event baseline/);
 });
 
-test('cross-type dependencies share scheduler and cross-domain exclusive resources reject before execution', async (t) => {
+test('cross-type dependencies and cross-domain exclusive resources share scheduling', async (t) => {
   const root = await fixture(t, { components: 'quality,policy' });
   edit(root, 'test-policy', (p) => {
     p.maxParallel = 1;
@@ -471,8 +491,8 @@ test('cross-type dependencies share scheduler and cross-domain exclusive resourc
     }),
   );
   commit(root);
-  const conflict = await invoke(root);
-  assert.match(conflict.error, /shared by custom checks and module tests/);
+  const shared = await invoke(root);
+  assert.equal(shared.ok, true, JSON.stringify(shared));
 });
 
 test('standard includes mixed-weight modules while light defers them without partial receipts', async (t) => {
@@ -489,4 +509,40 @@ test('standard includes mixed-weight modules while light defers them without par
   const outcome = await invoke(root);
   assert.equal(outcome.ok, true, JSON.stringify(outcome));
   assert.ok(!outcome.quality.receipts.some((receipt) => receipt.module === 'stock'));
+});
+
+test('custom checks and quality tasks share a one-slot pool', async (t) => {
+  const root = await fixture(t, { components: 'quality,policy,pool' });
+  const code = [
+    "const fs = require('node:fs')",
+    "try { fs.mkdirSync('.kit-delivery/shared-probe-lock') } catch { process.exit(2) }",
+    "setTimeout(() => { fs.rmdirSync('.kit-delivery/shared-probe-lock'); console.log(JSON.stringify({passed:1,failed:0,skipped:0})) }, 200)",
+  ].join(';');
+  edit(root, 'pool', (p) => {
+    const host = p.hosts[0];
+    host.slots = 1;
+    host.physicalSlots = 1;
+    host.resources.cpu = 1;
+    host.physicalResources.cpu = 1;
+    host.modules.push('policy');
+  });
+  edit(root, 'quality', (p) => {
+    p.modules[0].tasks[0].command = ['node', '-e', code];
+  });
+  edit(root, 'test-policy', (p) => {
+    p.checks.push({
+      id: 'probe',
+      type: 'dynamic',
+      weight: 'light',
+      command: ['node', '-e', code],
+      timeoutMs: 5000,
+    });
+  });
+  edit(root, 'gates', (p) => p.gates.develop.checks.push('probe'));
+  mkdirSync(join(root, '.kit-delivery'), { recursive: true });
+  repo(root, 'develop');
+  const result = await invoke(root);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.dynamic[0].status, 'passed');
+  assert.equal(result.quality.receipts.length, 3);
 });

@@ -417,3 +417,36 @@ setInterval(()=>{}, 1000);
     await assert.rejects(access(path.join(root, 'late-child')));
   },
 );
+
+test('candidate rejects a sharded receipt with a missing shard', async (t) => {
+  const root = await fixture(t);
+  const qualityPath = path.join(root, '.vibe-coding/delivery/quality.json');
+  const cfg = JSON.parse(await readFile(qualityPath, 'utf8'));
+  const task = cfg.modules.find((m) => m.id === 'orders').tasks[0];
+  task.command = ['node', 'orders/shard-fixture.mjs', '{files}'];
+  task.shardFiles = ['orders/first.txt', 'orders/second.txt'];
+  task.shardCount = 2;
+  await writeFile(qualityPath, JSON.stringify(cfg));
+  await writeFile(path.join(root, 'orders/first.txt'), 'first');
+  await writeFile(path.join(root, 'orders/second.txt'), 'second');
+  await writeFile(
+    path.join(root, 'orders/shard-fixture.mjs'),
+    `
+import {readFileSync} from 'node:fs';
+for (const file of process.argv.slice(2)) readFileSync(file);
+console.log(JSON.stringify({passed:process.argv.length-2,failed:0,skipped:0}));
+`,
+  );
+  const quality = await runQuality(root, { revision: 'demo-1', pool: 'local' });
+  assert.equal(quality.ok, true);
+  const options = { revision: 'demo-1', runId: quality.runId };
+  assert.equal((await run(root, 'check', options)).ok, true);
+  const receiptPath = path.join(root, '.kit-delivery/receipts', quality.runId, 'orders.json');
+  const receipt = JSON.parse(await readFile(receiptPath, 'utf8'));
+  assert.ok(receipt.tasks[0].shards.length > 0);
+  receipt.tasks[0].shards.pop();
+  await writeFile(receiptPath, JSON.stringify(receipt));
+  const result = await run(root, 'check', options);
+  assert.equal(result.ok, false);
+  assert.match(result.error, /shard evidence/);
+});

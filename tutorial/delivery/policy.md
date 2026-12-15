@@ -75,7 +75,7 @@ node "$KIT/cli.mjs" delivery policy plan --branch main --project-root .
 - [test-policy.json](../../templates/delivery/policy/test-policy.json) 维护事件、轻量任务 ID、自定义项目检查和冒烟 ID。预设只有 `unit` 和 `contract` 作为轻量任务 ID，项目应按实际成本调整。affected-light 遇到含重任务的模块时整体推迟，列入 `deferred`，不会生成不完整的模块回执。standard 使用 affected，运行受影响模块的全部任务。Schema 见[测试配置](../../schemas/delivery-test-policy.schema.json)。
 - [gates.json](../../templates/delivery/policy/gates.json) 为每个阶段定义模块范围 `scope`、附加检查 `checks`、是否要求整版证据 `release`。`none` 不执行模块，`affected-light` 仅受影响的轻量完整模块，其他受影响模块整体推迟，`affected` 运行所有受影响模块，`all` 覆盖所有模块。非 dev 普通阶段必须为 all，prod 必须执行整版验收。Schema 见[阶段配置](../../schemas/delivery-gates.schema.json)。
 
-手动执行受影响范围时可传 `--base <完整40位祖先提交>`；预览还要传 `--revision <完整40位候选提交>`，不会自动读取检出。实际手动运行未指定基线时尝试 HEAD^；合并提交的第一父提交可能不是期望的基线，应按需明确指定。push 使用事件的 before，PR 使用目标分支 base SHA 到合并提交；缺失、无效或不可比较的基线会保守运行全部模块。按 Git 变更路径与各模块 `inputs` 求交：公共输入选中所有使用方，存在无法归属的路径则运行全部模块，已成功比较但没有变更路径时不选模块。项目必须完整声明输入。静态架构检查只覆盖已登记范围，不能证明动态依赖完整。
+手动执行受影响范围时可传 `--base <完整40位祖先提交>`；预览还要传 `--revision <完整40位候选提交>`，不会自动读取检出。实际手动运行未指定基线时执行全部模块，避免漏掉先前尚未验证的提交。push 使用事件的 before，PR 使用目标分支 base SHA 到合并提交；实际执行这两类事件时禁止通过 `--base` 覆盖事件基线（预览仍可指定）。缺失、无效或不可比较的基线会保守运行全部模块。按 Git 变更路径与各模块 `inputs` 求交：公共输入选中所有使用方，存在无法归属的路径则运行全部模块，已成功比较但没有变更路径时不选模块。项目必须完整声明输入。静态架构检查只覆盖已登记范围，不能证明动态依赖完整。
 
 ### 加入项目检查
 
@@ -113,4 +113,4 @@ node "$KIT/cli.mjs" delivery policy run --project-root . --execute yes --artifac
 
 策略记录和回执依赖受信工作区与受保护的存储。多机器需要完整转交候选、准入记录、模块回执和制品。直接调用底层库、独立部署工具或修改项目自己的策略文件不属于这个 CLI 的强制边界。
 
-自定义检查可设置 `dependsOn`、`execution: "parallel" | "exclusive"`、`exclusiveResource` 和 `reason`。依赖和独占必须说明原因，独占必须指定资源 ID。依赖必须存在于同一阶段，可以跨静态与动态检查；冒烟检查单独校验依赖。组内并行、失败只阻断后继，其他检查继续。`test-policy.json` 可选 `maxParallel`（1–32），省略时使用 CPU 感知默认值。静态和动态自定义检查共用 `maxParallel` 和独占资源限制；模块测试使用独立执行池并可与检查并行，因此总并发是两者预算之和。同一阶段若自定义检查和选中模块声明相同的独占资源，运行前会拒绝；请调整资源或拆成不同阶段。跨进程的资源隔离仍由执行环境负责。
+自定义检查可设置 `dependsOn`、`execution: "parallel" | "exclusive"`、`exclusiveResource` 和 `reason`。依赖和独占必须说明原因，独占必须指定资源 ID。依赖必须存在于同一阶段，可以跨静态与动态检查；冒烟检查单独校验依赖。组内并行、失败只阻断后继，其他检查继续。`test-policy.json` 可选 `maxParallel`（1–32），省略时使用 CPU 感知默认值。静态和动态自定义检查共用 `maxParallel`，并与模块测试共用本进程的机池槽位、CPU 和独占资源；每项自定义检查申请一个 CPU 槽。自定义检查以项目名和模块 ID `policy` 匹配本地机池，因此自定义或独占机池须在所需本地主机的 `modules` 中允许 `policy`（或 `*`），并匹配项目名；没有合适主机时检查失败。池中的远程主机需要远程 worker，不会被本地命令冒用。跨进程的资源隔离仍由执行环境负责。

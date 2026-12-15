@@ -603,17 +603,18 @@ async function moduleRun(root, cfg, m, runId, revision, options, pool) {
           ),
         ),
       );
-      const shards = settled.map((result, index) =>
-        result.status === 'fulfilled'
+      const shards = settled.map((result, index) => ({
+        ...(result.status === 'fulfilled'
           ? result.value
           : {
               id: task.id,
-              shard: `shard-${index + 1}`,
               status: 'infra',
               reason: String(result.reason?.message ?? result.reason),
               counts: null,
-            },
-      );
+            }),
+        shard: `shard-${index + 1}`,
+        files: [...groups[index]],
+      }));
       const status =
         ['cancelled', 'infra', 'blocked', 'failed', 'incomplete'].find((s) =>
           shards.some((shard) => shard.status === s),
@@ -782,6 +783,18 @@ async function changed(root, runId) {
             return (
               matches.length === 1 &&
               evidence.status === 'passed' &&
+              evidence.dependencyClosureVerified === true &&
+              !task.shardFiles &&
+              canRestrict(
+                root,
+                m,
+                task,
+                m.reuse?.safe === true &&
+                  typeof m.reuse.trustDomain === 'string' &&
+                  m.reuse.trustDomain.length > 0 &&
+                  typeof m.reuse.environment === 'string' &&
+                  m.reuse.environment.length > 0,
+              ) &&
               evidence.key === receiptTaskKey(cfg.project, m.id, inputDigest, task, environmentDigest) &&
               Number.isSafeInteger(evidence.counts?.passed) &&
               evidence.counts.passed > 0 &&

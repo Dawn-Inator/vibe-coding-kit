@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { runQuality } from '../../src/quality/index.mjs';
+import { run, runQuality } from '../../src/quality/index.mjs';
 
 async function fixture(t, tasks, reuse) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'quality-parallel-'));
@@ -179,8 +179,27 @@ test('file shards aggregate only if every shard contains passing evidence', asyn
   const pass = await runQuality(root, { revision: 'demo', pool: 'shared' });
   assert.equal(pass.ok, true);
   assert.equal(pass.receipts[0].tasks[0].counts.passed, 2);
+  const shards = pass.receipts[0].tasks[0].shards;
+  assert.deepEqual(
+    shards.map((shard, index) => shard.shard),
+    shards.map((_, index) => `shard-${index + 1}`),
+  );
+  assert.deepEqual(shards.flatMap((shard) => shard.files).sort(), ['cases/a.txt', 'cases/b.txt']);
+  const receiptPath = path.join(root, '.kit-delivery/receipts', pass.runId, 'orders.json');
+  const forged = JSON.parse(await readFile(receiptPath, 'utf8'));
+  forged.dependencyClosureVerified = true;
+  await writeFile(receiptPath, JSON.stringify(forged));
+  assert.equal((await run(root, 'changed', { runId: pass.runId })).modules[0].changed, true);
+  forged.tasks[0].dependencyClosureVerified = true;
+  await writeFile(receiptPath, JSON.stringify(forged));
+  assert.equal((await run(root, 'changed', { runId: pass.runId })).modules[0].changed, true);
   await writeFile(path.join(root, 'cases/b.txt'), '0');
   const zero = await runQuality(root, { revision: 'demo', pool: 'shared' });
+  assert.deepEqual(zero.receipts[0].tasks[0].shards.flatMap((shard) => shard.files).sort(), [
+    'cases/a.txt',
+    'cases/b.txt',
+  ]);
+  assert.ok(zero.receipts[0].tasks[0].shards.every((shard, index) => shard.shard === `shard-${index + 1}`));
   if (zero.receipts[0].tasks[0].shards.length > 1) {
     assert.equal(zero.ok, false);
     assert.equal(zero.receipts[0].tasks[0].status, 'incomplete');

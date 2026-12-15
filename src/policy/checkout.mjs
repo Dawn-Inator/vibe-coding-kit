@@ -86,13 +86,6 @@ export function checkout(root, event, expected = {}) {
       'Use the matching event entry point',
     );
     branch = git(root, 'symbolic-ref', '--short', 'HEAD').trim();
-    if (!pre) {
-      try {
-        base = git(root, 'rev-parse', '--verify', 'HEAD^').trim();
-      } catch {
-        base = null;
-      }
-    }
   }
   ensure(!expected.branch || expected.branch === branch, 'Branch does not match checkout');
   ensure(!expected.revision || expected.revision === revision, 'Revision does not match checkout');

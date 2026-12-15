@@ -217,6 +217,47 @@ async function artifact(root, artifactId, project, revision, environment, requir
     throw new Error('Artifact content digest mismatch');
   return { id: a.id, sha256: a.sha256, manifestDigest: hash(JSON.stringify(a)) };
 }
+function validateShardEvidence(task, result) {
+  const expected = task.shardFiles;
+  if (
+    !Array.isArray(expected) ||
+    !expected.length ||
+    new Set(expected).size !== expected.length ||
+    !Array.isArray(result.shards) ||
+    !result.shards.length ||
+    result.shards.length > expected.length ||
+    (task.shardCount !== undefined && result.shards.length > task.shardCount)
+  )
+    throw new Error(`Invalid shard evidence: ${task.id}`);
+  const files = [];
+  let passed = 0;
+  for (const [index, shard] of result.shards.entries()) {
+    if (
+      shard.shard !== `shard-${index + 1}` ||
+      shard.status !== 'passed' ||
+      !Array.isArray(shard.files) ||
+      !shard.files.length ||
+      shard.files.some((file) => typeof file !== 'string') ||
+      !Number.isSafeInteger(shard.counts?.passed) ||
+      shard.counts.passed < 1 ||
+      shard.counts.failed !== 0 ||
+      shard.counts.skipped !== 0
+    )
+      throw new Error(`Invalid shard evidence: ${task.id}`);
+    files.push(...shard.files);
+    passed += shard.counts.passed;
+  }
+  if (
+    !Number.isSafeInteger(passed) ||
+    passed !== result.counts.passed ||
+    result.counts.failed !== 0 ||
+    result.counts.skipped !== 0 ||
+    files.length !== expected.length ||
+    new Set(files).size !== files.length ||
+    files.some((file) => !expected.includes(file))
+  )
+    throw new Error(`Incomplete shard evidence: ${task.id}`);
+}
 async function snapshot(root, c, options) {
   const revision = options.revision;
   if (typeof revision !== 'string' || !revision || revision.length > 200 || /[\x00-\x1f]/.test(revision))
@@ -295,6 +336,11 @@ async function snapshot(root, c, options) {
         result.counts.skipped !== 0
       )
         throw new Error(`Task evidence changed or incomplete: ${module}/${task.id}`);
+      if (task.shardFiles !== undefined) {
+        validateShardEvidence(task, result);
+        if (environment !== 'dev' && !c.adapters.verifyInputs)
+          throw new Error(`Sharded task requires trusted input verifier: ${module}/${task.id}`);
+      }
     }
     const closureVerified =
       r.dependencyClosureVerified === true && r.tasks.every((task) => task.dependencyClosureVerified === true);
