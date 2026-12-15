@@ -1,6 +1,6 @@
 import { createInterface } from 'node:readline/promises';
 import { expandSelection, groups } from '../platform/catalog.mjs';
-import { profileIds } from '../profiles.mjs';
+import { profileIds, branchLines } from '../profiles.mjs';
 
 const profiles = profileIds;
 const testings = ['off', 'local', 'remote', 'hybrid'];
@@ -72,7 +72,13 @@ export function normalizeSetup(raw = {}) {
     throw new Error('dedicated pool needs at least one host per named module');
   if (testing !== 'off' && pool === 'mixed' && (hosts < 2 || modules.length < 2))
     throw new Error('mixed pool needs at least two hosts and, if named, two modules');
-  const github = bool(raw.github, remote, 'github');
+  const github = bool(raw.github, remote || ['github', 'cloud-agent'].includes(raw.executor), 'github');
+  if (testing === 'off' && raw.executor !== undefined) throw new Error('executor requires testing');
+  const executor = testing === 'off' ? undefined : choice(raw.executor ?? (remote ? (github ? 'github' : 'coordinator') : 'local'), ['local', 'github', 'coordinator', 'cloud-agent'], 'executor');
+  if (executor === 'local' && !['local', 'hybrid'].includes(testing)) throw new Error('local executor requires local or hybrid testing');
+  if (['github', 'cloud-agent'].includes(executor) && !github) throw new Error('executor requires github');
+  const projectId = raw.projectId;
+  if (projectId !== undefined && (typeof projectId !== 'string' || !/^[a-z][a-z0-9-]{0,62}$/.test(projectId))) throw new Error('invalid projectId');
   const provider = remote ? choice(raw.provider ?? 'aliyun', ['aliyun', 'custom'], 'provider') : undefined;
   const autoStop = bool(raw.autoStop, false, 'autoStop');
   if (autoStop && !remote) throw new Error('autoStop requires remote or hybrid testing');
@@ -98,12 +104,15 @@ export function normalizeSetup(raw = {}) {
   const topology = bool(raw.topology, profile !== 'rapid', 'topology');
   if (scale && !topology) throw new Error('scale requires topology enabled');
   const cloudAgent = bool(raw.cloudAgent, false, 'cloudAgent');
+  if (executor === 'cloud-agent' && !cloudAgent) throw new Error('cloud-agent executor requires cloudAgent');
   const ops = parseOps(raw.ops);
   return {
     profile,
     ...(cloudAgent ? { cloudAgent: true } : {}),
     ...(scale ? { scale: true } : {}),
     testing,
+    ...(executor ? { executor } : {}),
+    ...(projectId ? { projectId } : {}),
     machines,
     source,
     pool,
@@ -124,14 +133,8 @@ export function normalizeSetup(raw = {}) {
   };
 }
 export function summary(c) {
-  const branches = {
-    rapid: ['dev → dev', 'main → prod'],
-    single: ['main → prod'],
-    dual: ['develop → dev', 'main → prod'],
-    standard: ['feature/*、*/develop、develop → dev', 'gate/staging、staging → stg', 'main → prod'],
-    custom: ['自定义分支 → 环境（需要编辑确认）'],
-  };
-  const lines = ['分支 → 环境', ...branches[c.profile].map((x) => `  ${x}`)];
+  const acceptance = c.acceptance ?? (c.profile === 'rapid' ? 'feedback' : 'release');
+  const lines = ['分支 → 环境', ...branchLines(c.profile, acceptance).map(x => `  ${x}`)];
   if (c.testing === 'off') lines.push('测试：关闭；不强制执行测试，也不安装测试触发器。');
   else {
     const timing = {
@@ -141,18 +144,9 @@ export function summary(c) {
       mixed: '手动，或接线后的提交前、推送、拉取请求',
       'pre-commit': '手动，或接线后的提交前',
     }[c.trigger];
-    const scope =
-      c.profile === 'rapid'
-        ? '各分支仅对受影响模块提供可选动态反馈，不构成发布准入'
-        : c.testMode === 'strict'
-          ? '开发反馈检查受影响模块，develop 检查全部；正式阶段检查全部并要求发布证据'
-          : c.testMode === 'custom'
-            ? '测试范围需要在配置中编辑确认'
-            : c.testMode === 'light'
-              ? '开发阶段检查受影响模块并推迟重型模块；正式阶段检查全部并要求发布证据'
-              : '开发阶段检查完整的受影响模块；正式阶段检查全部并要求发布证据';
+    const scope = { feedback: '仅模块反馈', integration: '模块及集成检查', release: '模块、集成及发布架构检查' }[acceptance];
     lines.push(
-      `测试：${timing}时按配置运行；${scope}。没有变更基线时保守选择全部模块。`,
+      `测试：${timing}时按配置运行；验收 ${acceptance}（${scope}），执行方式 ${c.executor}。没有变更基线时保守选择全部模块。`,
       `测试执行：本机 ${['local', 'hybrid'].includes(c.testing) ? 1 : 0} 台，远程 ${c.machines} 台；${c.pool}，每机 ${c.slots} 槽；模块 ${c.modules.join('、') || '默认 app'}。`,
     );
     if (c.modules.length) lines.push('模块路径未映射时，变更范围无法可靠归属，将保守选择全部模块。');
@@ -168,7 +162,7 @@ export function summary(c) {
   }
   if (c.builds.length)
     lines.push(
-      `构建：${c.builds.join('、')}；${c.buildPool === 'shared' ? '共享测试机器' : `独立构建机器 ${c.builds.length} 台（每平台一台）`}${c.builds.includes('ios') ? '；iOS 需要 macOS' : ''}。`,
+      `构建：${c.builds.join('、')}；${c.buildPool === 'shared' ? '共享测试机器' : `独立构建机器 ${c.builds.length} 台（每平台一台）`}${c.builds.includes('ios') ? '；iOS 需要 macOS' : ''}。模板提供模拟构建；web 仅限静态产物，真实构建需配置配方。`,
     );
   if (c.github) lines.push('GitHub：拟安装手动工作流模板；Runner 需要另行配置和授权。');
   if (c.ops?.length) lines.push(`运维模块：${c.ops.join('、')}；仅生成声明和配置，不创建资源，也不启用自动修复。`);
@@ -190,6 +184,8 @@ export async function chooseSetup(root, options = {}) {
     'profile',
     'scale',
     'testing',
+    'executor',
+    'projectId',
     'machines',
     'provider',
     'source',
@@ -224,6 +220,8 @@ export async function chooseSetup(root, options = {}) {
     const validators = {
       profile: (v) => choice(v, profiles, 'profile'),
       testing: (v) => choice(v, testings, 'testing'),
+      executor: (v) => choice(v, ['local', 'github', 'coordinator', 'cloud-agent'], 'executor'),
+      projectId: (v) => { if (!/^[a-z][a-z0-9-]{0,62}$/.test(v)) throw Error('项目 ID 无效'); },
       machines: (v) => number(v, 1, 1, 64, 'machines'),
       provider: (v) => choice(v, ['aliyun', 'custom'], 'provider'),
       slots: (v) => number(v, 2, 1, 32, 'slots'),
@@ -269,6 +267,14 @@ export async function chooseSetup(root, options = {}) {
     }
     await ask('profile', '方案 rapid / single / dual / standard / scale / custom', 'rapid');
     await ask('testing', '测试：off 关闭 / local 本机 / remote 远程（推荐）/ hybrid 两者', 'off');
+    await ask('projectId', '项目 ID（小写）', 'project');
+    if (raw.projectId === 'project' && options.projectId === undefined) delete raw.projectId;
+    if (raw.testing !== 'off') {
+      const remote = ['remote', 'hybrid'].includes(raw.testing);
+      await ask('github', '安装 GitHub 手动工作流模板 yes / no', remote ? 'yes' : 'no');
+      const fallback = remote ? (raw.github === true || raw.github === 'yes' ? 'github' : 'coordinator') : 'local';
+      await ask('executor', '执行方式 local / github / coordinator / cloud-agent', fallback);
+    }
     if (raw.testing === 'remote' || raw.testing === 'hybrid') {
       await ask('machines', '远程测试机器数量 1–64', '1');
       await ask('provider', '远程提供方 aliyun（ECS）/ custom', 'aliyun');
@@ -303,7 +309,7 @@ export async function chooseSetup(root, options = {}) {
       await ask(
         'github',
         '安装 GitHub 手动工作流模板（Runner 在受信机器执行任务）yes / no',
-        ['remote', 'hybrid'].includes(raw.testing) ? 'yes' : 'no',
+        (['remote', 'hybrid'].includes(raw.testing) || ['github', 'cloud-agent'].includes(raw.executor)) ? 'yes' : 'no',
       );
     await ask('topology', '启用网络拓扑声明 yes / no', raw.profile === 'rapid' ? 'no' : 'yes');
     process.stdout.write(
@@ -324,7 +330,7 @@ export async function chooseSetup(root, options = {}) {
     for (const [group, ids] of Object.entries(groups))
       process.stdout.write(`  ${platformLabels[group]} ${group}: ${ids.join('、')}\n`);
     await ask('platform', '平台模块 none / all / 领域或模块 ID（逗号分隔）', 'none');
-    await ask('cloudAgent', '启用 Cloud Agent 项目配置 yes / no（默认关闭）', 'no');
+    await ask('cloudAgent', '启用 Cloud Agent 项目配置 yes / no（默认关闭）', raw.executor === 'cloud-agent' ? 'yes' : 'no');
     let result;
     for (;;) {
       try {

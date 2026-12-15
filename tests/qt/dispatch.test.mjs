@@ -83,3 +83,32 @@ test('onboarding controls default executor and disabled transports', async (t) =
     'coordinator',
   );
 });
+
+test('configured executor takes precedence and explicit executor overrides', async t => {
+  const { root, revision } = await fixture(t);
+  const file = join(root, '.vibe-coding/delivery/install.json');
+  const state = JSON.parse(readFileSync(file, 'utf8'));
+  state.onboarding = { testing: 'remote', executor: 'local', github: true };
+  writeFileSync(file, JSON.stringify(state));
+  const local = await invoke(root, { revision });
+  assert.equal(local.executor, 'local');
+  assert.equal(local.stages.execution, 'not-run');
+  assert.equal(local.stages.acceptance, 'not-run');
+  assert.equal((await invoke(root, { revision, executor: 'github' })).executor, 'github');
+});
+test('cloud-agent requires enabled component and explicit module, runner and revision', async t => {
+  const { root, revision } = await fixture(t);
+  assert.equal((await invoke(root, { revision, executor: 'cloud-agent', module: 'orders', runner: 'runner' })).ok, false);
+  const file = join(root, '.vibe-coding/delivery/install.json');
+  const state = JSON.parse(readFileSync(file, 'utf8')); state.components.push('cloud-agent');
+  state.onboarding = { testing: 'remote', executor: 'cloud-agent', github: false };
+  writeFileSync(file, JSON.stringify(state));
+  writeFileSync(join(root, '.vibe-coding/delivery/cloud-agent.json'), JSON.stringify({ version: 1, project: 'demo', operations: ['module-test'] }));
+  git(root, 'add', '.'); git(root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'cloud');
+  const head = git(root, 'rev-parse', 'HEAD');
+  const options = { positional: ['test'], branch: 'develop', revision: head, module: 'orders', runner: 'runner' };
+  const plan = await run(root, options, [...components, 'cloud-agent']);
+  assert.equal(plan.ok, true); assert.equal(plan.stages.execution, 'not-run');
+  assert.equal(plan.cloudAgent.request.module, 'orders'); assert.ok(plan.cloudAgent.request.requestId);
+  assert.equal((await run(root, { ...options, execute: 'yes' }, [...components, 'cloud-agent'])).ok, false);
+});

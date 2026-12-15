@@ -1,3 +1,4 @@
+import { branchRows } from '../profiles.mjs';
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 
@@ -35,11 +36,12 @@ export async function selectPolicy(options, previous) {
     prompt?.close();
   }
   let acceptance = options.acceptance ?? previous?.acceptance;
+  if (acceptance !== undefined && !['feedback', 'integration', 'release'].includes(acceptance)) throw new Error('Invalid acceptance');
   if (selection.branchMode === 'rapid' && acceptance !== undefined && acceptance !== 'feedback') throw new Error('Rapid permits feedback acceptance only');
-  if ((selection.branchMode === 'rapid' && acceptance === 'feedback') || (selection.branchMode !== 'rapid' && acceptance === 'release')) acceptance = undefined;
-  if (acceptance !== undefined && !['feedback','integration','release'].includes(acceptance)) throw new Error('Invalid acceptance');
+  if (acceptance === (selection.branchMode === 'rapid' ? 'feedback' : 'release')) acceptance = undefined;
   if (acceptance !== undefined) selection.acceptance = acceptance;
   const branches = template('branch-policy');
+  branches.branches = branchRows(selection.branchMode);
   const tests = template('test-policy');
   const gates = template('gates');
   const { branchMode, testMode, trigger } = selection;
@@ -47,19 +49,11 @@ export async function selectPolicy(options, previous) {
     if (testMode !== 'standard' || trigger !== 'manual')
       throw new Error('Rapid requires test-mode standard and trigger manual');
     branches.profile = 'rapid';
-    branches.branches = [
-      { pattern: 'dev', environment: 'dev', gate: 'rapid-dev' },
-      { pattern: 'main', environment: 'prod', gate: 'rapid-prod' },
-    ];
     gates.gates = {
       precommit: { scope: 'none', checks: [], release: false },
       'rapid-dev': { scope: 'affected', checks: [], release: false, architecture: false },
       'rapid-prod': { scope: 'affected', checks: [], release: false, architecture: false },
     };
-  }
-  if (branchMode === 'single' || branchMode === 'dual') {
-    const keep = branchMode === 'single' ? ['production'] : ['develop', 'production'];
-    branches.branches = branches.branches.filter((b) => keep.includes(b.gate));
   }
   if (trigger !== 'manual') tests.events.push(...(trigger === 'mixed' ? ['pre-commit', 'push', 'pr'] : [trigger]));
   if (testMode === 'light') {
@@ -75,15 +69,11 @@ export async function selectPolicy(options, previous) {
     branches.acceptance = acceptance;
     for (const row of branches.branches) {
       const gate = gates.gates[row.gate];
-      if (acceptance !== 'release') {
-        const wasRelease = gate.release;
-        gate.release = false;
-        gate.architecture = false;
-        if (row.environment !== 'dev') gate.scope = 'all';
-        if (acceptance === 'integration' && wasRelease) gate.integrations = true;
-      } else if (row.environment !== 'dev') {
-        gate.scope = 'all'; gate.release = true; gate.architecture = true;
-      }
+      const wasRelease = gate.release;
+      gate.release = false;
+      gate.architecture = false;
+      if (row.environment !== 'dev') gate.scope = 'all';
+      if (acceptance === 'integration' && wasRelease) gate.integrations = true;
     }
   }
   // Custom profiles seed editable examples. Acknowledgement in the corresponding file is mandatory.

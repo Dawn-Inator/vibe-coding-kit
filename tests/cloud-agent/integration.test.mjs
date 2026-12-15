@@ -15,13 +15,13 @@ const request = {
   module: 'api',
 };
 const token = 'mock-credential-'.repeat(4);
-async function fixture(provider) {
+async function fixture(provider, selectedRequest = request) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'cloud-agent-integration-'));
   const config = {
     version: 1,
     project: 'project',
-    operations: ['host-test'],
-    grants: [{ request, expiresAt: '2099-01-01T00:00:00.000Z' }],
+    operations: [selectedRequest.operation],
+    grants: [{ request: selectedRequest, expiresAt: '2099-01-01T00:00:00.000Z' }],
   };
   const broker = createBroker({ config, directory, dispatch: provider.dispatch, refresh: provider.refresh });
   const transport = async ({ url, method, headers, body }) => {
@@ -69,7 +69,15 @@ test('client to broker grants exact request, persists identity and refreshes saf
     await assert.rejects(f.client.send({ ...request, project: 'other' }));
     await assert.rejects(f.client.status('other', request.requestId));
     const after = await f.client.status('project', request.requestId);
-    assert.deepEqual(after, { ...first, state: 'succeeded' });
+    assert.equal(after.state, 'succeeded');
+    assert.equal(after.project, first.project);
+    assert.equal(after.requestId, first.requestId);
+    assert.equal(after.digest, first.digest);
+    assert.equal(after.providerId, first.providerId);
+    assert.equal(after.fresh, true);
+    assert.equal(after.refreshError, null);
+    assert.equal(typeof after.observedAt, 'number');
+    assert.equal(after.lastRefreshAt, after.observedAt);
     assert.equal(writes, 1);
     assert.equal(reads, 1);
     assert.equal(JSON.stringify(after).includes(token), false);
@@ -97,7 +105,10 @@ test('uncertain provider result is never retried or exposed', async () => {
     const first = await f.client.send(request);
     assert.equal(first.state, 'unknown');
     assert.deepEqual(await f.client.send(request), first);
-    assert.deepEqual(await f.client.status('project', request.requestId), first);
+    const stale = await f.client.status('project', request.requestId);
+    assert.equal(stale.state, first.state);
+    assert.equal(stale.fresh, false);
+    assert.equal(stale.refreshError, 'not-refreshed');
     assert.equal(writes, 1);
     assert.equal(reads, 0);
     assert.equal(
@@ -107,4 +118,32 @@ test('uncertain provider result is never retried or exposed', async () => {
   } finally {
     await rm(f.directory, { recursive: true, force: true });
   }
+});
+
+
+test('host build refresh preserves construction evidence and successful readback', async () => {
+  const build={version:1,project:'project',operation:'host-build',requestId:request.requestId,revision:'a'.repeat(40),recipe:'demo'};
+  const f=await fixture({dispatch:async()=>({state:'submitted',providerId:'run-1'}),refresh:async()=>({state:'succeeded',buildMode:'synthetic',artifactId:'artifact-demo',artifactSha256:'b'.repeat(64), credential:token})},build);
+  try {
+    await f.client.send(build);
+    const fresh=await f.client.status('project',build.requestId);
+    assert.equal(fresh.state,'succeeded'); assert.equal(fresh.fresh,true); assert.equal(fresh.buildMode,'synthetic');
+    assert.equal(fresh.artifactId,'artifact-demo'); assert.equal(fresh.artifactSha256,'b'.repeat(64));
+    const stored=await f.client.status('project',build.requestId);
+    assert.equal(stored.buildMode,'synthetic'); assert.equal(stored.artifactSha256,'b'.repeat(64)); assert.equal(stored.fresh,false);
+    assert.equal(JSON.stringify(stored).includes(token),false);
+  } finally {await rm(f.directory,{recursive:true,force:true});}
+});
+
+test('refresh failure preserves previous build status with stale indicator', async () => {
+  const build={version:1,project:'project',operation:'host-build',requestId:request.requestId,revision:'a'.repeat(40),recipe:'demo'};
+  let queries=0;
+  const f=await fixture({dispatch:async()=>({state:'submitted',providerId:'run-1'}),refresh:async()=>{queries++; if(queries===1)return {state:'running',buildMode:'synthetic',artifactId:'artifact-demo',artifactSha256:'c'.repeat(64)}; throw Error(token);}},build);
+  try {
+    await f.client.send(build); const fresh=await f.client.status('project',build.requestId);
+    const stale=await f.client.status('project',build.requestId);
+    assert.equal(stale.state,'running'); assert.equal(stale.fresh,false); assert.equal(stale.refreshError,'refresh-failed');
+    assert.equal(stale.observedAt,fresh.observedAt); assert.equal(stale.buildMode,'synthetic'); assert.equal(stale.artifactSha256,'c'.repeat(64));
+    assert.equal(JSON.stringify(stale).includes(token),false);
+  } finally {await rm(f.directory,{recursive:true,force:true});}
 });

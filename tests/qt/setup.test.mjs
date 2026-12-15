@@ -95,3 +95,72 @@ test('doctor accepts edited starter and rejects invalid pool', async () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('executor selection is explicit and chooses only the coordinator when requested', async () => {
+  const { normalizeSetup, summary } = await import('../../src/onboarding/choices.mjs');
+  assert.equal(normalizeSetup({ profile: 'rapid' }).executor, undefined);
+  const remote = setupPlan({ profile: 'standard', testing: 'remote' });
+  assert.equal(remote.config.executor, 'github');
+  assert.equal(remote.config.provider, 'aliyun');
+  assert.equal(remote.components.includes('coordinator'), false);
+  const independent = setupPlan({ profile: 'scale', testing: 'hybrid', github: 'no' });
+  assert.equal(independent.config.executor, 'coordinator');
+  assert.ok(independent.components.includes('coordinator'));
+  assert.ok(!Object.hasOwn(independent.files['.vibe-coding/delivery/machine-plan.json'], 'pool'));
+  assert.ok(independent.machines.pool);
+  assert.throws(() => normalizeSetup({ profile: 'standard', testing: 'off', executor: 'local' }));
+  assert.throws(() => normalizeSetup({ profile: 'standard', testing: 'remote', executor: 'local' }));
+  assert.throws(() => normalizeSetup({ profile: 'standard', testing: 'local', executor: 'github', github: 'no' }));
+  assert.throws(() => normalizeSetup({ profile: 'standard', testing: 'remote', executor: 'cloud-agent', cloudAgent: 'no' }));
+  const multi = normalizeSetup({ profile: 'standard', testing: 'remote', executor: 'cloud-agent', cloudAgent: 'yes', modules: 'one,two' });
+  assert.deepEqual(multi.modules, ['one', 'two']);
+  assert.equal(multi.executor, 'cloud-agent');
+  assert.equal(normalizeSetup({ profile: 'standard', testing: 'local', github: 'no' }).executor, 'local');
+  assert.equal(normalizeSetup({ profile: 'standard', testing: 'hybrid', github: 'no' }).executor, 'coordinator');
+  const cloud = normalizeSetup({ profile: 'standard', testing: 'remote', executor: 'cloud-agent', cloudAgent: 'yes', modules: 'one' });
+  assert.equal(cloud.github, true);
+  assert.match(summary(cloud), /cloud-agent/);
+});
+
+test('project identity is validated and propagated to generated declarations', () => {
+  const plan = setupPlan({ profile: 'standard', testing: 'local', projectId: 'orders-team' });
+  assert.equal(plan.config.projectId, 'orders-team');
+  assert.equal(plan.files['.vibe-coding/delivery/quality.json'].project, 'orders-team');
+  assert.equal(plan.files['.vibe-coding/delivery/estate.json'].project, 'orders-team');
+  assert.throws(() => setupPlan({ profile: 'rapid', projectId: '../escape' }));
+  assert.equal(Object.hasOwn(setupPlan({ profile: 'rapid' }).config, 'projectId'), false);
+});
+
+test('cloud-agent executor enables module-test and doctor detects missing permission', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'kit-cloud-executor-'));
+  try {
+    const result = await run(root, 'setup', { profile: 'standard', testing: 'remote', executor: 'cloud-agent', cloudAgent: 'yes', modules: 'app', confirm: 'yes' });
+    assert.equal(result.ok, true);
+    const path = join(root, '.vibe-coding/delivery/cloud-agent.json');
+    const config = JSON.parse(readFileSync(path));
+    assert.ok(config.operations.includes('host-status'));
+    assert.ok(config.operations.includes('module-test'));
+    config.operations = ['host-status'];
+    writeFileSync(path, JSON.stringify(config));
+    assert.ok((await run(root, 'doctor')).problems.some(x => x.includes('requires module-test')));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('switching a two-module remote setup off can be rolled back', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'kit-off-rollback-'));
+  try {
+    const before = await run(root, 'setup', { profile: 'standard', testing: 'remote', modules: 'alpha,beta', moduleInputs: 'alpha=apps/alpha,beta=apps/beta', trigger: 'push', acceptance: 'integration', confirm: 'yes' });
+    assert.equal(before.ok, true);
+    await assert.rejects(run(root, 'setup', { testing: 'off', modules: 'alpha', confirm: 'yes' }));
+    const stopped = await run(root, 'setup', { testing: 'off', confirm: 'yes' });
+    assert.equal(stopped.ok, true);
+    assert.equal(stopped.onboarding.testing, 'off');
+    assert.deepEqual(stopped.onboarding.modules, []);
+    assert.ok(!stopped.components.includes('quality'));
+    assert.equal((await run(root, 'rollback', { confirm: 'yes' })).ok, true);
+    const state = JSON.parse(readFileSync(join(root, '.vibe-coding/delivery/install.json')));
+    assert.equal(state.onboarding.testing, 'remote');
+    assert.deepEqual(state.onboarding.modules, ['alpha', 'beta']);
+    assert.ok(state.components.includes('quality'));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

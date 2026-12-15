@@ -85,7 +85,7 @@ export async function startServer(env = process.env) {
       busy--;
     }
   });
-  server.requestTimeout = 15000;
+  server.requestTimeout = 30000;
   server.headersTimeout = 10000;
   server.keepAliveTimeout = 5000;
   const port = Number(env.KIT_CLOUD_AGENT_PORT || 8787);

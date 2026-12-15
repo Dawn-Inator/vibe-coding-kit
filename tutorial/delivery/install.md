@@ -28,3 +28,5 @@ node .vibe-coding/kit/cli.mjs delivery disable --project-root . --components rel
 机器、数据库、网络、签名、制品服务和部署由项目自行准备与授权。配置模板、离线拓扑或本地回执不能证明云资源已创建、可达或已获发布许可。
 
 首次初始化使用脚手架；Delivery 的 `upgrade` 另会审阅受管理模板更新并保留自定义，冲突时不会覆盖。基础 Kit 的 `prepare` 和日常子模块升级不会自动覆盖项目自有文件。详见 [迁移指南](migrations.md)。
+
+启用测试时可指定 `--executor local|github|coordinator|cloud-agent` 和 `--project-id <小写ID>`；执行器与组件约束见[引导](onboarding.md)。既有无 executor 的远程配置按 coordinator 兼容，需显式选择才切换。

@@ -10,7 +10,11 @@ CREATE TABLE IF NOT EXISTS kit_coordinator.jobs (
  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(), UNIQUE(project,revision,module,submission)
 );
 ALTER TABLE kit_coordinator.jobs ADD COLUMN IF NOT EXISTS physical_host text;
-CREATE UNIQUE INDEX IF NOT EXISTS kit_coordinator_one_running_per_physical_host ON kit_coordinator.jobs ((COALESCE(physical_host, host))) WHERE state = 'running';
+DO $$ BEGIN
+ IF NOT EXISTS (SELECT 1 FROM kit_coordinator.schema_version WHERE version=2) THEN
+   CREATE UNIQUE INDEX IF NOT EXISTS kit_coordinator_one_running_per_physical_host ON kit_coordinator.jobs ((COALESCE(physical_host, host))) WHERE state = 'running';
+ END IF;
+END $$;
 CREATE TABLE IF NOT EXISTS kit_coordinator.events (
  job_id text NOT NULL REFERENCES kit_coordinator.jobs(id), attempt integer NOT NULL, event_id text NOT NULL,
  payload jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT clock_timestamp(),

@@ -45,3 +45,5 @@ broker 是独立 Linux 云端服务，使用固定、受管理员控制的 Kit �
 `demo`、SHA 和 UUID 均为占位值；项目名称须与请求及目标 `quality.json` 的 project 一致。授权匹配整个请求，其他字段变更要重新授权。`grants` 外的配置更改必须重启；重读授权不会将其他配置热更新。参见 [host-test、host-build、deploy-dev 命令模板](../../../templates/delivery/cloud-agent/commands/README.md)，管理员须提供受控检出、固定命令、主机本地密钥获取和实际任务适配；bootstrap 自检不执行这些步骤。
 
 GitHub 两个通道分别依赖已安装并审阅的 `kit-module.yml`、`kit-build.yml`，受信 main、自托管 runner、主机锁、允许列表及有权 dispatch 和读回的凭据；详见 [GitHub 接线](../github.md)。`status` 在有 provider ID 时回读绑定的云助手调用或 GitHub run；GitHub 返回 204 时没有 run ID，需另行核对。未知结果不要自动重发，先核对提供方与实际产物；回读结果本身不替代项目验收。
+
+每次状态查询及提供方回读都只是当时的观察，未能绑定或刷新时不得推断当前健康或成功。身份、授权与结果证据分别审阅；固定配置、项目选择和运行状态的关系见 [目录与配置来源](../../kit-layout.md#配置来源与派生)。

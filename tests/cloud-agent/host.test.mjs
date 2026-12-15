@@ -90,7 +90,11 @@ test('trusted local fixture executes quality, build, and dev release', async (t)
     runs: JSON.stringify(runs),
   });
   assert.equal(candidate.ok, true, JSON.stringify(candidate));
-  assert.equal((await executeHost('host-build', { ...common, recipe: 'android-apk' }, env)).ok, true);
+  const built = await executeHost('host-build', { ...common, recipe: 'android-apk' }, env);
+  assert.equal(built.ok, true);
+  assert.equal(built.buildMode, 'synthetic');
+  assert.match(built.artifactId, /^artifact-/);
+  assert.match(built.artifactSha256, /^[a-f0-9]{64}$/);
   assert.equal((await executeHost('deploy-dev', common, env)).ok, true);
 });
 

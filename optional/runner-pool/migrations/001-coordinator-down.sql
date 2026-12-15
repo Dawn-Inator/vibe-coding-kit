@@ -10,6 +10,7 @@ DROP TABLE kit_coordinator.outbox;
 DROP TABLE kit_coordinator.receipts;
 DROP TABLE kit_coordinator.events;
 DROP TABLE kit_coordinator.jobs;
+DROP FUNCTION IF EXISTS kit_coordinator.guard_claim_v2();
 DROP TABLE kit_coordinator.schema_version;
 DROP SCHEMA kit_coordinator;
 COMMIT;

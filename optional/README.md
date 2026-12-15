@@ -58,3 +58,5 @@ Enabling this category only projects the skill. It does not clone upstream, inst
 ## Project-specific boundaries
 
 These components are reusable sources, not a declaration of project policy. In particular, selecting Alibaba Cloud discovery or Lark does not copy LingoFly account, region, project, incident, or tracker conventions into another project. Projects decide their own credentials, authorization, account setup, and operating procedures.
+
+组件的选用与来源见 [Kit 目录](../tutorial/kit-layout.md)；可选类别与 Delivery 执行器分别配置。

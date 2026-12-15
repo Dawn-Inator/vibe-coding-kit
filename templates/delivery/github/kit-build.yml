@@ -69,7 +69,8 @@ jobs:
           submodules: recursive
           persist-credentials: false
       # Runner service must supply the administrator-controlled KIT_HOST_LOCK_DIRECTORY.
-      - env:
+      - name: Build and write safe job summary
+        env:
           GITHUB_TOKEN: ${{ github.token }}
           KIT_TRUSTED_REPOSITORIES: ${{ vars.KIT_TRUSTED_REPOSITORIES }}
           KIT_TRUSTED_RUNNERS: ${{ vars.KIT_TRUSTED_RUNNERS }}

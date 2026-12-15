@@ -77,7 +77,7 @@ export function createEstate(config, machines) {
   });
   return {
     version: 1,
-    project: 'project',
+    project: config.projectId ?? 'project',
     tier,
     stages,
     monitoring: config.ops === undefined ? tier !== 'rapid' : config.ops.includes('monitoring'),

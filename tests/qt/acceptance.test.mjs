@@ -97,3 +97,28 @@ test('admission engine digest covers selection and execution dependencies', asyn
  const source=readFileSync(new URL('../../src/policy/config.mjs',import.meta.url),'utf8');
  for (const path of ['./selection.mjs','../profiles.mjs','../delivery/catalog.mjs','../delivery/history.mjs','../dispatch/index.mjs','../github-delivery/slots.mjs','../github-delivery/host-lease.mjs']) assert.ok(source.includes("'"+path+"'"),path);
 });
+
+test('display and installed routes share template mappings for every profile and acceptance', async () => {
+  const { branchRows, branchLines } = await import('../../src/profiles.mjs');
+  const expected = {
+    rapid: ['dev:dev:rapid-dev', 'main:prod:rapid-prod'],
+    single: ['main:prod:production'],
+    dual: ['develop:dev:develop', 'main:prod:production'],
+    standard: ['feature/*:dev:feedback', '*/develop:dev:landing', 'develop:dev:develop', 'gate/staging:stg:candidate', 'staging:stg:staging', 'main:prod:production'],
+  };
+  for (const profile of ['rapid', 'single', 'dual', 'standard', 'custom', 'scale']) {
+    const rows = branchRows(profile);
+    assert.deepEqual(rows.map((r) => `${r.pattern}:${r.environment}:${r.gate}`), expected[profile] ?? expected.standard);
+    for (const acceptance of profile === 'rapid' ? ['feedback'] : ['feedback', 'integration', 'release']) {
+      const lines = branchLines(profile, acceptance);
+      for (const row of rows) assert.ok(lines.some((line) => line.startsWith(`${row.pattern} → ${row.environment}:`)));
+      if (profile === 'rapid') assert.ok(lines.every((line) => line.includes('无硬门禁')));
+      else if (acceptance !== 'release') for (const row of rows.filter((r) => r.environment !== 'dev')) assert.ok(lines.some((line) => line.startsWith(`${row.pattern} →`) && line.includes('非发布验收')));
+      if (profile !== 'scale') {
+        const selected = await selectPolicy({ check: true, branchMode: profile, acceptance }, null);
+        assert.deepEqual(selected.files['branch-policy.json'].branches, rows);
+      }
+    }
+  }
+  assert.throws(() => branchLines('rapid', 'release'));
+});

@@ -238,3 +238,18 @@ test('workflow templates use trusted manual refs and self-hosted runners only', 
   }
   assert.match(policy, /name: Require Node 26/);
 });
+
+test('build summary safely distinguishes synthetic, actual and older unknown results', async () => {
+  const { buildSummary } = await import('../../src/github-delivery/cli.mjs');
+  const artifact = { id: 'artifact-abc', sha256: 'a'.repeat(64), synthetic: true, secret: 'never-print-this' };
+  const synthetic = buildSummary('build', { ok: true, artifact });
+  assert.match(synthetic, /Build type: synthetic/);
+  assert.match(synthetic, /artifact-abc/);
+  assert.match(synthetic, new RegExp('a'.repeat(64)));
+  assert.doesNotMatch(synthetic, /never-print-this/);
+  assert.match(buildSummary('build', { ok: true, artifact: { ...artifact, synthetic: false } }), /Build type: actual/);
+  assert.match(buildSummary('build', { ok: true, artifact: { id: 'legacy', sha256: 'oops' } }), /Build type: unknown/);
+  assert.match(buildSummary('build', { ok: true, artifact: 'legacy' }), /Artifact ID: unavailable/);
+  assert.match(buildSummary('plan', { ok: true, artifact }), /unknown \(plan only\)/);
+  assert.match(buildSummary('build', { ok: false, artifact }), /Build type: unknown/);
+});

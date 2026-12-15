@@ -1,22 +1,8 @@
-import { readFileSync, readdirSync, existsSync } from 'node:fs';
-import { join, resolve, relative, dirname, isAbsolute } from 'node:path';
+import { readdirSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
 
 export const BUNDLES = Object.freeze({
-  core: [
-    'coding-discipline',
-    'coding-gate-preflight',
-    'normal-plan',
-    'repository-layout',
-    'manage-knowledge-artifacts',
-    'agent-worktree-lifecycle',
-    'agent-orchestration-guardrails',
-    'agent-task-supervision',
-    'ai-history-memory',
-    'frontend-layering-boundaries',
-    'backend-layering',
-    'glisse',
-    'test-gate-router',
-  ],
+  core: ['coding-gate-preflight', 'agent-worktree-lifecycle', 'agent-orchestration-guardrails', 'agent-task-supervision', 'bugfix-regression-tests', 'test-gate-router', 'ai-history-memory', 'glisse'],
   frontend: [
     'frontend-api-client-contract',
     'frontend-design-draft',
@@ -47,6 +33,67 @@ export const BUNDLES = Object.freeze({
   cloud: ['object-storage-layout', 'static-frontend-delivery', 'incident-evidence-triage'],
   scale: ['architecture-rot-audit', 'ultra-plan', 'task-progress'],
 });
+// Explicit dependencies for published cross-skill links; plain mentions are optional reading.
+export const REQUIRED_DEPENDENCIES = Object.freeze({
+  'agent-orchestration-guardrails': ['agent-task-supervision'],
+  'agent-task-supervision': ['agent-orchestration-guardrails'],
+  'agent-worktree-lifecycle': ['agent-orchestration-guardrails'],
+  'api-contract-change': ['bugfix-regression-tests', 'repository-layout'],
+  'backend-governance-ratchets': ['backend-layering', 'coding-discipline'],
+  'backend-layering': [
+    'api-contract-change',
+    'backend-governance-ratchets',
+    'business-boundary-cards',
+    'coding-discipline',
+  ],
+  'bugfix-regression-tests': ['test-gate-router'],
+  'business-boundary-cards': ['data-architecture-card', 'migration-downpath'],
+  'client-routing-and-deeplink': ['client-telemetry-contract', 'domain-boundary'],
+  'client-telemetry-contract': ['api-contract-change', 'client-routing-and-deeplink', 'domain-boundary'],
+  'coding-discipline': ['architecture-rot-audit', 'backend-governance-ratchets', 'backend-layering'],
+  'coding-gate-preflight': [
+    'agent-orchestration-guardrails',
+    'agent-worktree-lifecycle',
+    'bugfix-regression-tests',
+    'test-gate-router',
+  ],
+  'data-architecture-card': ['business-boundary-cards', 'data-erasure-boundary', 'migration-downpath'],
+  'data-erasure-boundary': ['data-architecture-card', 'migration-downpath', 'test-database-isolation'],
+  'domain-boundary': ['object-storage-layout'],
+  'frontend-api-client-contract': ['api-contract-change', 'frontend-error-display-boundary'],
+  'frontend-design-draft': ['coding-gate-preflight'],
+  'frontend-error-display-boundary': ['frontend-api-client-contract', 'ui-locale-boundary'],
+  'frontend-layering-boundaries': ['backend-governance-ratchets', 'backend-layering'],
+  'migration-downpath': [
+    'business-boundary-cards',
+    'data-architecture-card',
+    'data-erasure-boundary',
+    'test-database-isolation',
+  ],
+  'mobile-app-build': ['api-contract-change', 'repository-layout'],
+  'normal-plan': [
+    'agent-orchestration-guardrails',
+    'agent-worktree-lifecycle',
+    'bugfix-regression-tests',
+    'coding-gate-preflight',
+    'migration-downpath',
+    'test-gate-router',
+  ],
+  'object-storage-layout': ['domain-boundary', 'provider-gateway', 'repository-layout'],
+  'provider-gateway': ['api-contract-change'],
+  'repository-layout': [
+    'backend-layering',
+    'business-boundary-cards',
+    'migration-downpath',
+    'provider-gateway',
+  ],
+  'static-frontend-delivery': ['domain-boundary', 'object-storage-layout'],
+  'task-progress': ['agent-task-supervision', 'manage-knowledge-artifacts'],
+  'test-database-isolation': ['data-erasure-boundary', 'migration-downpath'],
+  'test-gate-router': ['bugfix-regression-tests'],
+  'ui-locale-boundary': ['backend-governance-ratchets', 'frontend-layering-boundaries'],
+  'ultra-plan': ['agent-orchestration-guardrails', 'normal-plan'],
+});
 export function parseBundles(value) {
   if (value === undefined) return undefined;
   if (typeof value !== 'string') throw new Error('Invalid --skill-bundles');
@@ -70,37 +117,13 @@ export function selectBundles(value, { kitRoot, onboarding, fresh = true } = {})
   if (ids.includes('all')) return new Set(names);
   const selected = new Set(['core', ...ids].flatMap((id) => BUNDLES[id]));
   for (const name of selected) if (!known.has(name)) throw new Error(`Bundle skill missing: ${name}`);
-  // Traverse linked local Markdown references as well as public skill links.
-  const skillsRoot = resolve(kitRoot, 'skills');
-  const queue = [join(kitRoot, 'templates', 'loading.md')];
-  const visited = new Set();
-  const enqueueSkills = () => {
-    for (const name of selected) queue.push(join(skillsRoot, name, 'SKILL.md'));
-  };
-  enqueueSkills();
+  const queue = [...selected];
   while (queue.length) {
-    const file = resolve(queue.shift());
-    if (visited.has(file) || !existsSync(file)) continue;
-    visited.add(file);
-    const text = readFileSync(file, 'utf8');
-    for (const match of text.matchAll(/`([a-z][a-z0-9]*(?:-[a-z0-9]+)+)`/g))
-      if (known.has(match[1])) selected.add(match[1]);
-    for (const match of text.matchAll(/\]\(([^)\s]+)(?:\s+[^)]*)?\)/g)) {
-      const link = match[1].split('#')[0];
-      if (!link || isAbsolute(link) || /^[a-z][a-z0-9+.-]*:/i.test(link)) continue;
-      const target = resolve(dirname(file), link);
-      const rel = relative(skillsRoot, target);
-      if (rel.startsWith('..') || isAbsolute(rel)) continue;
-      const parts = rel.split(/[\\/]/);
-      if (known.has(parts[0])) {
-        selected.add(parts[0]);
-        if (/\.md$/i.test(target)) queue.push(target);
-      }
-    }
-    for (const name of selected) {
-      const entry = join(skillsRoot, name, 'SKILL.md');
-      if (!existsSync(entry)) throw new Error(`Bundle skill source missing: ${name}`);
-      if (!visited.has(entry)) queue.push(entry);
+    const name = queue.shift();
+    if (!existsSync(join(kitRoot, 'skills', name, 'SKILL.md'))) throw new Error(`Bundle skill source missing: ${name}`);
+    for (const dependency of REQUIRED_DEPENDENCIES[name] ?? []) {
+      if (!known.has(dependency)) throw new Error(`Bundle dependency missing: ${dependency}`);
+      if (!selected.has(dependency)) { selected.add(dependency); queue.push(dependency); }
     }
   }
   return selected;

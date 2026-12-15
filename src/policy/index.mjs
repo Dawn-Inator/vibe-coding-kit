@@ -1,3 +1,4 @@
+import { outcome } from '../outcome.mjs';
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { createPool } from '../pool/index.mjs';
@@ -285,6 +286,16 @@ async function smoke(root, c, components, options) {
   return { ok: results.every((r) => r.status === 'passed'), results, readback: record.readback };
 }
 
+function withStages(result) {
+  const ran = !!(result.quality || result.architecture || result.static?.length || result.dynamic?.length || result.integrations?.length || result.candidate);
+  const formal = result.candidate;
+  return {...result, stages:outcome({
+    execution: result.blockedAt ? 'failed' : ran ? (result.ok ? 'passed' : 'failed') : 'not-run',
+    acceptance: formal ? (formal.ok ? 'passed' : 'failed') : 'not-run',
+    integration: result.integrations ? (result.integrations.every(x=>x.status==='passed') ? 'passed' : 'failed') : formal?.results ? (formal.results.every(x=>x.status==='passed') ? 'passed' : 'failed') : 'not-run',
+    admission: result.admissionPath ? 'granted' : 'not-granted',
+  })};
+}
 export async function run(root, action, options, components) {
   try {
     const allowed = {
@@ -300,9 +311,10 @@ export async function run(root, action, options, components) {
     const c = await load(root, components);
     if (action === 'plan') return { ok: true, admitted: false, preview: true, plan: plan(root, c, options) };
     if (action === 'smoke') return await smoke(root, c, components, options);
-    return await evaluate(root, c, components, options);
+    return withStages(await evaluate(root, c, components, options));
   } catch (e) {
-    return { ok: false, admitted: false, error: e.message };
+    const result = { ok: false, admitted: false, error: e.message };
+    return action === 'run' ? withStages(result) : result;
   }
 }
 

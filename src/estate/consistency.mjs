@@ -117,6 +117,7 @@ export function checkConsistency(root, model) {
         ? 'rapid'
         : 'standard';
   if (model?.tier !== tier) errors.push('estate tier differs from onboarding');
+  if (config.projectId !== undefined && model?.project !== config.projectId) errors.push('estate project differs from onboarding');
   if (model?.monitoring !== config.ops.includes('monitoring'))
     errors.push('estate monitoring differs from onboarding');
   let planned;
@@ -173,10 +174,16 @@ export function checkConsistency(root, model) {
         new Set(ids(machine.buildHosts)).size !== machine.buildHosts.length
       )
         errors.push('invalid machine host IDs');
-      const hostFields = (hosts) => Array.isArray(hosts) ? hosts.map((h) => ({ id: h?.id, physicalHost: h?.physicalHost || h?.id, environment: h?.environment, slots: h?.slots, modules: Array.isArray(h?.modules) ? [...h.modules].sort() : null })).sort((a, b) => String(a.id).localeCompare(String(b.id))) : null;
+      const hostFields = (hosts) => Array.isArray(hosts) ? hosts.map((h) => ({ id: h?.id, physicalHost: h?.physicalHost || h?.id, environment: h?.environment, slots: h?.slots, physicalSlots: h?.physicalSlots, resources: h?.resources, physicalResources: h?.physicalResources, capabilities: Array.isArray(h?.capabilities) ? [...h.capabilities].sort() : null, projects: Array.isArray(h?.projects) ? [...h.projects].sort() : null, modules: Array.isArray(h?.modules) ? [...h.modules].sort() : null, owner:h?.owner })).sort((a, b) => String(a.id).localeCompare(String(b.id))) : null;
       if (machine.hosts.some((h) => !h || typeof h.id !== 'string' || !h.id || !Number.isInteger(h.slots) || h.slots < 1 || !Array.isArray(h.modules))) errors.push('invalid runner identity, slots or modules');
       if (pool && (pool.mode !== config.pool || !equal(hostFields(pool.hosts), hostFields(machine.hosts)))) errors.push('pool differs from machine plan');
       if (machine.pool && (machine.pool.mode !== config.pool || !equal(hostFields(machine.pool.hosts), hostFields(machine.hosts)))) errors.push('machine pool differs from hosts');
+      const assignments=loaded.get(prefix+'build/assignments.json');
+      if (config.builds.length && assignments) {
+        const buildFields = hosts => Array.isArray(hosts) ? hosts.map(h=>({id:h?.id,physicalHost:h?.physicalHost || h?.id,platforms:Array.isArray(h?.platforms) ? [...h.platforms].sort() : null,shared:h?.shared,os:h?.os,owner:h?.owner})).sort((a,b)=>String(a.id).localeCompare(String(b.id))) : null;
+        if (assignments.pool !== config.buildPool || !equal(buildFields(assignments.hosts),buildFields(machine.buildHosts))) errors.push('build hosts differ from machine plan');
+        if (!Array.isArray(assignments.assignments) || !same(assignments.assignments.map(a=>a.platform),config.builds) || assignments.assignments.some(a=>!Array.isArray(a.hostIds) || !same(a.hostIds,machine.buildHosts.filter(h=>h.platforms.includes(a.platform)).map(h=>h.id)))) errors.push('build assignments differ from machine plan');
+      }
     }
   }
   for (const name of ['aliyun', 'fleet']) {
@@ -193,7 +200,7 @@ export function checkConsistency(root, model) {
     }
     for (const error of validateTopology(net)) errors.push(`${name}: ${error}`);
     const nodes = net.nodes;
-    if (net.project !== 'project' && net.project !== model?.project)
+    if (net.project !== model?.project && !(config.projectId === undefined && net.project === 'project'))
       errors.push(`${name}: project differs from estate`);
     for (const stage of expectedStages) {
       if (!nodes.some((n) => n.id === `${stage}-service` && n.environment === stage))
@@ -225,11 +232,11 @@ export function checkConsistency(root, model) {
         errors.push(`${name}: builders differ from machine plan`);
       for (const node of nodes.filter((n) => n.role === 'runner' && n.hostId)) {
         const host = machine.hosts.find((h) => h.id === node.hostId);
-        if (!host || node.slots !== host.slots || !Array.isArray(node.modules) || !same(node.modules, host.modules || []) || node.physicalHost !== (host.physicalHost || host.id)) errors.push(`${name}: runner identity, slots or modules differ from machine plan`);
+        if (!host || node.slots !== host.slots || !Array.isArray(node.modules) || !same(node.modules, host.modules || []) || node.physicalHost !== (host.physicalHost || host.id) || (host.owner !== undefined && node.owner !== host.owner)) errors.push(`${name}: runner identity, slots, modules or owner differ from machine plan`);
       }
       for (const node of nodes.filter((n) => n.role === 'builder' && n.hostId)) {
         const host = machine.buildHosts.find((h) => h.id === node.hostId);
-        if (!host || node.physicalHost !== (host.physicalHost || host.id) || !Array.isArray(node.platforms) || !same(node.platforms, host.platforms || [])) errors.push(`${name}: builder identity or platforms differ from machine plan`);
+        if (!host || node.physicalHost !== (host.physicalHost || host.id) || !Array.isArray(node.platforms) || !same(node.platforms, host.platforms || []) || node.shared !== host.shared || node.os !== host.os || (host.owner !== undefined && node.owner !== host.owner)) errors.push(`${name}: builder identity, platforms or owner differ from machine plan`);
       }
       if (nodes.some((n) => n.role === 'runner' && n.hostId && n.pool !== config.pool))
         errors.push(`${name}: runner pool differs`);
@@ -238,8 +245,7 @@ export function checkConsistency(root, model) {
   if (networks.length > 1)
     for (const [name, net] of networks.slice(1))
       if (
-        (net.project === 'project' ? model?.project : net.project) !==
-          (networks[0][1].project === 'project' ? model?.project : networks[0][1].project) ||
+        (config.projectId === undefined && net.project === 'project' ? model?.project : net.project) !== (config.projectId === undefined && networks[0][1].project === 'project' ? model?.project : networks[0][1].project) ||
         !same(inventory(net.nodes), inventory(networks[0][1].nodes)) ||
         !same(edgeInventory(net.edges), edgeInventory(networks[0][1].edges))
       )

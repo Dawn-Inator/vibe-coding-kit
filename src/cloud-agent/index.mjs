@@ -1,3 +1,4 @@
+import { outcome } from '../outcome.mjs';
 import { readFileSync, realpathSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -31,6 +32,14 @@ function projectConfig(root) {
   return validateProject(
     JSON.parse(readFileSync(target(root, '.vibe-coding/delivery/cloud-agent.json'), 'utf8')),
   );
+}
+// A workflow's success alone does not prove that a real build was produced.
+export function executionProjection(result) {
+  if (['host-build', 'app-build'].includes(result.operation) && result.state === 'succeeded') {
+    if (result.buildMode === 'synthetic') return 'simulated';
+    if (result.buildMode !== 'command' || !result.artifactId || !result.artifactSha256) return 'unknown';
+  }
+  return result.state;
 }
 const allowed = {
   bootstrap: ['check'],
@@ -97,11 +106,13 @@ export async function run(root, action, options = {}) {
     if (action === 'status') {
       if (typeof options.requestId !== 'string' || !uuid.test(options.requestId))
         throw new Error('Valid requestId required');
+      const result = await status(config.project, options.requestId);
       return {
         ok: true,
         action,
         status: 'queried',
-        result: await status(config.project, options.requestId),
+        stages: outcome({ execution: executionProjection(result) }),
+        result,
         admitted: false,
       };
     }
@@ -121,13 +132,15 @@ export async function run(root, action, options = {}) {
     if (options.operation !== 'host-status') checkout(root, request.revision);
     const digest = digestRequest(request);
     if (action === 'plan') return { ok: true, action, request, digest, admitted: false };
+    const result = await send(request);
     return {
       ok: true,
       action,
       status: 'response-received',
+      stages: outcome({ execution: executionProjection(result) }),
       request,
       digest,
-      result: await send(request),
+      result,
       admitted: false,
     };
   } catch (error) {

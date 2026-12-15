@@ -10,9 +10,9 @@ Exception: if the built-in browser lacks the login session needed for the task, 
 
 Use `node engineering/automation/vibe-coding/bootstrap.mjs skills check` to validate generated skill projections and `node engineering/automation/vibe-coding/bootstrap.mjs worktree status` to inspect managed worktrees.
 
-For ordinary frontend additions or changes, load `frontend-layering-boundaries`; for backend additions or changes, load `backend-layering`. Each guides a reuse-first search and preserves the project's ownership and boundary rules.
+For frontend or backend work, use the relevant frontend or backend skill bundle when available. Those skills guide reuse-first searches and ownership boundaries.
 
-Load `glisse` automatically when the user mentions 液态玻璃 or Liquid Glass, names `glisse`, or the target project uses `glisse`. Generic Apple, iOS or macOS styling alone does not trigger it.
+When the skill is available, load `glisse` automatically when the user mentions 液态玻璃 or Liquid Glass, names `glisse`, or the target project uses `glisse`. Generic Apple, iOS or macOS styling alone does not trigger it.
 
 For new or changed tests, fixtures, suite registrations and architecture guards, load `test-gate-router` and its test authoring reference when available. Keep module acceptance independent of runner layout and release scenarios. Respect project execution permissions.
 

@@ -89,10 +89,11 @@ function parseRecord(data, id) {
     throw new Error('Invalid history record');
   return r;
 }
-export function recordChange(root, writes, previous, state, read) {
+export function recordChange(root, writes, previous, state, read, { onWarning = () => {} } = {}) {
   validateVersion(state);
   const head = readChecked(root, headPath, read, true);
   const parent = parseHead(head);
+  const breakChain = () => { onWarning('Rollback history chain was cleared because a changed file could not be safely recorded'); return head ? [[headPath, null, head]] : []; };
   const changes = [];
   const seen = new Set();
   for (const [path, after, before] of writes) {
@@ -112,12 +113,11 @@ export function recordChange(root, writes, previous, state, read) {
     if ((actual === null) !== (before === null) || (actual && !actual.equals(before)))
       throw new Error('History source changed');
     if (path !== statePath && before && (!previous?.files?.[path] || sha(before) !== previous.files[path]))
-      return head ? [[headPath, null, head]] : [];
+      return breakChain();
     if (
       path !== statePath &&
       ((after && state.files?.[path] !== sha(after)) ||
-        (after === null && Object.hasOwn(state.files ?? {}, path)) ||
-        (before === null && Object.hasOwn(previous?.files ?? {}, path)))
+        (after === null && Object.hasOwn(state.files ?? {}, path)))
     )
       throw new Error('Content does not match managed state');
     if (path === statePath) {
@@ -139,7 +139,7 @@ export function recordChange(root, writes, previous, state, read) {
       secretFree(before);
       secretFree(after);
     } catch {
-      return head ? [[headPath, null, head]] : [];
+      return breakChain();
     }
     changes.push({
       path,
@@ -222,7 +222,6 @@ export function rollback(root, options, { read, applyTransaction, loadState }) {
       ((c.afterHash !== null && currentState.files?.[c.path] !== c.afterHash) ||
         (c.beforeHash !== null && previousState?.files?.[c.path] !== c.beforeHash) ||
         (c.afterHash === null && Object.hasOwn(currentState.files ?? {}, c.path)) ||
-        (c.beforeHash === null && Object.hasOwn(previousState?.files ?? {}, c.path)) ||
         (c.afterHash === null && c.beforeHash === null))
     )
       throw new Error('File no longer managed');

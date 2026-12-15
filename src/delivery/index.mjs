@@ -227,7 +227,7 @@ async function install(root, action, options, setup = null) {
     ? [
         ...new Set([
           ...(previous?.components || []).filter(
-            (name) => !['ops', 'platform', 'architecture', 'release', 'cloud-agent'].includes(name) || setup.components.includes(name),
+            (name) => (!['ops', 'platform', 'architecture', 'release', 'cloud-agent'].includes(name) || setup.components.includes(name)) && !(setup.config.testing === 'off' && ['quality', 'pool', 'policy', 'coordinator'].includes(name)),
           ),
           ...setup.components,
         ]),
@@ -256,7 +256,7 @@ async function install(root, action, options, setup = null) {
   if (
     previous &&
     previous.components.some(
-      (name) => !components.includes(name) && !(setup && ['ops', 'platform', 'architecture', 'release', 'cloud-agent'].includes(name)),
+      (name) => !components.includes(name) && !(setup && (['ops', 'platform', 'architecture', 'release', 'cloud-agent'].includes(name) || (setup.config.testing === 'off' && ['quality', 'pool', 'policy', 'coordinator'].includes(name)))),
     )
   )
     throw new Error('Use delivery disable to deactivate components and their managed workflows before upgrading');
@@ -297,6 +297,14 @@ async function install(root, action, options, setup = null) {
       template(entries, 'policy/github.mjs', '.vibe-coding/delivery/triggers/github.mjs');
   } else if (!setup && ['branchMode', 'testMode', 'trigger'].some((k) => options[k] !== undefined)) {
     throw new Error('Policy options require --components including policy');
+  }
+  if (setup && components.includes('cloud-agent')) {
+    const key = '.vibe-coding/delivery/cloud-agent.json';
+    const currentTemplate = entries.get(key);
+    const value = JSON.parse(currentTemplate.data.toString('utf8'));
+    value.project = setup.config.projectId ?? 'project';
+    if (setup.config.executor === 'cloud-agent' && !value.operations.includes('module-test')) value.operations.push('module-test');
+    entries.set(key, { ...currentTemplate, data: json(value) });
   }
   if (setup) {
     // A disabled test setup still declares branch mappings in machine-readable form.
@@ -377,8 +385,13 @@ async function install(root, action, options, setup = null) {
   const stateBefore = read(root, statePath);
   const next = json(state);
   if (!stateBefore || !stateBefore.equals(next)) writes.push([statePath, next, stateBefore]);
+  else if (writes.some(([path]) => path !== '.gitignore')) writes.push([statePath, next, stateBefore]);
   if (conflicts.length) return { ok: false, action, conflicts, unmanaged, customized, writes: [] };
-  if (previous && writes.length) writes.push(...recordChange(root, writes, previous, state, read));
+  let historyWarning;
+  if (previous && writes.length) {
+    const history = recordChange(root, writes, previous, state, read, { onWarning: message => { historyWarning = message; } });
+    writes.push(...history);
+  }
   if (!options.check) applyTransaction(root, writes);
   return {
     ok: true,
@@ -394,6 +407,7 @@ async function install(root, action, options, setup = null) {
     writes: writes.map(([p]) => p),
     unmanaged,
     customized,
+    ...(historyWarning && { historyWarning }),
   };
 }
 async function doctor(root) {
@@ -426,7 +440,17 @@ async function doctor(root) {
   }
   if (!(read(root, '.gitignore')?.toString('utf8') || '').split(/\r?\n/).includes(ignoreLine))
     problems.push('.gitignore: runtime ignore missing');
+  if (state.onboarding?.executor === 'cloud-agent') {
+    try {
+      const value = JSON.parse(read(root, '.vibe-coding/delivery/cloud-agent.json').toString('utf8'));
+      if (!Array.isArray(value.operations) || !value.operations.includes('module-test')) problems.push('.vibe-coding/delivery/cloud-agent.json: cloud-agent executor requires module-test operation');
+    } catch { problems.push('.vibe-coding/delivery/cloud-agent.json: cannot check module-test operation'); }
+  }
   const reports = {};
+  if (state.onboarding) {
+    const { checkProject } = await import('../onboarding/project.mjs');
+    problems.push(...await checkProject(root, state));
+  }
   if (state.components.includes('policy')) {
     const { inspectPolicy } = await import('../policy/index.mjs');
     reports.policy = await inspectPolicy(root, state.components);
@@ -478,6 +502,10 @@ function disable(root, options) {
   const before = read(root, statePath);
   const after = json(next);
   if (!before.equals(after)) writes.push([statePath, after, before]);
+  else if (writes.length) writes.push([statePath, after, before]);
+  let historyWarning;
+  const history = writes.length ? recordChange(root, writes, state, next, read, { onWarning: message => { historyWarning = message; } }) : [];
+  writes.push(...history);
   if (!options.check) applyTransaction(root, writes);
   return {
     ok: true,
@@ -488,6 +516,7 @@ function disable(root, options) {
       .filter(([p, content]) => p.startsWith('.github/workflows/') && content === null)
       .map(([p]) => p),
     retainedFiles: Object.keys(files),
+    ...(historyWarning && { historyWarning }),
   };
 }
 async function locked(root, operation) {
@@ -534,6 +563,8 @@ export async function run(root, action, options = {}) {
         'ops',
         'platform',
         'cloudAgent',
+        'executor',
+        'projectId',
         'modules',
         'moduleInputs',
         'acceptance',
@@ -573,10 +604,16 @@ export async function run(root, action, options = {}) {
         throw new Error('Components were disabled; explicitly reconfigure delivery setup');
       if (current?.onboarding && !supplied.length)
         return { ok: true, action, unchanged: true, onboarding: current.onboarding, writes: [] };
+      const requestedRemoteForExecutor = (testing) => ['remote', 'hybrid'].includes(testing);
       const prior = current?.onboarding || {};
       const inherited = { ...prior };
+      if (options.testing === 'off' && prior.testing !== 'off') {
+        for (const key of ['modules', 'moduleInputs', 'acceptance', 'trigger', 'testMode', 'executor'])
+          if (options[key] === undefined) delete inherited[key];
+        if (options.buildPool === undefined && prior.buildPool === 'shared') delete inherited.buildPool;
+      }
       if (options.pool === 'exclusive' && options.slots === undefined && prior.pool !== 'exclusive') delete inherited.slots;
-      if (!options.modules && Array.isArray(prior.modules) && !prior.modules.length && ['dedicated', 'mixed'].includes(prior.pool)) {
+      if (options.testing !== 'off' && !options.modules && Array.isArray(prior.modules) && !prior.modules.length && ['dedicated', 'mixed'].includes(prior.pool)) {
         const quality = read(root, '.vibe-coding/delivery/quality.json');
         if (quality) {
           const saved = JSON.parse(quality.toString());
@@ -590,6 +627,10 @@ export async function run(root, action, options = {}) {
         if (options.topology === undefined && (options.profile === 'scale' || (options.profile === 'standard' && prior.profile === 'rapid'))) inherited.topology = true;
       }
       const wasRemote = ['remote', 'hybrid'].includes(prior.testing);
+      if (wasRemote && prior.executor === undefined && ['remote', 'hybrid'].includes(options.testing ?? prior.testing) && options.executor === undefined) inherited.executor = 'coordinator';
+      if (options.testing !== undefined && options.testing !== prior.testing && options.executor === undefined && !(wasRemote && ['remote', 'hybrid'].includes(options.testing) && prior.executor === undefined)) delete inherited.executor;
+      if ((options.cloudAgent === 'no' || options.cloudAgent === false) && options.executor === undefined && inherited.executor === 'cloud-agent') inherited.executor = requestedRemoteForExecutor(options.testing ?? prior.testing) ? 'coordinator' : 'local';
+      if (options.github !== undefined && options.executor === undefined && (options.github === 'no' || options.github === false) && ['github', 'cloud-agent'].includes(inherited.executor)) inherited.executor = requestedRemoteForExecutor(options.testing ?? prior.testing) ? 'coordinator' : 'local';
       const requestedRemote = ['remote', 'hybrid'].includes(options.testing ?? prior.testing);
       if (
         wasRemote &&
@@ -619,18 +660,19 @@ export async function run(root, action, options = {}) {
       const plan = setupPlan(chosen);
       if (current?.onboarding) {
         if (
-          current.components.some((name) => ['quality', 'architecture'].includes(name)) &&
+          plan.config.testing !== 'off' && current.components.some((name) => ['quality', 'architecture'].includes(name)) &&
           JSON.stringify(inherited.modules) !== JSON.stringify(plan.config.modules)
         )
           throw new Error(
             'Changing modules requires disabling quality, policy, architecture and release first; review retained starter files before reconfiguring',
           );
-        const previousPlan = setupPlan({ ...current.onboarding, modules: inherited.modules });
+        const previousPlan = setupPlan({ ...current.onboarding, modules: options.testing === 'off' ? prior.modules : inherited.modules });
         if (
           previousPlan.components.some(
             (name) =>
               !['ops', 'platform', 'architecture', 'release', 'cloud-agent'].includes(name) &&
               current.components.includes(name) &&
+              !(plan.config.testing === 'off' && ['quality', 'pool', 'policy', 'coordinator'].includes(name)) &&
               !plan.components.includes(name),
           )
         )
@@ -663,6 +705,7 @@ export async function run(root, action, options = {}) {
         }
         const { setupPlan } = await import('../onboarding/plan.mjs');
         let saved = current.onboarding;
+        if (['remote', 'hybrid'].includes(saved.testing) && saved.executor === undefined) saved = { ...saved, executor: 'coordinator' };
         if (Array.isArray(saved.modules) && !saved.modules.length && ['dedicated', 'mixed'].includes(saved.pool)) {
           const quality = read(root, '.vibe-coding/delivery/quality.json');
           if (quality) { const parsed = JSON.parse(quality.toString()); if (parsed.modules?.length) saved = { ...saved, modules: parsed.modules.map(item => item.id) }; }
@@ -696,15 +739,24 @@ export async function run(root, action, options = {}) {
   if (!componentAction || options.positional.length !== 2)
     throw new Error(`Usage: delivery ${action} <action> [options]`);
   const component = await import(`../${action}/index.mjs`);
-  if (action === 'release' && componentAction === 'deploy' && state.onboarding && (state.onboarding.acceptance ?? (state.onboarding.profile === 'rapid' ? 'feedback' : 'release')) !== 'release') throw new Error('Release deploy requires release acceptance');
-  if (
-    action === 'release' &&
-    componentAction === 'deploy' &&
-    !options.check &&
-    state.components.includes('policy')
-  ) {
-    const { requireAdmission } = await import('../policy/index.mjs');
-    await requireAdmission(root, state.components, options);
+  if (action === 'release' && componentAction === 'deploy') {
+    const { outcome } = await import('../outcome.mjs');
+    let admitted = false;
+    let started = false;
+    try {
+      if (state.onboarding && (state.onboarding.acceptance ?? (state.onboarding.profile === 'rapid' ? 'feedback' : 'release')) !== 'release') throw new Error('Release deploy requires release acceptance');
+      if (!options.check && state.components.includes('policy')) {
+        const { requireAdmission } = await import('../policy/index.mjs');
+        await requireAdmission(root, state.components, options);
+        admitted = (options.environment || 'dev') !== 'dev';
+      }
+      started = true;
+      const result = await component.run(root, componentAction, options);
+      return { ...result, stages: outcome({ execution: options.check ? 'not-run' : result.ok ? 'passed' : 'failed', deployment: options.check ? 'not-run' : result.ok ? 'passed' : 'failed', admission: admitted ? 'granted' : 'not-granted' }) };
+    } catch (error) {
+      error.stages = outcome({ execution: options.check ? 'not-run' : 'failed', deployment: started && !options.check ? 'failed' : 'not-run', admission: admitted ? 'granted' : 'not-granted' });
+      throw error;
+    }
   }
   if (action === 'architecture' || action === 'policy')
     return component.run(root, componentAction, options, state.components);

@@ -11,6 +11,5 @@ const result = await run(root, 'policy', {
   artifact: process.env.KIT_POLICY_ARTIFACT || undefined,
 });
 console.log(JSON.stringify(result));
-if (result.ok && result.feedbackOnly && !result.admitted) {
-  console.log('Change feedback only: selected modules passed; other modules are unverified.');
-} else if (!result.ok || !result.admitted) process.exitCode = 1;
+if (result.ok && !result.admitted) console.log('Checks passed; no release admission was granted.');
+if (!result.ok) process.exitCode = 1;

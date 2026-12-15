@@ -23,3 +23,9 @@ Platform 按 `src/platform/<领域>/<模块ID>.mjs` 组织，指南对应 `tutor
 规范内容以 [通用规范索引](standards/README.md)及其页面为真源；skills 提供触发与操作入口，guidance 作为参考。技能选择见 [技能包](skill-bundles.md)，项目迁移见 [Delivery 迁移](delivery/migrations.md)。
 
 Cloud Agent 的项目配置归消费项目，broker 与主机接线由管理员负责；见 [Cloud Agent](delivery/cloud-agent/README.md)。
+
+## 配置来源与派生
+
+项目的 `.vibe-coding/delivery/onboarding.json` 保存 setup 选择，`install.json` 记录受管理文件状态；质量、机池、策略等各组件配置由项目维护，是对应执行的输入。`machine-plan.json` 和拓扑视图是依据选择生成的规划，不等于在线主机或调度凭证；网络以 `network/topology.json` 为主，旧路径仅在文件缺失时虚拟映射。修改后通过 doctor 与对应组件检查发现漂移，不把生成声明当成云端状态。
+
+Core 提供项目初始化和技能；[Delivery](delivery/README.md)组织配置与验收；执行可选 local、GitHub、Coordinator 或 Cloud Agent；[基础设施](delivery/topology.md)与 Estate 负责离线规划。实际云资源、身份、授权和证据由项目与管理员维护。

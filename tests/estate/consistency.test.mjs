@@ -105,7 +105,7 @@ test('installed setup requires onboarding file', () => {
   }
 });
 
-test('network placeholder inherits customized project; explicit project must match', () => {
+test('legacy network placeholder inherits customized project; other explicit project must match', () => {
   const root = dir();
   try {
     const model = fixture(root);
@@ -179,11 +179,13 @@ test('custom host identity is accepted when machine, pool and topology agree', (
     const model = fixture(root), base = join(root, '.vibe-coding/delivery');
     const machinePath = join(base, 'machine-plan.json'), poolPath = join(base, 'pool.json'), topologyPath = join(base, 'network/topology.json');
     const machine = JSON.parse(readFileSync(machinePath)), pool = JSON.parse(readFileSync(poolPath)), topology = JSON.parse(readFileSync(topologyPath));
-    for (const hosts of [machine.hosts, machine.pool.hosts, pool.hosts]) { hosts[0].id = 'custom-runner'; hosts[0].physicalHost = 'actual-host'; }
+    for (const hosts of [machine.hosts, ...(machine.pool ? [machine.pool.hosts] : []), pool.hosts]) { hosts[0].id = 'custom-runner'; hosts[0].physicalHost = 'actual-host'; }
     const node = topology.nodes.find((n) => n.role === 'runner'); node.hostId = 'custom-runner'; node.physicalHost = 'actual-host';
     writeFileSync(machinePath, JSON.stringify(machine)); writeFileSync(poolPath, JSON.stringify(pool)); writeFileSync(topologyPath, JSON.stringify(topology));
     assert.deepEqual(checkConsistency(root, model), []);
     node.slots++; writeFileSync(topologyPath, JSON.stringify(topology));
-    assert.ok(checkConsistency(root, model).some((e) => e.includes('slots or modules')));
+    assert.ok(checkConsistency(root, model).some((e) => e.includes('slots, modules')));
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+test('machine pool projection rejects resource and project drift',()=>{const root=dir();try{const model=fixture(root);const path=join(root,'.vibe-coding/delivery/pool.json');const pool=JSON.parse(readFileSync(path));pool.hosts[0].projects=['other'];writeFileSync(path,JSON.stringify(pool));assert.ok(checkConsistency(root,model).some(e=>e.includes('pool differs')));}finally{rmSync(root,{recursive:true,force:true});}});
+test('explicit onboarding project rejects topology with another project',()=>{const root=dir();try{const model=fixture(root),base=join(root,'.vibe-coding/delivery');const configPath=join(base,'onboarding.json'),config=JSON.parse(readFileSync(configPath));config.projectId='my-project';writeFileSync(configPath,JSON.stringify(config));model.project='my-project';assert.ok(checkConsistency(root,model).some(e=>e.includes('topology: project differs')));}finally{rmSync(root,{recursive:true,force:true});}});

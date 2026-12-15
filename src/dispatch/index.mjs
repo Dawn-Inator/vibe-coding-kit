@@ -1,3 +1,5 @@
+import { outcome } from '../outcome.mjs';
+import { run as cloudAgentRun } from '../cloud-agent/index.mjs';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { target } from '../delivery/index.mjs';
@@ -28,6 +30,7 @@ export async function run(root, options = {}, components = []) {
       'testDb',
       'submission',
       'runner',
+      'requestId',
     ]);
     for (const key of Object.keys(options))
       if (!allowed.has(key)) throw new Error(`Unsupported test option: ${key}`);
@@ -47,7 +50,10 @@ export async function run(root, options = {}, components = []) {
     if (testing && !['local', 'remote', 'hybrid', 'off'].includes(testing))
       throw new Error('Invalid testing configuration');
     if (testing === 'off') throw new Error('Testing is disabled');
-    const executor = options.executor ?? (['remote', 'hybrid'].includes(testing) ? 'coordinator' : 'local');
+    const executor =
+      options.executor ??
+      state.onboarding?.executor ??
+      (['remote', 'hybrid'].includes(testing) ? 'coordinator' : 'local');
     if (
       executor === 'coordinator' &&
       (!components.includes('coordinator') || !state.components.includes('coordinator'))
@@ -58,7 +64,13 @@ export async function run(root, options = {}, components = []) {
       !(state.onboarding ? state.onboarding.github === true : state.github === true)
     )
       throw new Error('GitHub workflows are not enabled');
-    if (!['local', 'coordinator', 'github'].includes(executor)) throw new Error('Invalid executor');
+    if (
+      executor === 'cloud-agent' &&
+      (!components.includes('cloud-agent') || !state.components.includes('cloud-agent'))
+    )
+      throw new Error('Enable cloud-agent');
+    if (!['local', 'coordinator', 'github', 'cloud-agent'].includes(executor))
+      throw new Error('Invalid executor');
     if (options.execute !== undefined && !['yes', 'no'].includes(options.execute))
       throw new Error('execute must be yes or no');
     if (
@@ -71,8 +83,17 @@ export async function run(root, options = {}, components = []) {
       executor !== 'coordinator'
     )
       throw new Error('coordinator options require coordinator executor');
-    if (options.runner !== undefined && executor !== 'github')
-      throw new Error('runner requires github executor');
+    if (options.runner !== undefined && !['github', 'cloud-agent'].includes(executor))
+      throw new Error('runner requires github or cloud-agent executor');
+    if (options.requestId !== undefined && executor !== 'cloud-agent')
+      throw new Error('requestId requires cloud-agent executor');
+    if (
+      executor === 'cloud-agent' &&
+      (!options.module || !options.runner || !/^[a-f0-9]{40}$/.test(options.revision ?? ''))
+    )
+      throw new Error('cloud-agent requires a module, runner and full revision');
+    if (executor === 'cloud-agent' && options.execute === 'yes' && !options.requestId)
+      throw new Error('cloud-agent execution requires explicit requestId');
     if (
       options.module !== undefined &&
       (typeof options.module !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(options.module))
@@ -118,13 +139,46 @@ export async function run(root, options = {}, components = []) {
       throw new Error('Module is not selected by policy');
     const modules = options.module ? [options.module] : selected;
     const common = { executor, revision: revision ?? null, branch, modules, policy: p, admitted: false };
-    if (options.execute !== 'yes') return { ok: true, status: 'planned', ...common };
+    if (executor === 'cloud-agent') {
+      const action = options.execute === 'yes' ? 'run' : 'plan';
+      const response = await cloudAgentRun(root, action, {
+        operation: 'module-test',
+        module: options.module,
+        runner: options.runner,
+        revision,
+        ...(options.requestId ? { requestId: options.requestId } : {}),
+        ...(action === 'run' ? { execute: 'yes' } : {}),
+      });
+      return {
+        ...common,
+        ok: response.ok,
+        status: response.ok ? (action === 'run' ? 'submitted' : 'planned') : 'failed',
+        cloudAgent: response,
+        stages: outcome({
+          execution:
+            action === 'plan'
+              ? 'not-run'
+              : response.ok && ['submitted', 'running'].includes(response.result?.state)
+                ? 'submitted'
+                : 'unknown',
+          acceptance: 'not-run',
+        }),
+      };
+    }
+    if (options.execute !== 'yes')
+      return {
+        ok: true,
+        status: 'planned',
+        ...common,
+        stages: outcome({ execution: 'not-run', acceptance: 'not-run' }),
+      };
     if (!modules.length)
       return {
         ok: true,
         status: 'no-op',
         ...common,
         reason: 'No modules selected; no tests or admission performed',
+        stages: outcome({ execution: 'not-run', acceptance: 'not-run' }),
       };
     if (executor === 'github')
       return {
@@ -135,37 +189,45 @@ export async function run(root, options = {}, components = []) {
         instructions:
           'Manually dispatch each input on the trusted control branch after checking workflow requirements.',
         dispatchInputs: modules.map((module) => ({ revision, module, runner: options.runner ?? null })),
+        stages: outcome({ execution: 'not-run', acceptance: 'not-run' }),
       };
     if (executor === 'local') {
-      const outcome = await runQuality(root, {
+      const qualityResult = await runQuality(root, {
         revision,
         modules,
         ...(options.pool ? { pool: options.pool } : {}),
       });
-      return { ...common, ...outcome, admitted: false, status: outcome.ok ? 'completed' : 'failed' };
+      return {
+        ...common,
+        ...qualityResult,
+        admitted: false,
+        status: qualityResult.ok ? 'completed' : 'failed',
+        stages: outcome({ execution: qualityResult.ok ? 'passed' : 'failed', acceptance: 'not-run' }),
+      };
     }
     const outcomes = [];
-    // Bound submissions independently; a failed module never cancels its peers.
-    for (let i = 0; i < modules.length; i += 3) {
-      const batch = await Promise.all(
-        modules.slice(i, i + 3).map(async (module) => {
-          try {
-            const result = await coordinatorRun(root, 'submit', {
-              module,
-              revision,
-              database: options.database,
-              testDb: options.testDb,
-              ...(options.submission ? { submission: options.submission } : {}),
-            });
-            if (!result.ok || !result.job) throw new Error(result.error || 'No job returned');
-            return { module, ok: true, job: result.job };
-          } catch (error) {
-            return { module, ok: false, error: error.message };
-          }
-        }),
-      );
-      outcomes.push(...batch);
+    // Fixed worker count replenishes immediately; every submission is observed.
+    let next = 0;
+    async function worker() {
+      while (next < modules.length) {
+        const index = next++;
+        const module = modules[index];
+        try {
+          const result = await coordinatorRun(root, 'submit', {
+            module,
+            revision,
+            database: options.database,
+            testDb: options.testDb,
+            ...(options.submission ? { submission: options.submission } : {}),
+          });
+          if (!result.ok || !result.job) throw new Error(result.error || 'No job returned');
+          outcomes[index] = { module, ok: true, job: result.job };
+        } catch (error) {
+          outcomes[index] = { module, ok: false, error: error.message };
+        }
+      }
     }
+    await Promise.all(Array.from({ length: Math.min(3, modules.length) }, () => worker()));
     jobs.push(...outcomes.filter((x) => x.ok).map((x) => x.job));
     const failed = outcomes.some((x) => !x.ok);
     return {
@@ -175,6 +237,10 @@ export async function run(root, options = {}, components = []) {
       jobs,
       outcomes,
       reason: 'Submitted jobs are not test results',
+      stages: outcome({
+        execution: failed ? (jobs.length ? 'partial' : 'unknown') : 'submitted',
+        acceptance: 'not-run',
+      }),
     };
   } catch (error) {
     return {
@@ -182,6 +248,7 @@ export async function run(root, options = {}, components = []) {
       admitted: false,
       status: jobs.length ? 'partial-submission' : 'failed',
       error: error.message,
+      stages: outcome({ execution: jobs.length ? 'partial' : 'not-run', acceptance: 'not-run' }),
       ...(jobs.length ? { jobs } : {}),
     };
   }

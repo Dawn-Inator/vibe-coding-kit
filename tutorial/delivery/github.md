@@ -45,3 +45,5 @@ Dispatch **Kit manual build** with a revision, runner key, and recipe ID. Choose
 升级前先停止并确认所有旧版与新版任务退出，再部署一致版本并启用容量文件。旧版锁、崩溃残留或异常 guard 不按 PID/时间自动判定过期；等待有上限，超时后由管理员核实全部进程确已退出，再手工恢复锁目录。没有接入此协议的任务不受预算约束，不可与参与者安全共享容量。预算仅约束声明的资源，不能保证进程实际消耗；还须依靠容器或系统配额、主机监控及可信工作负载。
 
 同名 `exclusiveResource` 在所有参与进程间互斥，不同名称仍受 slot 与资源上限约束；仅在同一锁目录内生效。锁状态不合法、状态文件为符号链接或资源记录冲突时拒绝执行，由管理员排查恢复。
+
+The build job writes a concise job summary with action, status, build type, artifact ID and SHA-256. A build is labeled synthetic or actual only when the returned manifest explicitly identifies it; older results without that field display unknown. A plan is not a build. The summary does not establish platform validity, signing or delivery. Only validated fields are displayed; do not put credentials in manifests or outputs.

@@ -285,6 +285,17 @@ export async function quality(env, api) {
   assert(env.KIT_HOST_LOCK_DIRECTORY && process.env.KIT_HOST_LOCK_DIRECTORY === env.KIT_HOST_LOCK_DIRECTORY, 'quality requires the host budget directory in the worker environment');
   return qualityUnlocked(env, api);
 }
+// Only validated, non-secret fields are rendered from a selected revision's result.
+export function buildSummary(action, result) {
+  const artifact = result?.artifact && typeof result.artifact === 'object' ? result.artifact : null;
+  const id = typeof artifact?.id === 'string' && /^artifact-[a-z0-9-]{1,80}$/.test(artifact.id) ? artifact.id : 'unavailable';
+  const digest = typeof artifact?.sha256 === 'string' && /^[a-f0-9]{64}$/.test(artifact.sha256) ? artifact.sha256 : 'unavailable';
+  let kind = 'unknown';
+  if (action === 'build' && result?.ok === true && artifact?.synthetic === true) kind = 'synthetic';
+  else if (action === 'build' && result?.ok === true && artifact?.synthetic === false) kind = 'actual';
+  const status = result?.ok === true ? 'success' : 'failed';
+  return `## Build feedback\n\n- Action: ${action === 'build' ? 'build' : 'plan'}\n- Status: ${status}\n- Build type: ${kind}${action === 'plan' ? ' (plan only)' : ''}\n- Artifact ID: ${id}\n- SHA-256: ${digest}\n\nBuild authorization does not cover signing, upload, or publication.\n`;
+}
 export function assertNode26(version = process.versions.node) {
   assert(/^26\.\d+\.\d+$/.test(version), 'Node 26.x is required');
 }
@@ -317,8 +328,11 @@ export async function main(env = process.env) {
         revision: env.INPUT_REVISION,
         ...(env.INPUT_ACTION === 'build' ? { execute: 'yes' } : {}),
       });
-      console.log(JSON.stringify(result));
-      if (!result.ok) throw new Error('build operation failed');
+      const summary = buildSummary(env.INPUT_ACTION, result);
+      assert(env.GITHUB_STEP_SUMMARY, 'GITHUB_STEP_SUMMARY is required');
+      await appendFile(env.GITHUB_STEP_SUMMARY, summary);
+      console.log(summary);
+      if (!result?.ok) throw new Error('build operation failed');
     });
   } else throw new Error('expected select, quality, or build');
 }

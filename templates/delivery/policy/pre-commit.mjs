@@ -9,4 +9,4 @@ const result = await run(root, 'policy', {
   execute: 'yes',
 });
 console.log(JSON.stringify(result));
-if (!result.ok || !result.admitted) process.exitCode = 1;
+if (!result.ok) process.exitCode = 1;

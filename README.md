@@ -32,7 +32,7 @@ The runtime under `src/` is called directly from the pinned checkout. Consumers 
 
 - [`skills/`](skills/) contains the current reusable skills (backend, frontend, data, workflow and agent-orchestration). Projects select and extend them according to their own needs.
 - Apple / Liquid Glass 前端规范：[`glisse`](skills/glisse/SKILL.md) 集成上游 [`0kzh/glisse`](https://github.com/0kzh/glisse) 全部组件规则与 `--lg-*` 主题规范（触发词：`Apple前端` / `液态玻璃`，保留上游 MIT 协议于 [`skills/glisse/LICENSE`](skills/glisse/LICENSE)）。
-- [`optional/`](optional/) contains the [`catalog.json`](optional/catalog.json) and sources grouped by physical type under [`plugins/`](optional/plugins/) and [`skills/`](optional/skills/); the [optional components guide](optional/README.md) maps these paths to installation categories.
+- [`optional/`](optional/) contains the [`catalog.json`](optional/catalog.json) and sources under [`skills/`](optional/skills/) and [`runner-pool/`](optional/runner-pool/); the [optional components guide](optional/README.md) maps these paths to installation categories.
 - 域名与对象存储规范：[`domain-boundary`](skills/domain-boundary/SKILL.md) 提供 `api` / `dev-api` 等命名模板；[`object-storage-layout`](skills/object-storage-layout/SKILL.md) 提供分桶、环境隔离与对象目录规则。
 - [`tutorial/`](tutorial/) explains the methods and tradeoffs behind the skills. Tutorial examples are illustrative, not mandatory project policy.
 - [分支与测试准入策略](tutorial/delivery/policy.md) 可选启用静态检查、动态测试、阶段准入和提交前或 GitHub 事件适配。默认不触发测试或部署。
@@ -143,3 +143,7 @@ Kit's own `npm test` runs test files with CPU-aware concurrency capped at four b
 ## Cloud Agent
 
 [Cloud Agent 指南](tutorial/delivery/cloud-agent/README.md)介绍可选接入、远程请求和独立回读；默认不部署云资源或授予生产权限。
+
+## 能力导航
+
+Core 包含技能、工作区与项目初始化；[Delivery](tutorial/delivery/README.md)管理配置与验收；执行方式包括本机、GitHub、Coordinator 和 [Cloud Agent](tutorial/delivery/cloud-agent/README.md)；基础设施声明见 [Topology](tutorial/delivery/topology.md) 与 [Estate](tutorial/delivery/estate/README.md)。具体权威配置与派生文件见[目录说明](tutorial/kit-layout.md)。

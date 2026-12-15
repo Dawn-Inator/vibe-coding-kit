@@ -12,6 +12,7 @@ export const digest = (value) => createHash('sha256').update(JSON.stringify(valu
 const engineFiles = [
   '../../cli.mjs',
   './index.mjs',
+  '../outcome.mjs',
   './config.mjs',
   './checkout.mjs',
   './selection.mjs',

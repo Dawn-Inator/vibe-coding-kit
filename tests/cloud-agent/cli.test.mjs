@@ -48,3 +48,12 @@ test('rejects unsupported options and accidental network actions', async (t) => 
   assert.equal((await run(root, 'plan', { operation: 'host-status', stage: 'prod' })).ok, false);
   assert.equal((await run(root, 'bootstrap', { token: 'secret' })).ok, false);
 });
+
+test('build projection distinguishes synthetic and unverified workflows', async () => {
+  const {executionProjection}=await import('../../src/cloud-agent/index.mjs');
+  for (const operation of ['host-build','app-build']) {
+    assert.equal(executionProjection({operation,state:'succeeded',buildMode:'synthetic'}),'simulated');
+    assert.equal(executionProjection({operation,state:'succeeded'}),'unknown');
+    assert.equal(executionProjection({operation,state:'succeeded',buildMode:'command',artifactId:'artifact-1',artifactSha256:'a'.repeat(64)}),'succeeded');
+  }
+});

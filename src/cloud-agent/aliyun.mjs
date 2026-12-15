@@ -186,7 +186,52 @@ export async function refreshAliyun(
     item.CommandId !== command
   )
     return { state: 'unknown' };
-  if (item.InvocationStatus === 'Success') return { state: item.ExitCode === 0 ? 'succeeded' : 'unknown' };
+  if (item.InvocationStatus === 'Success') {
+    if (item.ExitCode !== 0) return { state: 'unknown' };
+    if (receipt.operation !== 'host-build') return { state: 'succeeded' };
+    try {
+      if (
+        typeof receipt.requestId !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(receipt.requestId)
+      )
+        throw new Error();
+      const encoded = item.Output;
+      if (
+        typeof encoded !== 'string' ||
+        !encoded ||
+        encoded.length > 8192 ||
+        !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)
+      )
+        throw new Error();
+      const bytes = Buffer.from(encoded, 'base64');
+      if (bytes.toString('base64') !== encoded) throw new Error();
+      const payload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+      if (!payload || Object.keys(payload).sort().join(',') !== 'ok,result' || payload.ok !== true)
+        throw new Error();
+      const result = payload.result;
+      if (
+        !result ||
+        Object.keys(result).sort().join(',') !==
+          'artifactId,artifactSha256,buildMode,ok,operation,requestId' ||
+        result.ok !== true ||
+        result.operation !== 'host-build' ||
+        result.requestId !== receipt.requestId ||
+        !['synthetic', 'command'].includes(result.buildMode) ||
+        typeof result.artifactId !== 'string' ||
+        !/^artifact-[a-z0-9-]{1,100}$/.test(result.artifactId) ||
+        !/^[a-f0-9]{64}$/.test(result.artifactSha256 || '')
+      )
+        throw new Error();
+      return {
+        state: 'succeeded',
+        buildMode: result.buildMode,
+        artifactId: result.artifactId,
+        artifactSha256: result.artifactSha256,
+      };
+    } catch {
+      return { state: 'unknown' };
+    }
+  }
   if (
     ['Invalid', 'Aborted', 'Failed', 'Error', 'Timeout', 'Cancelled', 'Terminated'].includes(
       item.InvocationStatus,

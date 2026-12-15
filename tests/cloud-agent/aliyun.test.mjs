@@ -160,3 +160,13 @@ test('empty STS token is omitted and mixed-case provider IDs are accepted', asyn
     }),
   );
 });
+test('build refresh accepts only bounded request-bound structured output and redacts logs', async () => {
+  const { refreshAliyun } = await import('../../src/cloud-agent/aliyun.mjs');
+  const receipt = {operation:'host-build',state:'submitted',providerId:'t-build1234',requestId:base.requestId};
+  const result = {ok:true,operation:'host-build',requestId:base.requestId,buildMode:'synthetic',artifactId:'artifact-123',artifactSha256:'a'.repeat(64)};
+  const encode = x => Buffer.from(JSON.stringify(x)).toString('base64');
+  const item = {InvokeId:receipt.providerId,InstanceId:config.instanceId,CommandId:config.commands['host-build'],InvocationStatus:'Success',ExitCode:0};
+  const call = async output => refreshAliyun(receipt,config,{...options,transport:async()=>({status:200,body:JSON.stringify({Invocation:{InvocationResults:{InvocationResult:[{...item,Output:output}]}}})})});
+  assert.deepEqual(await call(encode({ok:true,result})),{state:'succeeded',buildMode:'synthetic',artifactId:'artifact-123',artifactSha256:'a'.repeat(64)});
+  for (const output of ['secret raw logs',encode({ok:true,result:{...result,requestId:'wrong'}}),encode({ok:true,result:{...result,extra:'private'}}),encode({ok:true,result:{...result,artifactSha256:'bad'}}),encode({ok:true,result:{...result,buildMode:'preview'}})]) assert.deepEqual(await call(output),{state:'unknown'});
+});

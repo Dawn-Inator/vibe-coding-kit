@@ -80,3 +80,11 @@ test('redacts underlying transport errors', async () => {
   });
   await assert.rejects(c.send(request), (e) => !e.message.includes(env.KIT_CLOUD_AGENT_TOKEN));
 });
+
+test('construction evidence and status metadata are accepted only when safe', async () => {
+  const build={version:1,project:'demo',operation:'host-build',requestId:request.requestId,revision:'a'.repeat(40),recipe:'build'};
+  const r={version:1,project:'demo',requestId:build.requestId,operation:'host-build',digest:digestRequest(build),state:'succeeded',buildMode:'command',artifactId:'artifact-1',artifactSha256:'a'.repeat(64)};
+  const c=createClient({env,transport:async()=>({status:200,body:JSON.stringify(r)})});
+  assert.equal((await c.send(build)).buildMode,'command');
+  r.artifactId='secret with spaces'; await assert.rejects(c.send(build));
+});

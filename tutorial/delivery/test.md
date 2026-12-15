@@ -13,8 +13,12 @@ node .vibe-coding/kit/cli.mjs delivery test --branch develop --revision <完整4
 
 GitHub 选项只返回手动 workflow 路径和每模块的 revision、module、runner 输入，不发起 API 请求；须核对可信 runner、控制分支及 workflow 的其他前置条件后由授权人员手动触发。执行返回值区分 planned、completed、failed、submitted、partial-submission、manual-handoff 和 no-op；只有具体 Quality 回执能够说明模块测试结果，任何状态都不是发布准入。参见 [策略](policy.md) 与 [质量](quality.md)。
 
-默认执行器读取安装配置：local 选择 local；remote 或 hybrid 选择 coordinator（不会自动启动本机工作器）；旧版没有 onboarding 的安装默认 local。可用 `--executor` 显式覆盖；coordinator 必须已启用，github 必须在安装配置中启用。测试关闭或安装配置需要重新配置时拒绝运行。规划省略 `--branch` 时尝试读取当前 Git 分支，无法读取则要求显式指定。
+默认执行器优先读取 `onboarding.executor`；显式 `--executor` 优先于安装配置。旧配置未设置 executor 时，remote 或 hybrid 选择 coordinator，local 选择 local；没有 onboarding 时保守选择 local。coordinator 和 cloud-agent 必须已启用对应组件，github 必须在安装配置中启用。测试关闭或安装配置需要重新配置时拒绝运行。规划省略 `--branch` 时尝试读取当前 Git 分支，无法读取则要求显式指定。
 
-远程执行前，按 [Coordinator 准备指南](coordinator.md) 准备专用测试控制数据库与 `PGSERVICE`、迁移、可信机器和同一 SHA 的干净检出，再启动合适的 worker；Kit 不自动创建这些资源。提交最多三个模块同时进行，每个模块独立返回结果；失败不会取消其他模块，`outcomes` 列出各自句柄或错误。提交结果丢失时须先查询状态再处理，不能将未知结果当成未提交。GitHub 手动输入与 `kit-module.yml` 的 `revision`、`module`、`runner` 一致；该 workflow 还要求可信控制分支及 runner 配置。
+远程执行准备分三种：Coordinator 需要按 [准备指南](coordinator.md) 配置专用 PostgreSQL 测试控制库与 `PGSERVICE`、迁移、可信机器和同一 SHA 的干净检出，并启动 worker；GitHub 手动交接与 Cloud Agent 不需要该 Coordinator 控制库，分别按 [GitHub](github.md) 和 [Cloud Agent](cloud-agent/README.md) 完成受信工作流、runner 和授权接线。Kit 不自动创建这些资源。提交最多三个模块同时进行，一个结束后立即补入下一个，每个模块独立返回结果；失败不会取消其他模块，`outcomes` 列出各自句柄或错误。提交结果丢失时须先查询状态再处理，不能将未知结果当成未提交。GitHub 手动输入与 `kit-module.yml` 的 `revision`、`module`、`runner` 一致；该 workflow 还要求可信控制分支及 runner 配置。
 
 兼容性说明：已有 `delivery policy run` 的行为仍按其自身实现本地执行；选用远程测试时使用此 `delivery test` 入口提交任务，不能把任务提交当作 policy 准入。
+
+Cloud Agent 可配置多个模块，但每次计划只选一个模块，并需要独立 broker 精确请求授权。仅启用组件默认只允许 `host-status`；明确在 setup 选择 `--executor cloud-agent` 时生成配置额外允许 `module-test`，不等于授权执行。可选 `--executor cloud-agent --module <模块> --runner <可信runner键> --revision <完整SHA>`。规划复用 `module-test` 的离线计划并生成 request ID；必须在干净的精确检出执行规划。确认后带上规划返回的 `--request-id <UUID> --execute yes` 才会发送，模块、runner、revision 须与原计划一致；请核对返回的 request 与 digest。该入口不会自动发送计划，发送响应也不代表测试通过。Cloud Agent 的授权、状态和请求约束见 [Cloud Agent](cloud-agent/README.md)。
+
+返回的 `stages` 单独表达执行和验收：计划、手动 GitHub 交接为 `not-run`；任务已提交为 `submitted`；部分提交为 `partial`，无法确定的远程结果为 `unknown`。验收始终 `not-run`，不会赋予发布准入。

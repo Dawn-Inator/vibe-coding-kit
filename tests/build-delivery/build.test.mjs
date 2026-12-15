@@ -52,6 +52,11 @@ test('synthetic artifacts verify, versions increase and tampering is detected', 
   const first = await run(root, 'build', { recipe: 'apk', revision: 'demo-1' });
   const second = await run(root, 'build', { recipe: 'apk', revision: 'demo-1' });
   assert.equal(first.ok, true);
+  assert.equal(first.buildMode, 'synthetic');
+  assert.equal(first.artifactId, first.artifact.id);
+  assert.equal(first.artifactSha256, first.artifact.sha256);
+  assert.equal(first.stages.execution, 'simulated');
+  assert.equal(first.stages.admission, 'not-granted');
   assert.equal(second.ok, true);
   assert.equal(first.artifact.buildVersion, 1);
   assert.equal(second.artifact.buildVersion, 2);
@@ -71,7 +76,10 @@ test('check and invalid synthetic production build do not allocate', async (t) =
   assert.equal((await run(f.root, 'build', { recipe: 'apk', revision: 'demo-1' })).ok, false);
   f.config.recipes[0].environment = 'dev';
   f.save();
-  assert.equal((await run(f.root, 'build', { recipe: 'apk', revision: 'demo-1', check: true })).ok, true);
+  const preview = await run(f.root, 'build', { recipe: 'apk', revision: 'demo-1', check: true });
+  assert.equal(preview.ok, true);
+  assert.equal(preview.stages.execution, 'not-run');
+  assert.equal(preview.artifactId, undefined);
   assert.equal((await run(f.root, 'build', { recipe: 'apk', revision: 'demo-1' })).artifact.buildVersion, 1);
 });
 
@@ -98,6 +106,10 @@ test('command workflow gates, binds recipe, and rejects repeat side effects', as
   assert.equal((await run(f.root, 'build', { recipe: 'apk', revision })).ok, false);
   const result = await run(f.root, 'build', { recipe: 'apk', revision, execute: 'yes' });
   assert.equal(result.ok, true, result.error);
+  assert.equal(result.buildMode, 'command');
+  assert.equal(result.stages.execution, 'passed');
+  assert.equal(result.stages.admission, 'not-granted');
+  assert.equal(result.artifactSha256, result.artifact.sha256);
   const artifact = result.artifact.id;
   assert.equal((await run(f.root, 'upload', { artifact, execute: 'yes', approve: 'yes' })).ok, false);
   assert.equal((await run(f.root, 'sign', { artifact, execute: 'yes' })).ok, false);

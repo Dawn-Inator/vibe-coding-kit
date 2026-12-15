@@ -45,3 +45,12 @@ test('exclusive pool generated for onboarding and runner is accepted by schema e
   assert.equal(runner.pool, 'exclusive');
   assert.ok(schema.$defs.node.properties.pool.enum.includes(runner.pool));
 });
+
+test('project application targets identifiers and leaves business strings alone', async () => {
+  const {applyProject,checkProject}=await import('../../src/onboarding/project.mjs');
+  const machines={hosts:[{projects:['project']}],pool:{hosts:[{projects:['project']}]}};
+  const files={'.vibe-coding/delivery/quality.json':{project:'demo',modules:[{id:'project'}]},'.vibe-coding/delivery/network/topology.json':{project:'project'},'.vibe-coding/delivery/pool.json':{hosts:[{projects:['project']}]},'custom.json':{project:'business'}};
+  applyProject(files,machines,{projectId:'acme'});
+  assert.equal(files['.vibe-coding/delivery/quality.json'].project,'acme');assert.equal(files['.vibe-coding/delivery/quality.json'].modules[0].id,'project');assert.equal(files['custom.json'].project,'business');assert.deepEqual(machines.hosts[0].projects,['acme']);
+  const root=mkdtempSync(join(tmpdir(),'project-check-'));try {mkdirSync(join(root,'.vibe-coding/delivery'),{recursive:true});writeFileSync(join(root,'.vibe-coding/delivery/quality.json'),JSON.stringify({project:'demo'}));const state={onboarding:{projectId:'acme'},components:['quality'],files:{'.vibe-coding/delivery/quality.json':'hash'}};assert.match((await checkProject(root,state))[0],/differs/);assert.deepEqual(await checkProject(root,{components:['quality'],files:state.files}),[]);}finally{rmSync(root,{recursive:true,force:true});}
+});

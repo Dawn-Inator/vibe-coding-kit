@@ -190,6 +190,18 @@
     },
     "cloudAgent": {
       "type": "boolean"
+    },
+    "executor": {
+      "enum": [
+        "local",
+        "github",
+        "coordinator",
+        "cloud-agent"
+      ]
+    },
+    "projectId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,62}$"
     }
   },
   "allOf": [
@@ -367,6 +379,88 @@
         "properties": {
           "slots": {
             "const": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "testing": {
+            "const": "off"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "executor"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "executor"
+        ],
+        "properties": {
+          "executor": {
+            "const": "local"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "testing": {
+            "enum": [
+              "local",
+              "hybrid"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "executor"
+        ],
+        "properties": {
+          "executor": {
+            "enum": [
+              "github",
+              "cloud-agent"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "github": {
+            "const": true
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "executor"
+        ],
+        "properties": {
+          "executor": {
+            "const": "cloud-agent"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "cloudAgent"
+        ],
+        "properties": {
+          "cloudAgent": {
+            "const": true
           }
         }
       }

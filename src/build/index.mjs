@@ -1,3 +1,4 @@
+import { outcome } from '../outcome.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import {
@@ -308,7 +309,7 @@ export async function run(projectRoot, action, options = {}) {
       const rev = revision(options.revision);
       if (recipe.mode === 'synthetic' && recipe.environment === 'prod')
         throw new Error('Synthetic builds cannot target prod');
-      if (options.check) return { ok: true, action, recipe: recipe.id, revision: rev, effects: 'none' };
+      if (options.check) return { ok: true, action, recipe: recipe.id, revision: rev, effects: 'none', buildMode: recipe.mode, stages: outcome({ execution: 'not-run' }) };
       if (recipe.mode === 'command') {
         if (options.execute !== 'yes') throw new Error('Command build requires --execute yes');
         verifyCheckout(root, rev);
@@ -330,7 +331,8 @@ export async function run(projectRoot, action, options = {}) {
         bytes = readFileSync(safe(root, recipe.output));
       }
       if (!bytes.length) throw new Error('Empty artifact');
-      return { ok: true, artifact: manifest(root, data, recipe, rev, version, bytes) };
+      const artifact = manifest(root, data, recipe, rev, version, bytes);
+      return { ok: true, artifact, buildMode: recipe.mode, artifactId: artifact.id, artifactSha256: artifact.sha256, stages: outcome({ execution: recipe.mode === 'synthetic' ? 'simulated' : 'passed' }) };
     }
     if (['sign', 'upload', 'testflight'].includes(action)) {
       const artifact = loadArtifact(root, options.artifact);

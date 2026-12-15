@@ -72,3 +72,19 @@ test('doctor accepts valid customized project and rejects invalid project', asyn
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('explicit project IDs bind all enabled components and ignore disabled components', async () => {
+  const root=mkdtempSync(join(tmpdir(),'cloud-agent-id-'));
+  try {
+    await run(root,'setup',{profile:'rapid',cloudAgent:'yes',projectId:'my-project',confirm:'yes'});
+    const path=join(root,'.vibe-coding/delivery/cloud-agent.json');
+    const data=JSON.parse(readFileSync(path));
+    assert.equal(data.project,'my-project');
+    data.project='other-project'; writeFileSync(path,JSON.stringify(data));
+    assert.ok((await run(root,'doctor')).problems.some(p=>p.includes('project differs')));
+    const disabled=await run(root,'setup',{cloudAgent:'no',confirm:'yes'});assert.equal(disabled.ok,true);
+    assert.ok(!(await run(root,'doctor')).problems.some(p=>p.includes('cloud-agent.json')));
+  } finally {rmSync(root,{recursive:true,force:true});}
+});
+test('legacy setup without project ID detects different enabled component IDs',async()=>{const root=mkdtempSync(join(tmpdir(),'cloud-agent-cross-'));try{await run(root,'setup',{profile:'rapid',testing:'local',cloudAgent:'yes',confirm:'yes'});const path=join(root,'.vibe-coding/delivery/cloud-agent.json');const data=JSON.parse(readFileSync(path));data.project='other-project';writeFileSync(path,JSON.stringify(data));assert.ok((await run(root,'doctor')).problems.some(p=>p.includes('project differs')));}finally{rmSync(root,{recursive:true,force:true});}});

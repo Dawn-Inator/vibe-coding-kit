@@ -23,3 +23,5 @@
 按需阅读 [测试与验收](test.md)、[模块输入](modules.md)、[隔离执行](isolated.md)、[迁移](migrations.md)及 [Estate 签名](estate/signatures.md)。可信 main 与隔离执行的权限边界应分别配置。
 
 按需了解 [Cloud Agent](cloud-agent/README.md)：远程操作和权限边界需要管理员配置与独立回读。
+
+Core、Delivery、执行和基础设施的职责与配置来源见 [Kit 目录](../kit-layout.md)；操作的具体权威说明以对应组件指南为准。

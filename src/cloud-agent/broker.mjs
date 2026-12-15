@@ -1,6 +1,7 @@
 import { mkdir, lstat, open, readFile, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { bounded, BROKER_TIMEOUT_MS } from './timing.mjs';
 import { validateProject, validateRequest, validateGrant, digestRequest } from './contract.mjs';
 
 const safeId = (value) => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9-]{0,127}$/.test(value);
@@ -28,6 +29,20 @@ export function createBroker({ config, directory, dispatch, refresh, loadConfig 
   const refreshing = new Map();
   if (refresh !== undefined && typeof refresh !== 'function') throw new Error('invalid refresh');
   const active = new Map();
+  const construction = (operation, result) => {
+    const evidence = {};
+    if (operation === 'host-build') {
+      if (['synthetic', 'command'].includes(result?.buildMode)) evidence.buildMode = result.buildMode;
+      if (
+        typeof result?.artifactId === 'string' &&
+        /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(result.artifactId)
+      )
+        evidence.artifactId = result.artifactId;
+      if (typeof result?.artifactSha256 === 'string' && /^[a-f0-9]{64}$/.test(result.artifactSha256))
+        evidence.artifactSha256 = result.artifactSha256;
+    }
+    return evidence;
+  };
   const ready = (async () => {
     await mkdir(directory, { recursive: true, mode: 0o700 });
     const stat = await lstat(directory);
@@ -89,15 +104,22 @@ export function createBroker({ config, directory, dispatch, refresh, loadConfig 
       await unlink(tmp).catch(() => {});
     }
   }
+  const view = (r, fresh = false, lastRefreshAt = null, refreshError = 'not-refreshed') => ({
+    ...r,
+    fresh,
+    observedAt: Number.isSafeInteger(r.observedAt) ? r.observedAt : null,
+    lastRefreshAt,
+    refreshError,
+  });
   async function status(projectId, requestId) {
     await ready;
     if (projectId !== config.project || !safeId(requestId)) throw new Error('invalid request');
-    if (pending.has(requestId)) return pending.get(requestId).promise;
+    if (pending.has(requestId)) return view(await pending.get(requestId).promise);
     const receipt = await load(requestId);
     if (receipt.state === 'running' && !receipt.providerId && !active.has(requestId)) {
       const unknown = { ...receipt, state: 'unknown' };
       await replace(unknown);
-      return unknown;
+      return view(unknown);
     }
     if (
       refresh &&
@@ -107,27 +129,39 @@ export function createBroker({ config, directory, dispatch, refresh, loadConfig 
     ) {
       if (refreshing.has(requestId)) return refreshing.get(requestId);
       const work = (async () => {
+        const attemptedAt = Date.now();
         try {
-          const current = await loadConfig();
-          if (fixed(current) !== fixed(config)) throw new Error('configuration changed');
-          const result = await refresh(receipt, current);
-          if (!['running', 'succeeded', 'failed'].includes(result?.state)) return receipt;
-          const updated = { ...receipt, state: result.state };
+          const result = await bounded(async () => {
+            const current = await loadConfig();
+            if (fixed(current) !== fixed(config)) return { configChanged: true };
+            return refresh(receipt, current);
+          });
+          if (result?.configChanged) return view(receipt, false, attemptedAt, 'config-changed');
+          if (!['running', 'succeeded', 'failed'].includes(result?.state))
+            return view(receipt, false, attemptedAt, 'unknown-result');
+          const observedAt = Date.now();
+          const updated = {
+            ...receipt,
+            state: result.state,
+            observedAt,
+            ...construction(receipt.operation, result),
+          };
           await replace(updated);
-          return updated;
+          return view(updated, true, observedAt, null);
         } catch {
-          return receipt;
+          return view(receipt, false, attemptedAt, 'refresh-failed');
         }
       })().finally(() => refreshing.delete(requestId));
       refreshing.set(requestId, work);
       return work;
     }
-    return receipt;
+    return view(receipt);
   }
   async function submitOnce(request) {
     await ready;
     validateRequest(request);
-    const current = await loadConfig();
+    const startedAt = Date.now();
+    const current = await bounded(() => loadConfig());
     validateProject({
       version: current?.version,
       project: current?.project,
@@ -145,6 +179,15 @@ export function createBroker({ config, directory, dispatch, refresh, loadConfig 
       throw new Error('invalid request');
     const digest = digestRequest(request);
     if (typeof digest !== 'string' || !digest) throw new Error('invalid digest');
+    // Existing identical IDs are read-only replays even after the grant expires or is revoked.
+    try {
+      const previous = await load(request.requestId);
+      if (previous.digest !== digest || previous.operation !== request.operation)
+        throw new Error('request id conflict');
+      return previous;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
     if (request.operation !== 'host-status') {
       const authorized = current.grants.some((grant) => {
         const expires = typeof grant.expiresAt === 'number' ? grant.expiresAt : Date.parse(grant.expiresAt);
@@ -183,19 +226,32 @@ export function createBroker({ config, directory, dispatch, refresh, loadConfig 
       await f.close();
       f = null;
       await syncDir();
-      let timer;
       try {
-        const result = await Promise.race([
-          Promise.resolve().then(() => dispatch(request, config)),
-          new Promise((resolve) => {
-            timer = setTimeout(() => resolve({ state: 'unknown' }), 30000);
-          }),
-        ]);
+        const result = await bounded(
+          async () => {
+            const latest = await loadConfig();
+            if (Date.now() - startedAt >= BROKER_TIMEOUT_MS) throw new Error('dispatch deadline expired');
+            if (fixed(latest) !== fixed(config) || !Array.isArray(latest.grants))
+              throw new Error('configuration changed');
+            for (const grant of latest.grants) validateGrant(grant);
+            if (
+              request.operation !== 'host-status' &&
+              !latest.grants.some(
+                (g) => Date.parse(g.expiresAt) > Date.now() && digestRequest(g.request) === digest,
+              )
+            )
+              throw new Error('not authorized');
+            return dispatch(request, latest);
+          },
+          Math.max(1, BROKER_TIMEOUT_MS - (Date.now() - startedAt)),
+        );
         const state = states.has(result?.state) ? result.state : 'unknown';
         const receipt = {
           ...base,
           state,
+          ...(state !== 'unknown' ? { observedAt: Date.now() } : {}),
           ...(result?.providerId && safeProvider(result.providerId) ? { providerId: result.providerId } : {}),
+          ...construction(request.operation, result),
         };
         await replace(receipt);
         return receipt;
@@ -203,8 +259,6 @@ export function createBroker({ config, directory, dispatch, refresh, loadConfig 
         const receipt = { ...base, state: 'unknown' };
         await replace(receipt);
         return receipt;
-      } finally {
-        clearTimeout(timer);
       }
     } finally {
       if (f) await f.close();

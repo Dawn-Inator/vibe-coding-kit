@@ -112,8 +112,21 @@ export async function executeHost(operation, parameters, env = process.env) {
         execute: 'yes',
         approve: 'yes',
       });
-      if (!result.ok) throw new Error('Build failed');
-      return { ok: true, operation, requestId: request.requestId };
+      if (
+        !result.ok ||
+        !['synthetic', 'command'].includes(result.buildMode) ||
+        !/^artifact-[a-z0-9-]+$/.test(result.artifactId || '') ||
+        !/^[a-f0-9]{64}$/.test(result.artifactSha256 || '')
+      )
+        throw new Error('Build failed');
+      return {
+        ok: true,
+        operation,
+        requestId: request.requestId,
+        buildMode: result.buildMode,
+        artifactId: result.artifactId,
+        artifactSha256: result.artifactSha256,
+      };
     }
     if (!state.components.includes('release') || !state.components.includes('policy'))
       throw new Error('Release and policy required');

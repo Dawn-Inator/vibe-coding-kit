@@ -1,4 +1,5 @@
 import { request as httpsRequest } from 'node:https';
+import { CLIENT_TIMEOUT_MS } from './timing.mjs';
 import { validateRequest, digestRequest, routes } from './contract.mjs';
 
 const uuid = (x) =>
@@ -6,7 +7,7 @@ const uuid = (x) =>
 const project = (x) => typeof x === 'string' && /^[a-z][a-z0-9-]{0,62}$/.test(x);
 const digest = (x) => typeof x === 'string' && /^[0-9a-f]{64}$/.test(x);
 const limit = 65536,
-  timeoutMs = 10000;
+  timeoutMs = CLIENT_TIMEOUT_MS;
 function config(env) {
   let u;
   try {
@@ -41,7 +42,17 @@ function receipt(value) {
   )
     throw new Error('Invalid cloud agent receipt');
   const fields = ['version', 'project', 'requestId', 'operation', 'digest', 'state'];
-  const allowed = new Set([...fields, 'providerId']);
+  const allowed = new Set([
+    ...fields,
+    'providerId',
+    'buildMode',
+    'artifactId',
+    'artifactSha256',
+    'fresh',
+    'observedAt',
+    'lastRefreshAt',
+    'refreshError',
+  ]);
   if (
     Object.getOwnPropertySymbols(value).length ||
     Object.getOwnPropertyNames(value).length !== Object.keys(value).length ||
@@ -55,6 +66,23 @@ function receipt(value) {
     !Object.hasOwn(routes, value.operation) ||
     !digest(value.digest) ||
     !['submitted', 'running', 'succeeded', 'failed', 'unknown'].includes(value.state) ||
+    (Object.hasOwn(value, 'buildMode') &&
+      (value.operation !== 'host-build' || !['synthetic', 'command'].includes(value.buildMode))) ||
+    (Object.hasOwn(value, 'artifactId') &&
+      (value.operation !== 'host-build' ||
+        typeof value.artifactId !== 'string' ||
+        !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value.artifactId))) ||
+    (Object.hasOwn(value, 'artifactSha256') &&
+      (value.operation !== 'host-build' || !digest(value.artifactSha256))) ||
+    (Object.hasOwn(value, 'fresh') && typeof value.fresh !== 'boolean') ||
+    ['observedAt', 'lastRefreshAt'].some(
+      (k) =>
+        Object.hasOwn(value, k) && value[k] !== null && (!Number.isSafeInteger(value[k]) || value[k] < 0),
+    ) ||
+    (Object.hasOwn(value, 'refreshError') &&
+      ![null, 'not-refreshed', 'unknown-result', 'config-changed', 'refresh-failed'].includes(
+        value.refreshError,
+      )) ||
     (Object.hasOwn(value, 'providerId') &&
       (typeof value.providerId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value.providerId)))
   )

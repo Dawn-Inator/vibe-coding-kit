@@ -71,3 +71,5 @@
 按需查看 [技能包](skill-bundles.md)、[测试与验收](delivery/test.md)、[模块接入](delivery/modules.md)、[隔离执行](delivery/isolated.md)和[迁移](delivery/migrations.md)。
 
 需要跨本地与云端使用同一操作契约时，参见 [Cloud Agent](delivery/cloud-agent/README.md)。
+
+按 [目录与配置来源](kit-layout.md) 区分 Core、Delivery、执行器与基础设施。

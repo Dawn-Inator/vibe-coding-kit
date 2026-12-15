@@ -98,6 +98,7 @@ function requirements(module) {
         throw new Error('invalid resource requirement');
       resources[key] = Math.max(resources[key] ?? 0, value);
     }
+  resources.cpu ??= 1;
   return { requires, resources };
 }
 function checkCheckout(root, sha) {
@@ -145,17 +146,77 @@ async function reclaim(options) {
     options,
   );
 }
-async function claim(options, project, sha, moduleId, host, physicalHost, pool) {
+// Sharing is enabled only when the trusted host budget is explicitly installed and
+// matches this runner's configured physical capacity. Otherwise one module per host.
+export async function reservation(host, pool, req) {
+  const fallback = { exclusive: true, slots: 1, resources: req.resources };
+  const directory = process.env.KIT_HOST_LOCK_DIRECTORY;
+  if (!directory || pool === 'exclusive') return fallback;
+  try {
+    const { validateHostDirectory } = await import('../github-delivery/host-lease.mjs');
+    validateHostDirectory(directory);
+    const directoryStat = await lstat(directory);
+    const authority = { directory, dev: String(directoryStat.dev), ino: String(directoryStat.ino) };
+    const file = join(directory, 'kit-delivery-capacity.json');
+    const st = await lstat(file);
+    if (!st.isFile() || st.isSymbolicLink() || st.uid !== process.getuid() || st.mode & 0o022)
+      return fallback;
+    const c = JSON.parse(await readFile(file, 'utf8'));
+    const keys = ['cpu', 'memoryMb', 'db', 'diskMb'];
+    if (
+      c.version !== 1 ||
+      !Number.isSafeInteger(c.slots) ||
+      c.slots < 1 ||
+      c.slots !== host.physicalSlots ||
+      !c.resources ||
+      keys.some(
+        (k) =>
+          !Number.isFinite(c.resources[k]) ||
+          c.resources[k] < 0 ||
+          c.resources[k] !== host.physicalResources[k],
+      )
+    )
+      return fallback;
+    return {
+      exclusive: false,
+      slots: c.slots,
+      authority,
+      capacity: Object.fromEntries(keys.map((k) => [k, c.resources[k]])),
+      resources: Object.fromEntries(keys.map((k) => [k, req.resources[k] ?? 0])),
+    };
+  } catch {
+    return fallback;
+  }
+}
+async function claim(options, project, sha, moduleId, host, physicalHost, pool, budget) {
   const token = randomUUID();
   const text = await query(
-    `WITH host_lock AS (SELECT pg_try_advisory_xact_lock(hashtextextended('kit-host:' || :'physicalhost',0)) AS locked), candidate AS (
-    SELECT j.id FROM kit_coordinator.jobs j, host_lock h WHERE h.locked AND j.state='queued' AND j.project=:'project' AND j.revision=:'revision' AND j.module=:'module'
-    AND NOT EXISTS (SELECT 1 FROM kit_coordinator.jobs b WHERE b.state='running' AND COALESCE(b.physical_host,b.host)=:'physicalhost')
-    ORDER BY j.created_at,j.id FOR UPDATE OF j SKIP LOCKED LIMIT 1
-  ), claimed AS (UPDATE kit_coordinator.jobs j SET state='running', attempt=j.attempt+1, token=:'token', host=:'host', physical_host=:'physicalhost', pool=:'pool', lease_until=clock_timestamp()+interval '60 seconds', updated_at=clock_timestamp() FROM candidate c WHERE j.id=c.id RETURNING j.*)
-  SELECT row_to_json(c) FROM (SELECT ${jobFields}, token FROM claimed) c;`,
+    `BEGIN;
+    SELECT pg_advisory_xact_lock(hashtextextended('kit-host:' || :'physicalhost',0));
+    SET LOCAL kit_coordinator.claim_version = '2';
+    WITH candidate AS (
+      SELECT j.id FROM kit_coordinator.jobs j WHERE j.state='queued' AND j.project=:'project' AND j.revision=:'revision' AND j.module=:'module'
+      AND NOT EXISTS (SELECT 1 FROM kit_coordinator.jobs b WHERE b.state='running' AND COALESCE(b.physical_host,b.host)=:'physicalhost'
+        AND (b.host_reservation IS NULL OR (b.host_reservation->>'exclusive')::boolean OR (:'budget'::jsonb->>'exclusive')::boolean OR b.host_reservation->'authority' IS DISTINCT FROM (:'budget'::jsonb->'authority') OR b.host_reservation->'capacity' IS DISTINCT FROM (:'budget'::jsonb->'capacity') OR b.host_reservation->>'slots' IS DISTINCT FROM (:'budget'::jsonb->>'slots')))
+      AND ((:'budget'::jsonb->>'exclusive')::boolean OR (
+        (SELECT count(*) FROM kit_coordinator.jobs b WHERE b.state='running' AND COALESCE(b.physical_host,b.host)=:'physicalhost') < (:'budget'::jsonb->>'slots')::integer
+        AND NOT EXISTS (SELECT 1 FROM jsonb_each_text(:'budget'::jsonb->'capacity') cap WHERE
+          COALESCE((SELECT sum((b.host_reservation->'resources'->>cap.key)::numeric) FROM kit_coordinator.jobs b WHERE b.state='running' AND COALESCE(b.physical_host,b.host)=:'physicalhost'),0) + COALESCE((:'budget'::jsonb->'resources'->>cap.key)::numeric,0) > cap.value::numeric)))
+      ORDER BY j.created_at,j.id FOR UPDATE OF j SKIP LOCKED LIMIT 1
+    ), claimed AS (UPDATE kit_coordinator.jobs j SET state='running', attempt=j.attempt+1, token=:'token', host=:'host', physical_host=:'physicalhost', pool=:'pool', host_reservation=:'budget'::jsonb, lease_until=clock_timestamp()+interval '60 seconds', updated_at=clock_timestamp() FROM candidate c WHERE j.id=c.id RETURNING j.*)
+    SELECT row_to_json(c) FROM (SELECT ${jobFields}, token FROM claimed) c;
+    COMMIT;`,
     options,
-    { project, revision: sha, module: moduleId, host, physicalhost: physicalHost, pool, token },
+    {
+      project,
+      revision: sha,
+      module: moduleId,
+      host,
+      physicalhost: physicalHost,
+      pool,
+      token,
+      budget: JSON.stringify(budget),
+    },
   );
   return parseJsonLines(text)[0];
 }
@@ -216,6 +277,7 @@ async function work(root, options) {
       host,
       id(matched.physicalHost ?? matched.id, 'physical host'),
       pool,
+      await reservation(matched, pool, req),
     );
     if (job) assignedHost = matched;
     if (job) break;
@@ -359,11 +421,25 @@ export async function run(root, action, options = {}) {
       ok: true,
       backend: 'postgresql',
       migration: 'optional/runner-pool/migrations/001-coordinator.sql',
+      migrations: [
+        'optional/runner-pool/migrations/001-coordinator.sql',
+        'optional/runner-pool/migrations/002-shared-capacity.sql',
+      ],
+      downgrade: 'optional/runner-pool/migrations/002-shared-capacity-down.sql',
       requires: ['psql', 'PGSERVICE', 'dedicated test control database', 'trusted clean checkout'],
     };
   if (action === 'migrate') {
     await query(await readFile(migration, 'utf8'), options);
-    return { ok: true, version: 1 };
+    await query(
+      await readFile(
+        fileURLToPath(
+          new URL('../../optional/runner-pool/migrations/002-shared-capacity.sql', import.meta.url),
+        ),
+        'utf8',
+      ),
+      options,
+    );
+    return { ok: true, version: 2 };
   }
   if (action === 'submit') return submit(root, options);
   if (action === 'work') return work(root, options);
@@ -379,11 +455,27 @@ export async function run(root, action, options = {}) {
     );
     return { ok: result === '1', cancelled: result === '1' };
   }
+  if (action === 'down-v2') {
+    if (options.confirmEmpty !== 'yes')
+      throw new Error('down-v2 requires --confirm-empty yes after fencing workers');
+    await query(
+      await readFile(
+        fileURLToPath(
+          new URL('../../optional/runner-pool/migrations/002-shared-capacity-down.sql', import.meta.url),
+        ),
+        'utf8',
+      ),
+      options,
+    );
+    return { ok: true, version: 1 };
+  }
   if (action === 'down') {
     if (options.confirmEmpty !== 'yes') throw new Error('down requires --confirm-empty yes');
     await query(
       await readFile(
-        fileURLToPath(new URL('../../optional/runner-pool/migrations/001-coordinator-down.sql', import.meta.url)),
+        fileURLToPath(
+          new URL('../../optional/runner-pool/migrations/001-coordinator-down.sql', import.meta.url),
+        ),
         'utf8',
       ),
       options,
@@ -407,7 +499,8 @@ export async function run(root, action, options = {}) {
     return { ok: true, notifications: parseJsonLines(text) };
   }
   if (action === 'ack') {
-    if (typeof options.id !== 'string' || !/^[0-9a-f]{64}$/.test(options.id)) throw new Error('invalid outbox id');
+    if (typeof options.id !== 'string' || !/^[0-9a-f]{64}$/.test(options.id))
+      throw new Error('invalid outbox id');
     await query(
       `UPDATE kit_coordinator.outbox SET delivered_at=COALESCE(delivered_at,clock_timestamp()) WHERE id=:'id';`,
       options,

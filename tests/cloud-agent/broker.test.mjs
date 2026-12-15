@@ -35,7 +35,10 @@ test('precise grant and persistent idempotence', async () => {
     assert.deepEqual(await b.submit(request), first);
     assert.equal(calls, 1);
     await assert.rejects(b.submit({ ...request, revision: 'b'.repeat(40) }));
-    assert.deepEqual(await b.status('project', request.requestId), first);
+    const status = await b.status('project', request.requestId);
+    assert.equal(status.state, first.state);
+    assert.equal(status.fresh, false);
+    assert.equal(status.refreshError, 'not-refreshed');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -101,6 +104,7 @@ test('concurrent identical requests share one dispatch and grants can be revoked
     assert.deepEqual(await first, await second);
     assert.equal(calls, 1);
     current = { ...original, grants: [] };
+    assert.equal((await b.submit(request)).state, 'succeeded');
     await assert.rejects(b.submit({ ...request, requestId: 'a38f1243-f530-43d2-b36f-630d5049c18e' }));
     current = { ...original, project: 'other' };
     await assert.rejects(b.submit(request));
@@ -136,12 +140,17 @@ test('explicit status refreshes provider state without redispatch', async () => 
     assert.equal((await b.submit(request)).state, 'submitted');
     assert.equal((await b.submit(request)).state, 'submitted');
     assert.equal(checks, 0);
-    assert.equal((await b.status('project', request.requestId)).state, 'submitted');
+    const stale = await b.status('project', request.requestId);
+    assert.equal(stale.state, 'submitted');
+    assert.equal(stale.fresh, false);
+    assert.equal(stale.refreshError, 'refresh-failed');
     const [a, c] = await Promise.all([
       b.status('project', request.requestId),
       b.status('project', request.requestId),
     ]);
     assert.equal(a.state, 'succeeded');
+    assert.equal(a.fresh, true);
+    assert.equal(a.refreshError, null);
     assert.deepEqual(a, c);
     assert.equal(a.providerId, 'run-1');
     assert.equal(checks, 2);
@@ -177,4 +186,14 @@ test('request is snapshotted before asynchronous dispatch', async () => {
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('unknown refresh is stale and never invents an observation', async () => {
+  const dir=await mkdtemp(path.join(os.tmpdir(),'broker-'));
+  try {
+    const config={version:1,project:'project',operations:['host-test'],grants:[{request,expiresAt:'2099-01-01T00:00:00.000Z'}]};
+    const broker=createBroker({config,directory:dir,dispatch:async()=>({state:'submitted',providerId:'run-1'}),refresh:async()=>({state:'unknown'})});
+    const first=await broker.submit(request); const result=await broker.status('project',request.requestId);
+    assert.equal(result.state,'submitted'); assert.equal(result.observedAt,first.observedAt); assert.equal(result.fresh,false); assert.equal(result.refreshError,'unknown-result'); assert.equal(typeof result.lastRefreshAt,'number');
+  } finally { await rm(dir,{recursive:true,force:true}); }
 });

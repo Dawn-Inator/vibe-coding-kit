@@ -124,3 +124,17 @@ test('rejects rollback extra options and does not snapshot customized files', ()
     rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+test('managed repair can be rolled back to a missing file', () => {
+  const f = fixture();
+  try {
+    const original = enc({ value: 1 });
+    const previous = { version: 1, components: ['quality'], files: { [configPath]: hash(original) } };
+    const state = { ...previous };
+    f.applyTransaction(f.root, [[statePath, enc(previous), null]]);
+    const writes = [[configPath, original, null], [statePath, enc(state), enc(previous)]];
+    f.applyTransaction(f.root, [...writes, ...recordChange(f.root, writes, previous, state, f.read)]);
+    assert.equal(rollback(f.root, { confirm: 'yes' }, f).ok, true);
+    assert.equal(f.read(f.root, configPath), null);
+  } finally { rmSync(f.root, { recursive: true, force: true }); }
+});

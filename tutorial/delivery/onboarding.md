@@ -15,17 +15,19 @@ node .vibe-coding/kit/cli.mjs delivery setup --project-root . --profile rapid --
 
 查看预览的文件、组件和冲突后，按选定参数应用。非交互的 `delivery setup` 必须提供 `--profile`，去掉 `--check` 即会应用；`--confirm yes` 可跳过终端提问，`--confirm no` 取消。首次安装或初始化使用 `--onboarding rapid` 时，非交互环境不需要再传 `--confirm`。`--profile` 可选 `rapid|single|dual|standard|scale|custom`，`--testing` 可选 `off|local|remote|hybrid`。首次基础安装或首次初始化的 `--onboarding` 还提供 `skip`；安装入口与非交互例子见[安装说明](install.md)。当前项目已安装时，使用 `delivery setup` 预览和调整，不要假定重新运行基础安装会升级或重置项目。
 
-默认方案为 `rapid`、测试 `off`、共享测试机池、每机 2 槽、现有机器、无构建、手动触发、标准测试模式，GitHub 模板和自动停机关闭；`rapid` 默认不生成网络声明，其他方案默认生成。远程或混合模式默认规划 1 台远端机器、`--provider aliyun` 和 `--github yes`；可显式选择 `--provider custom` 或 `--github no`。构建机池默认独占。实际资源和权限需由项目确认。
+默认方案为 `rapid`、测试 `off`、共享测试机池、每机 2 槽、现有机器、无构建、手动触发、标准测试模式，GitHub 模板和自动停机关闭；`rapid` 默认不生成网络声明，其他方案默认生成。远程或混合模式默认规划 1 台远端机器、`--provider aliyun`、`--github yes` 与 `--executor github`；可显式选择 `--provider custom` 或 `--github no`。构建机池默认独占。实际资源和权限需由项目确认。
 
 以下选择相互独立，选项及其影响以预览结果和配置为准：
 
 | 决策 | 可选值 | 实际责任 |
 | --- | --- | --- |
-| 测试位置 | `off` / `local` / `remote` / `hybrid` | 接入方定义真实任务、测试数据隔离及权限；远程执行需要相应主机和协调服务 |
+| 测试位置 | `off` / `local` / `remote` / `hybrid` | 接入方定义真实任务、测试数据隔离及权限；远程执行需要对应执行器和受信主机 |
+| 执行器 | `--executor local\|github\|coordinator\|cloud-agent` | 需启用测试；GitHub 为手动交接，Coordinator 需 PostgreSQL 控制库和 worker；GitHub 与 Cloud Agent 无需该控制库，后者每次请求需精确授权 |
+| 项目标识 | `--project-id <小写ID>` | 生成组件配置与主机权限使用同一标识，检查项目自定义配置的一致性 |
 | 远端机器 | `--provider aliyun\|custom`，现有 / 新建，台数及每台槽数 | 推荐阿里云 ECS；Kit 记录意向和配置，不代购或创建机器；本机不计入远端台数 |
 | 机池 | `shared` / `dedicated` / `mixed` / `exclusive` | `dedicated` 严格按模块分机；`exclusive` 每机一槽，按任务独占；按资源调整，资源共享不改变模块验收范围 |
 | GitHub 与自动停机 | 各自 `yes` / `no` | 远程模式默认生成 GitHub 手动模板；自动停机默认关闭。仍需项目接线、凭证和授权，不能假定 Runner 或停机已启用 |
-| 构建 | `android`、`ios`、`web` 的组合，或 `none`；机池可共享或独占 | 项目负责真实工具链、制品存储和签名；配置不等于构建或上传 |
+| 构建 | `android`、`ios`、`web` 的组合，或 `none`；机池可共享或独占 | 引导配方生成模拟产物；项目负责真实工具链、制品存储和签名，模拟产物不能签名或上传 |
 | 触发 | `manual` / `push` / `pr` / `mixed` / `pre-commit` | 声明事件后仍需项目自行接入工作流或 hook，并检查分支保护；push 之后的检查不能阻止已发生的推送 |
 | 测试强度 | `standard` / `light` / `strict` / `custom` | `light` 是普通策略下的范围选择，不等同于 `rapid`；`custom` 需项目填写并核对 |
 | 网络声明 | `yes` / `no` | 声明和离线计划不创建网络，也不证明线上可达 |
@@ -140,4 +142,6 @@ node .vibe-coding/kit/cli.mjs delivery estate check
 
 ## 可选 Cloud Agent
 
-`--cloud-agent yes` 可生成项目配置，先预览并阅读 [Cloud Agent 指南](cloud-agent/README.md)；接线、授权和真实验收由项目负责。
+`--cloud-agent yes` 单独启用组件时默认只允许 `host-status`；明确选择 `--executor cloud-agent` 会额外允许 `module-test`。项目可配置多个模块，每次只计划一个模块且须独立 broker 精确授权。先预览并阅读 [Cloud Agent 指南](cloud-agent/README.md)；接线、授权和真实验收由项目负责。
+
+新建 remote/hybrid 默认采用阿里云与 GitHub 手动工作流交接，不自动派发；已有 remote/hybrid 配置若未记录 executor，兼容保留 coordinator，不能假定已切换。切换前预览并审阅现有接线。共享机器的项目 ID、主机绑定、容量、锁及实际隔离需由管理员共同配置，详见 [机池](pool.md)。
