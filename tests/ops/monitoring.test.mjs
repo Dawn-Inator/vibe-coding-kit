@@ -259,3 +259,24 @@ test('ambiguous device series and conflicting latest values cannot hide a breach
   ]);
   assert.equal(consistent.modules.monitoring.samples[0].value, 3);
 });
+
+test('malformed datapoints cannot be discarded to report a healthy series', async () => {
+  const one = { ...config, rules: [config.rules[0]] };
+  const good = { timestamp: now, Average: 3, instanceId: 'example-host', device: 'disk-a' };
+  const invalid = [
+    { timestamp: now - 1, instanceId: 'example-host', device: 'disk-b' },
+    { timestamp: now + 1, Average: null, instanceId: 'example-host', device: 'disk-a' },
+    { timestamp: '', Average: 99, instanceId: 'example-host', device: 'disk-a' },
+    { timestamp: 0, Average: 99, instanceId: 'example-host', device: 'disk-a' },
+    { timestamp: 1.5, Average: 99, instanceId: 'example-host', device: 'disk-a' },
+    { timestamp: now + 1, Average: true, instanceId: 'example-host', device: 'disk-a' },
+  ];
+  for (const point of invalid) {
+    const evidence = await collect(
+      { modules: { monitoring: one } },
+      { ...ctx, call: async () => ({ Code: '200', Datapoints: JSON.stringify([good, point]) }) },
+    );
+    assert.ok(evidence.modules.monitoring.samples[0].error);
+    assert.equal(evaluate(one, evidence.modules.monitoring, ctx).ok, false);
+  }
+});

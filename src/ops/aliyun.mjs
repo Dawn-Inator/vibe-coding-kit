@@ -104,9 +104,20 @@ export async function collect(config, ctx = {}) {
             return null;
           return JSON.stringify(Object.entries(dimensions).sort(([a], [b]) => a.localeCompare(b)));
         };
-        const valid = points.filter(
-          (p) => p && typeof p === 'object' && number(p.timestamp) && number(p[rule.statistic]),
-        );
+        const valid = points;
+        if (
+          valid.some(
+            (point) =>
+              !point ||
+              typeof point !== 'object' ||
+              Array.isArray(point) ||
+              !number(point.timestamp) ||
+              !Number.isSafeInteger(Number(point.timestamp)) ||
+              Number(point.timestamp) <= 0 ||
+              !number(point[rule.statistic]),
+          )
+        )
+          throw new Error('CloudMonitor response contains an invalid datapoint');
         const signatures = valid.map(seriesKey);
         if (signatures.some((signature) => signature === null) || new Set(signatures).size > 1)
           throw new Error('CloudMonitor response has ambiguous series');
