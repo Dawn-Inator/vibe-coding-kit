@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -46,10 +46,13 @@ test('init check is read-only, init creates minimal files, and reruns are idempo
   assert.equal(check.status, 1);
   assert.equal(existsSync(join(fixture.project, '.vibe-coding/project.config.json')), false);
   assert.equal(existsSync(join(fixture.project, '.gitignore')), false);
+  assert.equal(existsSync(join(fixture.project, '.nvmrc')), false);
+  assert.match(check.stdout, /create .*\.nvmrc/);
   assert.equal(existsSync(join(fixture.project, 'package.json')), false);
 
   const initialized = cli(args);
   assert.equal(initialized.status, 0, initialized.stderr || initialized.stdout);
+  assert.equal(readFileSync(join(fixture.project, '.nvmrc'), 'utf8'), '26\n');
   const config = JSON.parse(readFileSync(join(fixture.project, '.vibe-coding/project.config.json'), 'utf8'));
   assert.equal(config.identity.email, 'fixture@example.invalid');
   assert.equal(config.skills.mirrorPolicy, 'local');
@@ -71,6 +74,10 @@ test('init check is read-only, init creates minimal files, and reruns are idempo
   assert.equal(cli(['skills', 'check', '--project-root', fixture.project]).status, 0);
   assert.equal(cli([...args, '--check']).status, 0);
   assert.equal(cli(args).status, 0);
+  unlinkSync(join(fixture.project, '.nvmrc'));
+  assert.equal(cli([...args, '--check']).status, 0);
+  assert.equal(cli(args).status, 0);
+  assert.equal(existsSync(join(fixture.project, '.nvmrc')), false);
   const sourcePath = join(fixture.project, '.vibe-coding/skills', skill, 'SKILL.md');
   writeFileSync(sourcePath, `${readFileSync(sourcePath, 'utf8')}\nLocal snapshot marker\n`);
   const synchronized = cli(['skills', 'sync', '--project-root', fixture.project]);
@@ -268,4 +275,54 @@ sys.exit(child.wait())`;
     else if (answer === 'y') assert.deepEqual(JSON.parse(readFileSync(marker, 'utf8')), {});
     else assert.match(result.stdout, /已跳过可选配置/);
   }
+});
+
+test('first init preserves existing Node runtime authorities', () => {
+  const cases = [
+    ['.nvmrc', '22\n'],
+    ['.node-version', '24.0.0\n'],
+    ['.tool-versions', 'python 3.12\nnodejs 22.14.0\n'],
+    ['.mise.toml', '[tools]\nnode = "24"\n'],
+    ['package.json', JSON.stringify({ name: 'consumer', engines: { node: '>=20' } })],
+    ['package.json', JSON.stringify({ name: 'consumer', volta: { node: '22.1.0' } })],
+    ['package.json', JSON.stringify({ name: 'consumer', devEngines: { runtime: { name: 'node', version: '>=22' } } })],
+  ];
+  for (const [name, content] of cases) {
+    const fixture = freshRegisteredProject();
+    writeFileSync(join(fixture.project, name), content);
+    const args = ['init', '--project-root', fixture.project, '--url', pathToFileURL(fixture.source).href,
+      '--identity-name', 'Fixture User', '--identity-email', 'fixture@example.invalid'];
+    const preview = cli([...args, '--check']);
+    assert.equal(preview.status, 1, preview.stderr || preview.stdout);
+    if (name !== '.nvmrc') assert.equal(existsSync(join(fixture.project, '.nvmrc')), false, name);
+    const result = cli(args);
+    assert.equal(result.status, 0, `${name}: ${result.stderr || result.stdout}`);
+    if (name === '.nvmrc') assert.equal(readFileSync(join(fixture.project, name), 'utf8'), content);
+    else assert.equal(existsSync(join(fixture.project, '.nvmrc')), false, name);
+    if (name === 'package.json') {
+      const original = JSON.parse(content);
+      const actual = JSON.parse(readFileSync(join(fixture.project, name), 'utf8'));
+      for (const key of ['engines', 'volta', 'devEngines']) if (original[key]) assert.deepEqual(actual[key], original[key]);
+    } else assert.equal(readFileSync(join(fixture.project, name), 'utf8'), content);
+  }
+});
+
+test('unrelated tool versions do not suppress the Node default', () => {
+  const fixture = freshRegisteredProject();
+  writeFileSync(join(fixture.project, '.tool-versions'), 'python 3.12\n');
+  const result = cli(['init', '--project-root', fixture.project, '--url', pathToFileURL(fixture.source).href,
+    '--identity-name', 'Fixture User', '--identity-email', 'fixture@example.invalid']);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.equal(readFileSync(join(fixture.project, '.nvmrc'), 'utf8'), '26\n');
+  assert.equal(readFileSync(join(fixture.project, '.tool-versions'), 'utf8'), 'python 3.12\n');
+});
+
+test('symlinked Node version authority is preserved without following it', { skip: process.platform === 'win32' }, () => {
+  const fixture = freshRegisteredProject();
+  symlinkSync('/nonexistent-outside-version', join(fixture.project, '.nvmrc'));
+  const result = cli(['init', '--project-root', fixture.project, '--url', pathToFileURL(fixture.source).href,
+    '--identity-name', 'Fixture User', '--identity-email', 'fixture@example.invalid']);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.equal(existsSync(join(fixture.project, '.nvmrc')), false);
+  assert.equal(readlinkSync(join(fixture.project, '.nvmrc')), '/nonexistent-outside-version');
 });

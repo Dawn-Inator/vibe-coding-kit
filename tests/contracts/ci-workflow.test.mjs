@@ -27,3 +27,17 @@ test('CI runs only on explicit manual dispatch', () => {
   const trigger = ci.slice(ci.indexOf('\non:'), ci.indexOf('\npermissions:'));
   assert.match(trigger, /^\non:\s*\n  workflow_dispatch:\s*$/u);
 });
+
+
+test('Node 26 is the single declared runtime across CI and local version selectors', () => {
+  const packageJson = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+  const lock = JSON.parse(readFileSync(new URL('../../package-lock.json', import.meta.url), 'utf8'));
+  assert.equal(packageJson.engines.node, '26.x');
+  assert.equal(lock.packages[''].engines.node, packageJson.engines.node);
+  assert.equal(readFileSync(new URL('../../.nvmrc', import.meta.url), 'utf8').trim(), '26');
+  assert.equal(readFileSync(new URL('../../.node-version', import.meta.url), 'utf8').trim(), '26');
+  const matrix = ci.match(/        node:\s*\n((?:          - .*\n)+)/u);
+  assert.ok(matrix, 'CI declares an explicit Node matrix');
+  assert.deepEqual([...matrix[1].matchAll(/          - (\S+)/gu)].map((match) => match[1]), ['26']);
+  assert.match(ci, /node-version: \$\{\{ matrix\.node \}\}/u);
+});

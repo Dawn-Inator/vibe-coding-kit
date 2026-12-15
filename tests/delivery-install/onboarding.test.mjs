@@ -196,3 +196,48 @@ test('setup refuses an existing conflicting project configuration', async (t) =>
   assert.equal(read(root, path), 'owner configuration\n');
   assert.equal(existsSync(join(root, '.vibe-coding/delivery/onboarding.json')), false);
 });
+
+// Reconfiguration must preserve user work while replacing the rapid branch policy.
+test('rapid to standard setup previews without writes and preserves existing tests', async (t) => {
+  function tree(root, rel = '') {
+    return Object.fromEntries(readdirSync(join(root, rel), { withFileTypes: true }).flatMap((entry) => {
+      const name = rel ? `${rel}/${entry.name}` : entry.name;
+      return entry.isDirectory() ? Object.entries(tree(root, name)) : [[name, readFileSync(join(root, name)).toString('base64')]];
+    }).sort(([a], [b]) => a.localeCompare(b)));
+  }
+  for (const existingTests of [false, true]) {
+    const root = fixture(t);
+    const rapid = await run(root, 'setup', {
+      profile: 'rapid', testing: existingTests ? 'local' : 'off',
+      ...(existingTests ? { modules: 'orders,client' } : {}), confirm: 'yes',
+    });
+    assert.equal(rapid.ok, true, JSON.stringify(rapid));
+    const testPath = 'engineering/testing/modules/orders/unit/check.mjs';
+    const realTest = '// Project-owned regression test\nconsole.log("real test");\n';
+    if (existingTests) writeFileSync(join(root, testPath), realTest);
+    const before = tree(root);
+    const args = ['setup', '--profile', 'standard', '--testing', 'local', '--topology', 'yes'];
+    const preview = invoke(root, ...args, '--check');
+    assert.equal(preview.status, 0, preview.stderr || preview.stdout);
+    assert.equal(JSON.parse(preview.stdout).ok, true);
+    assert.deepEqual(tree(root), before);
+    const applied = invoke(root, ...args, '--confirm', 'yes');
+    assert.equal(applied.status, 0, applied.stderr || applied.stdout);
+    assert.equal(JSON.parse(applied.stdout).ok, true);
+    const selection = json(root, '.vibe-coding/delivery/onboarding.json');
+    assert.equal(selection.profile, 'standard');
+    assert.equal(selection.testing, 'local');
+    assert.equal(selection.topology, true);
+    assert.ok(existsSync(join(root, '.vibe-coding/delivery/network/topology.json')));
+    if (existingTests) {
+      assert.equal(read(root, testPath), realTest);
+      assert.deepEqual(json(root, '.vibe-coding/delivery/quality.json').modules.map((module) => module.id), ['orders', 'client']);
+    }
+    const branchPolicy = json(root, '.vibe-coding/delivery/branch-policy.json');
+    for (const [pattern, environment, gate] of [
+      ['develop', 'dev', 'develop'], ['staging', 'stg', 'staging'], ['main', 'prod', 'production'],
+    ]) assert.ok(branchPolicy.branches.some((branch) => branch.pattern === pattern && branch.environment === environment && branch.gate === gate));
+    const policy = await run(root, 'policy', { positional: ['policy', 'check'] });
+    assert.equal(policy.ok, true, JSON.stringify(policy));
+  }
+});

@@ -4,13 +4,13 @@ Vibe Coding Kit is a versioned set of reusable AI-assisted engineering tools, pr
 
 ## 中文快速开始
 
-在一个已提交且工作区干净的 Git 项目根目录，用 Node.js 20+、Git 和 npm 执行下面命令。请将身份参数替换为项目真实的提交名称和邮箱：
+在一个已提交且工作区干净的 Git 项目根目录，用 Node.js 26.x、Git 和 npm 执行下面命令。请将身份参数替换为项目真实的提交名称和邮箱：
 
 ```sh
 npx --yes --package=github:Dawn-Inator/vibe-coding-kit vibe-coding-kit install --project-root . --identity-name 'Your Name' --identity-email 'you@example.org'
 ```
 
-这里的 `you@example.org` 是格式示意，不能原样使用。默认将公开 skill 复制到项目自有的 `.vibe-coding/skills/`，再同步到工具目录；项目可按需调整。新项目默认关闭可选类别；例如可附加 `--optional lark=on`。安装不会因可选组件配置登录账号、创建仓库或云资源。命令将 Kit 注册为 `.vibe-coding/kit` submodule，并生成项目自有配置、接入文件及根目录边界声明和检查入口；项目需按实际情况适配边界。安装不会替项目配置门禁、提交变更或安装业务依赖。完整安装、技能选择、适配和升级步骤见[中文安装与项目适配指南](INSTALL.md)。
+这里的 `you@example.org` 是格式示意，不能原样使用。首次 install/init 在项目没有现有 Node 版本固定配置时生成 `.nvmrc`，内容为 `26`；已有固定配置予以保留。运行 Kit 前由开发者自行准备 Node.js 26.x，安装过程不会全局安装或切换 Node，也不会自动修改其他消费项目。默认将公开 skill 复制到项目自有的 `.vibe-coding/skills/`，再同步到工具目录；项目可按需调整。新项目默认关闭可选类别；例如可附加 `--optional lark=on`。安装不会因可选组件配置登录账号、创建仓库或云资源。命令将 Kit 注册为 `.vibe-coding/kit` submodule，并生成项目自有配置、接入文件及根目录边界声明和检查入口；项目需按实际情况适配边界。安装不会替项目配置门禁、提交变更或安装业务依赖。完整安装、技能选择、适配和升级步骤见[中文安装与项目适配指南](INSTALL.md)。
 
 ### 可选交付配置
 

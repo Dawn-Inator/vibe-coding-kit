@@ -1,6 +1,6 @@
 # 安装、预览与维护 Delivery
 
-Delivery 是可选能力，基础 Kit 安装后仍可选择关闭。先阅读[首次接入引导](onboarding.md)，确定分支方案、测试位置和实际资源。使用 Node.js 20+；下文假定 Kit 已固定在 `.vibe-coding/kit` 且当前目录为项目根。首次基础安装需先按[安装指南](../../INSTALL.md)完成 Git 与身份预检。
+Delivery 是可选能力，基础 Kit 安装后仍可选择关闭。先阅读[首次接入引导](onboarding.md)，确定分支方案、测试位置和实际资源。使用 Node.js 26.x；下文假定 Kit 已固定在 `.vibe-coding/kit` 且当前目录为项目根。首次基础安装需先按[安装指南](../../INSTALL.md)完成 Git 与身份预检。
 
 终端首次安装或初始化可以按向导选择；非交互环境中，AI 应在执行实际安装前用对话询问少量必要选项，已有明确指令则沿用。用户决定跳过时选择 `--onboarding skip`。已确定选择后，首次基础安装可传 `--onboarding rapid|single|dual|standard|custom|skip`；`rapid` 是面向小团队的手动反馈方案，不提供生产准入。基础安装的身份参数仍需使用项目当前人类开发者的真实身份。
 

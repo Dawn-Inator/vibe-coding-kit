@@ -57,7 +57,7 @@ node "$KIT/cli.mjs" delivery policy plan --branch main --project-root .
 
 `check` 验证策略引用并列出路由。`plan` 可以在非 Git 示例目录预览，不运行项目命令。`admitted: false` 表示没有获得执行准入。`delivery doctor` 同时报告安装摘要、架构和策略状态，修改托管模板后可能显示 `modified`，用单独的 `policy check` 查看配置是否合法。
 
-已有项目用 `delivery upgrade --components ... --check` 预览，保留原有启用项，再去掉 `--check` 应用。`policy` 要求启用 `quality`。未启用 release 或 architecture 时非发布阶段仍可用，正式阶段显示 `available: false` 并拒绝运行。`delivery disable --components policy` 停用策略，文件与回执保留。项目自行移除已接线的钩子、工作流和分支保护引用。禁用策略后 Delivery 恢复原有发布检查，管理停用权限和审查策略文件变更是接入方的职责。
+逐组件安装的已有项目用 `delivery upgrade --components ... --check` 预览，保留原有启用项，再去掉 `--check` 应用。通过 onboarding 的 `rapid` 切换 `standard` 应用 `delivery setup`，保留模块并先预览，见[引导切换步骤](onboarding.md#从-rapid-调整为-standard)。`policy` 要求启用 `quality`。未启用 release 或 architecture 时非发布阶段仍可用，正式阶段显示 `available: false` 并拒绝运行。`delivery disable --components policy` 停用策略，文件与回执保留。项目自行移除已接线的钩子、工作流和分支保护引用。禁用策略后 Delivery 恢复原有发布检查，管理停用权限和审查策略文件变更是接入方的职责。
 
 | 安装参数 | 选择及效果 |
 | --- | --- |

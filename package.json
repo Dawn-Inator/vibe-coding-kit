@@ -5,7 +5,7 @@
   "private": true,
   "type": "module",
   "bin": { "vibe-coding-kit": "./cli.mjs" },
-  "engines": { "node": ">=20" },
+  "engines": { "node": "26.x" },
   "scripts": {
     "test": "node tests/run.mjs",
     "check": "node cli.mjs check --project-root ."

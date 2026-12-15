@@ -62,10 +62,13 @@ test('install check is read-only and fresh install delegates init then is idempo
   const check = run(fixture, ['--check']);
   assert.equal(check.status, 1, check.stderr || check.stdout);
   assert.match(check.stdout, /Remote state was not checked/);
+  assert.match(check.stdout, /Would create \.nvmrc with Node 26/);
+  assert.equal(existsSync(join(fixture.project, '.nvmrc')), false);
   assert.equal(existsSync(join(fixture.project, '.gitmodules')), false);
   assert.equal(existsSync(join(fixture.project, '.vibe-coding/kit')), false);
   const installed = run(fixture);
   assert.equal(installed.status, 0, installed.stderr || installed.stdout);
+  assert.equal(readFileSync(join(fixture.project, '.nvmrc'), 'utf8'), '26\n');
   assert.equal(git(fixture.project, ['config', '-f', '.gitmodules', '--get', 'submodule.vibe-coding-kit.path']).stdout.trim(), '.vibe-coding/kit');
   const config = JSON.parse(readFileSync(join(fixture.project, '.vibe-coding/project.config.json'), 'utf8'));
   assert.equal(config.skills.skills['vault-secret-access'].mode, 'local');
@@ -375,4 +378,19 @@ test('install refuses explicit onboarding on an older pinned CLI before project 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /revision does not support delivery onboarding/);
   assert.equal(existsSync(join(fixture.project, '.vibe-coding/project.config.json')), false);
+});
+
+test('fresh install preserves an existing Node version pin in preview and execution', () => {
+  const fixture = consumerProject();
+  const pin = join(fixture.project, '.node-version');
+  writeFileSync(pin, '22.15.0\n');
+  commit(fixture.project, 'declare consumer Node version');
+  const preview = run(fixture, ['--check']);
+  assert.equal(preview.status, 1, preview.stderr || preview.stdout);
+  assert.doesNotMatch(preview.stdout, /Would create \.nvmrc/);
+  assert.equal(existsSync(join(fixture.project, '.nvmrc')), false);
+  const result = run(fixture);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.equal(readFileSync(pin, 'utf8'), '22.15.0\n');
+  assert.equal(existsSync(join(fixture.project, '.nvmrc')), false);
 });

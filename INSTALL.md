@@ -9,8 +9,10 @@ Vibe Coding Kit 以 Git submodule 固定版本。`install` 把 submodule、项�
 ## 前置条件
 
 - 一个已初始化、已提交且工作区干净的 Git 项目。首次安装会先注册 submodule，再生成项目文件。
-- Node.js 20 或更新版本、Git；使用下面的 `npx` 命令时还需要 npm。
+- Node.js 26.x、Git；使用下面的 `npx` 命令时还需要 npm。
 - 一个真实且可用的提交身份。`--identity-name` 和 `--identity-email` 写入项目配置，供 Kit 的 Git 提交身份检查使用；请用项目实际采用的身份，不要把示例占位符照抄。
+
+Kit 运行时要求 Node.js 26.x。请自行准备并选择此版本；Kit 不会自动全局安装或切换 Node。首次 install/init 在项目没有现有运行时固定配置时创建内容为 `26` 的 `.nvmrc`，已有固定配置予以保留。Kit 升级不会自动修改其他消费项目，需各项目自行评估其运行时。Kit 自身 CI 使用 Node 26 并保持手动触发，不会因本次配置自动启动。
 
 Kit 不需要发布到 npm registry，也没有额外运行时依赖。通过 GitHub 包直接运行 CLI；安装不会提交文件、安装项目业务依赖、部署或创建云资源。
 
@@ -276,7 +278,7 @@ Kit checkout 中的 `src/`、`skills/`、`tutorial/`、`schemas/` 是 Kit 提供
 
 `templates/` 只供首次脚手架生成。后续 `prepare`、skill 同步和 Kit 升级不会将模板复制到项目中；初始化后生成的配置与 adapter 由项目维护。
 
-Kit 要求 Node.js 20+ 和 Git。Windows worktree 检查使用系统 PowerShell 5.1 及原生进程/文件句柄能力；Kit 不引入 npm 运行时依赖。被系统策略阻止时相关操作会失败关闭。Windows 清理也会拒绝 junction / symlink；若信号排空失败，Kit 会保留恢复锁，确认 Kit 管理的 Git 操作已全部停止前不要移除该锁。
+Kit 要求 Node.js 26.x 和 Git。Windows worktree 检查使用系统 PowerShell 5.1 及原生进程/文件句柄能力；Kit 不引入 npm 运行时依赖。被系统策略阻止时相关操作会失败关闭。Windows 清理也会拒绝 junction / symlink；若信号排空失败，Kit 会保留恢复锁，确认 Kit 管理的 Git 操作已全部停止前不要移除该锁。
 
 For the optional local delivery example, see the [delivery quickstart](tutorial/delivery/quickstart.md).
 

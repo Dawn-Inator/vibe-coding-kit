@@ -37,10 +37,10 @@ test('every repository script the Windows system diagnostic invokes exists', () 
   for (const script of scripts) assert.ok(existsSync(new URL(`../../${script}`, import.meta.url)), `${script} exists`);
 });
 
-test('native process safety proof runs on Node 22 with pinned actions and no persisted credentials', () => {
+test('native process safety proof runs on Node 26 with pinned actions and no persisted credentials', () => {
   const proof = jobBlock('native-process-safety');
   assert.match(proof, /runs-on: windows-latest/u);
-  assert.match(proof, /node-version: 22/u);
+  assert.match(proof, /node-version: 26/u);
   assert.match(proof, /timeout-minutes: 15/u);
   assert.match(proof, /persist-credentials: false/u);
   assert.match(proof, /run: node tests\/run-windows-native-proof\.mjs/u);
@@ -48,19 +48,19 @@ test('native process safety proof runs on Node 22 with pinned actions and no per
   assert.equal(NATIVE_CASES.length, 10);
 });
 
-test('Git hook context runs only its fixed Node 20/22 regressions after native proofs', () => {
+test('Git hook context runs only its fixed Node 26 regressions after native proofs', () => {
   const hook = jobBlock('git-hook-context');
   assert.match(hook, /needs: native-process-safety/u);
   assert.match(hook, /runs-on: windows-latest/u);
-  assert.match(hook, /matrix:\s+node: \['20', '22'\]/u);
+  assert.match(hook, /matrix:\s+node: \['26'\]/u);
   assert.match(hook, /node --test tests\/contracts\/project-adapter\.test\.mjs tests\/worktrees\/git-environment-boundary\.test\.mjs/u);
 });
 
-test('packaged installer runs its fixed Node 20/22 tests and packaged CLI smoke independently', () => {
+test('packaged installer runs its fixed Node 26 tests and packaged CLI smoke independently', () => {
   const installer = jobBlock('packaged-installer');
   assert.match(installer, /runs-on: windows-latest/u);
   assert.match(installer, /timeout-minutes: 15/u);
-  assert.match(installer, /matrix:\s+node: \['20', '22'\]/u);
+  assert.match(installer, /matrix:\s+node: \['26'\]/u);
   assert.match(installer, /actions\/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5/u);
   assert.match(installer, /actions\/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020/u);
   assert.match(installer, /node-version: \$\{\{ matrix\.node \}\}/u);
@@ -72,11 +72,11 @@ test('packaged installer runs its fixed Node 20/22 tests and packaged CLI smoke 
   assert.doesNotMatch(installer, /needs:/u, 'the installer check runs independently of native-process proof');
 });
 
-test('CLI process-tree check runs its fixed transport proof on Node 20/22 after native proofs', () => {
+test('CLI process-tree check runs its fixed transport proof on Node 26 after native proofs', () => {
   const transport = jobBlock('cli-process-tree');
   assert.match(transport, /needs: native-process-safety/u);
   assert.match(transport, /runs-on: windows-latest/u);
-  assert.match(transport, /matrix:\s+node: \['20', '22'\]/u);
+  assert.match(transport, /matrix:\s+node: \['26'\]/u);
   assert.match(transport, /run: node tests\/run-windows-transport-proof\.mjs/u);
 });
 

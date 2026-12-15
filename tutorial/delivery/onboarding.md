@@ -65,3 +65,14 @@ node .vibe-coding/kit/cli.mjs delivery policy run --execute yes --project-root .
 ```
 
 结果只提供模块反馈；没有配置或运行强制门禁，不产生生产准入，也不会发布。使用远程机器、GitHub 事件、构建或发布前，仍须分别准备、配置并验证对应能力。
+
+## 从 rapid 调整为 standard
+
+已有 `rapid` 项目若需要 dev、stg、prod 的标准策略，使用 `delivery setup` 预览并应用，**不要用 `delivery upgrade` 切换引导方案**。以下示例选择本地测试和网络声明，并保留已有模块；先核对预览中模块、测试位置及其他选择是否符合项目实际。网络声明只是计划，不会创建资源。
+
+```sh
+node .vibe-coding/kit/cli.mjs delivery setup --project-root . --profile standard --testing local --topology yes --check
+node .vibe-coding/kit/cli.mjs delivery setup --project-root . --profile standard --testing local --topology yes --confirm yes
+```
+
+切换后标准策略使用 `develop` 对应 dev 环境；`rapid` 的 `dev` 分支不会自动改名、创建或迁移。由项目维护者按自己的 Git 流程决定并执行分支迁移，审查调用它的工作流、分支保护和其他接线。先将生成的模块与集成占位检查替换成真实断言，完善输入范围、架构归属、制品和发布配置，再按项目的授权执行正式门禁；计划与模板不构成通过证据或部署许可。

@@ -17,7 +17,7 @@
   explain unverified changes when reporting them. Do not dispatch workflows without a developer request.
 - New test files must be listed in `tests/manifest.json`.
 - Developer-requested CI, both workflows are manual dispatch only:
-  - `CI` (`.github/workflows/ci.yml`): full test manifest on Ubuntu, macOS and Windows, Node 20 and 22.
+  - `CI` (`.github/workflows/ci.yml`): full test manifest on Ubuntu, macOS and Windows, Node 26.
   - `Windows system diagnostic` (`.github/workflows/windows-system-diagnostic.yml`): Windows-only checks
     (native process safety, Git hook environment, packaged installer, CLI process-tree cleanup). Need it
     without a code change? Start it manually with "Run workflow" (`workflow_dispatch`). Never push a

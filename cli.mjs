@@ -216,6 +216,7 @@ async function install(root, options) {
     if (secrets) console.log(`Secrets choice: ${secrets.method}${secrets.repository ? `; would create private ${secrets.repository} and clone to ${secrets.localPath}` : '; Vault setup remains project-owned'}.`);
     printOptionalSummary(optional, selectionPlan);
     if (options.onboarding && options.onboarding !== 'skip') console.log(`Would request delivery setup profile ${options.onboarding} with testing off after initialization; selected revision compatibility and delivery changes cannot be checked before registration.`);
+    if (plan.writes.some(({ path }) => path === resolve(rootReal, '.nvmrc'))) console.log('Would create .nvmrc with Node 26.');
     console.log(`Would register ${url} at ${KIT_PATH}, initialize the selected kit revision, and create ${plan.writes.length} project file(s). Remote state was not checked.`);
     process.exitCode = 1;
     return;
@@ -277,6 +278,12 @@ async function install(root, options) {
   const initialized = spawnSync(process.execPath, [targetCli, ...initArgs], { cwd: rootReal, stdio: 'inherit', env: sanitizedGitEnv(process.env) });
   if (initialized.error) throw initialized.error;
   if (initialized.status !== 0) throw new Error(`Kit submodule is registered${resolvedRef ? ` at ${resolvedRef}` : ''}, but project initialization did not complete. Registration and some setup may remain; no rollback was attempted. Inspect the project config, generated projections, and reported setup failure before retrying. Recovery arguments (pass each JSON string as one argument): ${JSON.stringify(initArgs)}.`);
+  // Older compatible pinned Kit revisions may not create the runtime default.
+  // Recheck all authorities after their init, and create only with exclusive open.
+  if (plan.writes.some(({ path }) => path === resolve(rootReal, '.nvmrc')) && !hasNodeRuntimePin(rootReal)) {
+    assertNoSymlinkPaths(rootReal, [resolve(rootReal, '.nvmrc')]);
+    writeFileSync(resolve(rootReal, '.nvmrc'), '26\n', { flag: 'wx' });
+  }
   const readyKit = resolve(rootReal, KIT_PATH);
   const selected = resolveOptionalSelection({ kitRoot: readyKit, projectRoot: rootReal, projectConfig: JSON.parse(readFileSync(resolve(rootReal, '.vibe-coding/project.config.json'), 'utf8')), fresh: true });
   printOptionalSummary(optional, selected);
@@ -579,7 +586,44 @@ export async function configureOptional(root, kitRoot, overrides, { interactive 
   printOptionalSummary(nextProjectConfig.optional, selection);
 }
 
+// Preserve any existing Node authority. Unreadable, non-regular or symlinked
+// authority files count as configured; never follow them to decide a write.
+function hasNodeRuntimePin(root) {
+  const entry = (name) => {
+    try { return lstatSync(resolve(root, name)); }
+    catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+  };
+  for (const name of ['.nvmrc', '.node-version', '.volta']) if (entry(name)) return true;
+  const candidates = [
+    ['.tool-versions', /^\s*(?:nodejs|node)\s+\S/m],
+    ['.mise.toml', /^\s*(?:node|nodejs)\s*=/m],
+    ['mise.toml', /^\s*(?:node|nodejs)\s*=/m],
+    ['.prototools', /^\s*(?:node|nodejs)\s*=/m],
+    ['.npmrc', /^\s*node-version\s*=/m],
+  ];
+  for (const [name, pattern] of candidates) {
+    const info = entry(name);
+    if (!info) continue;
+    if (!info.isFile() || info.isSymbolicLink()) return true;
+    if (pattern.test(readFileSync(resolve(root, name), 'utf8'))) return true;
+  }
+  const packageInfo = entry('package.json');
+  if (packageInfo) {
+    assertNoSymlinkPaths(root, [resolve(root, 'package.json')]);
+    if (!packageInfo.isFile()) throw new Error('package.json must be a regular file');
+    let pkg;
+    try { pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')); }
+    catch (error) { throw new Error(`Cannot merge runtime scripts into invalid package.json: ${error.message}`); }
+    if (pkg?.engines && Object.hasOwn(pkg.engines, 'node')) return true;
+    if (pkg?.volta && Object.hasOwn(pkg.volta, 'node')) return true;
+    const runtime = pkg?.devEngines?.runtime;
+    if ((Array.isArray(runtime) ? runtime : [runtime]).some((item) => item && ['node', 'nodejs'].includes(item.name) && Object.hasOwn(item, 'version'))) return true;
+  }
+  return false;
+}
+
 function plannedInitFiles(root, options) {
+  assertNoSymlinkPaths(root, [resolve(root, 'package.json')]);
   const configPath = resolve(root, '.vibe-coding/project.config.json');
   const configTemplate = JSON.parse(readFileSync(resolve(REPO_ROOT, 'templates/project.config.json'), 'utf8'));
   configTemplate.kit.url = options.url || DEFAULT_URL;
@@ -677,6 +721,9 @@ function plannedInitFiles(root, options) {
     { path: resolve(root, 'docs/repository-layout.md'), content: readFileSync(resolve(REPO_ROOT, 'templates/repository-layout.md'), 'utf8') },
     { path: resolve(root, 'engineering/automation/root-layout/check-root-layout.mjs'), content: readFileSync(resolve(REPO_ROOT, 'templates/check-root-layout.mjs'), 'utf8') },
   ];
+  if (freshProject && !hasNodeRuntimePin(root)) {
+    entries.push({ path: resolve(root, '.nvmrc'), content: '26\n' });
+  }
   const addSnapshot = (source, target, skillPath) => {
     for (const entry of readdirSync(source, { withFileTypes: true })) {
       if (entry.name === '.DS_Store' || entry.name === 'node_modules' || entry.name === '.git') continue;

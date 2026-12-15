@@ -1,6 +1,6 @@
 # Local delivery quickstart
 
-This optional example uses Node.js 20 or later and requires no cloud account. From a Kit checkout, point the CLI at a new, empty project directory:
+This optional example uses Node.js 26.x and requires no cloud account. From a Kit checkout, point the CLI at a new, empty project directory:
 
 ```sh
 node /path/to/kit/cli.mjs delivery init --components quality,pool,release --pool shared --example yes --project-root /path/to/project
