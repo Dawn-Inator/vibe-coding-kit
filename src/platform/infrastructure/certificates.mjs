@@ -91,18 +91,22 @@ export async function execute(c, request, adapter, ctx) {
     !Number.isFinite(existing.expiresAt)
   )
     throw new Error('current certificate evidence invalid');
-  if (existing.expiresAt > ctx.now + c.renewBeforeMs)
+  const now = (adapter.clock ?? Date.now)();
+  if (!Number.isFinite(now)) throw new Error('invalid execution clock');
+  if (existing.expiresAt > now + c.renewBeforeMs)
     return { ...preview, mode: 'execute', changed: false, certificateId: previous.certificateId };
   const issued = await adapter.issue(x);
   if (!issued?.certificateId) throw new Error('issuance failed');
   const cert = await adapter.inspectCertificate(issued.certificateId, x);
+  const issuedNow = (adapter.clock ?? Date.now)();
+  if (!Number.isFinite(issuedNow)) throw new Error('invalid execution clock');
   if (
     !cert ||
     cert.status !== 'issued' ||
     !Array.isArray(cert.domains) ||
     !cert.domains.includes(x.domain) ||
     !Number.isFinite(cert.expiresAt) ||
-    cert.expiresAt <= ctx.now + c.renewBeforeMs
+    cert.expiresAt <= issuedNow + c.renewBeforeMs
   )
     throw new Error('issued certificate invalid');
   try {

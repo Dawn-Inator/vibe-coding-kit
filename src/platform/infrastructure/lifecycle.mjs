@@ -88,16 +88,18 @@ export async function execute(c, request, adapter, ctx) {
       const current = await adapter.getInstance(x);
       if (current?.state !== 'running') throw new Error('instance state changed');
       const lease = await adapter.getLeaseSnapshot(x);
+      const now = (adapter.clock ?? Date.now)();
+      if (!Number.isFinite(now)) throw new Error('invalid execution clock');
       if (
         !lease ||
         lease.authoritative !== true ||
         lease.active !== 0 ||
         !Number.isFinite(lease.lastActiveAt) ||
-        lease.lastActiveAt > ctx.now ||
-        ctx.now - lease.lastActiveAt < c.idleMs ||
+        lease.lastActiveAt > now ||
+        now - lease.lastActiveAt < c.idleMs ||
         !Number.isFinite(lease.observedAt) ||
-        lease.observedAt > ctx.now ||
-        ctx.now - lease.observedAt > 30000
+        lease.observedAt > now ||
+        now - lease.observedAt > 30000
       )
         throw new Error('idle lease evidence insufficient');
       await adapter.stop(x);
@@ -119,7 +121,8 @@ export function createAliyunEcsAdapter({
   withPoolLock,
   getLeaseSnapshot,
   waitAttempts = 10,
-  wait = async () => {},
+  wait = () => new Promise((resolve) => setTimeout(resolve, 1000)),
+  clock = Date.now,
 }) {
   if (typeof execFile !== 'function' || !Number.isInteger(waitAttempts) || waitAttempts < 1 || waitAttempts > 60)
     throw new Error('invalid CLI adapter');
@@ -163,6 +166,7 @@ export function createAliyunEcsAdapter({
     withPoolLock,
     getLeaseSnapshot,
     getInstance,
+    clock,
     start: (x) => run('StartInstance', args(x)),
     stop: (x) => run('StopInstance', args(x)),
     async waitForState(x, state) {

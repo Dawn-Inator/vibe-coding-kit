@@ -54,8 +54,8 @@ export function evaluate(c, input, ctx) {
   if (
     input.target !== c.target ||
     input.stage !== ctx.stage ||
-    !input.revision ||
-    (ctx.revision && input.revision !== ctx.revision)
+    !/^[a-f0-9]{40}$/.test(ctx.revision || '') ||
+    input.revision !== ctx.revision
   )
     findings.push({ code: 'identity-mismatch' });
   if (
@@ -80,7 +80,7 @@ export function evaluate(c, input, ctx) {
   return { ok: findings.length === 0, findings };
 }
 export function example(ctx) {
-  const revision = ctx.revision || 'example-revision';
+  const revision = ctx.revision || 'a'.repeat(40);
   return {
     config: { ...defaults(ctx), target: 'example' },
     input: {
@@ -117,15 +117,27 @@ export async function execute(c, ctx, adapters = {}, options = {}) {
   });
   if ((await adapters.authorize(request)) !== true) throw new Error('Authorization denied');
   if ((await adapters.preflight(request)) !== true) throw new Error('Preflight failed');
+  const clock = options.clock ?? Date.now;
+  if (typeof clock !== 'function') throw new Error('Invalid clock');
   const lease = await adapters.acquire(request);
   if (!lease) throw new Error('Lock unavailable');
   let result;
   try {
     for (const trafficPercent of c.trafficSteps) {
       const step = Object.freeze({ ...request, trafficPercent });
+      const startedAt = clock();
+      if (!Number.isFinite(startedAt)) throw new Error('Invalid clock');
       const deployment = await adapters.deploy(step, lease);
       const observed = await adapters.readback(step, deployment, lease);
-      result = evaluate(c, observed, ctx);
+      const now = clock();
+      if (
+        !Number.isFinite(now) ||
+        now < startedAt ||
+        !Number.isFinite(observed?.observedAt) ||
+        observed.observedAt < startedAt
+      )
+        throw new Error('Invalid observation time');
+      result = evaluate(c, observed, { ...ctx, now });
       if (!result.ok || observed.project !== request.project || observed.trafficPercent !== trafficPercent)
         throw new Error('Canary readback failed');
     }

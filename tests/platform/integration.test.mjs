@@ -49,7 +49,17 @@ test('config includes only selected modules and demo covers every module synthet
   assert.equal(result.synthetic, true);
   assert.deepEqual(new Set(Object.keys(result.modules)), new Set(all));
   writeFileSync(join(root, 'demo.json'), JSON.stringify(result));
-  const replay = invoke(root, 'platform', 'check', '--stage', 'dev', '--input', 'demo.json');
+  const replay = invoke(
+    root,
+    'platform',
+    'check',
+    '--stage',
+    'dev',
+    '--input',
+    'demo.json',
+    '--revision',
+    'a'.repeat(40),
+  );
   assert.ok(
     replay.status !== 0 || JSON.parse(replay.stdout).ok === false,
     'demo output must not count as evidence',
@@ -132,18 +142,47 @@ test('all configured examples pass real checks and one failed module leaves othe
   const demoFixture = 'templates/delivery/platform/security/supply-chain-demo.json';
   mkdirSync(join(root, 'templates/delivery/platform/security'), { recursive: true });
   copyFileSync(join(kit, demoFixture), join(root, demoFixture));
+  const migrations = 'templates/delivery/platform/engineering/migrations';
+  mkdirSync(join(root, migrations), { recursive: true });
+  for (const file of ['up.sql', 'down.sql'])
+    copyFileSync(join(kit, migrations, file), join(root, migrations, file));
   writeFileSync(configPath(root), JSON.stringify(config));
   const evidence = { project: config.project, stage: 'dev', observedAt: Date.now(), revision, modules: inputs };
   writeFileSync(join(root, 'evidence.json'), JSON.stringify(evidence));
-  const good = successful(invoke(root, 'platform', 'check', '--stage', 'dev', '--input', 'evidence.json'));
+  const good = successful(
+    invoke(root, 'platform', 'check', '--stage', 'dev', '--input', 'evidence.json', '--revision', revision),
+  );
   assert.equal(good.ok, true, JSON.stringify(good.findings));
   assert.deepEqual(new Set(Object.keys(good.modules)), new Set(all));
   for (const id of all) assert.equal(good.modules[id].ok, true, id);
 
+  const mismatch = invoke(
+    root,
+    'platform',
+    'check',
+    '--stage',
+    'dev',
+    '--input',
+    'evidence.json',
+    '--revision',
+    'b'.repeat(40),
+  );
+  assert.ok(mismatch.status !== 0 || JSON.parse(mismatch.stdout).ok === false);
+
   delete evidence.modules.drift;
   evidence.observedAt = Date.now();
   writeFileSync(join(root, 'evidence.json'), JSON.stringify(evidence));
-  const bad = invoke(root, 'platform', 'check', '--stage', 'dev', '--input', 'evidence.json');
+  const bad = invoke(
+    root,
+    'platform',
+    'check',
+    '--stage',
+    'dev',
+    '--input',
+    'evidence.json',
+    '--revision',
+    revision,
+  );
   const checked = JSON.parse(bad.stdout);
   assert.equal(checked.ok, false);
   assert.equal(checked.modules.drift.ok, false);
@@ -186,14 +225,14 @@ test('stage overrides replace whole module configs, fall back to base and reject
       join(root, 'stage-evidence.json'),
       JSON.stringify({ project: config.project, stage, revision, observedAt, modules: { web: observation } }),
     );
-    const checked = await run(root, 'check', { stage, input: 'stage-evidence.json' });
+    const checked = await run(root, 'check', { stage, input: 'stage-evidence.json', revision });
     assert.equal(checked.ok, true, JSON.stringify(checked));
     observation.target = target === 'base-target' ? 'dev-target' : 'base-target';
     writeFileSync(
       join(root, 'stage-evidence.json'),
       JSON.stringify({ project: config.project, stage, revision, observedAt, modules: { web: observation } }),
     );
-    assert.equal((await run(root, 'check', { stage, input: 'stage-evidence.json' })).ok, false);
+    assert.equal((await run(root, 'check', { stage, input: 'stage-evidence.json', revision })).ok, false);
   }
   assert.ok(
     validate({ ...config, stages: ['dev', 'stg'], stageModules: { prod: config.stageModules.prod } }).length,

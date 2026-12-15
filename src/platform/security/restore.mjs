@@ -28,9 +28,11 @@ export function evaluate(c, input, ctx) {
   const findings = [];
   if (validate(c).length || !c.targets?.length) findings.push({ code: 'targets-unbound' });
   for (const t of c.targets || []) {
-    const r = input?.receipts?.find((x) => x.target === t.id);
+    const matches = Array.isArray(input?.receipts) ? input.receipts.filter((x) => x?.target === t.id) : [];
+    const r = matches[0];
     if (
-      !r ||
+      matches.length !== 1 ||
+      r.sourceId !== t.sourceId ||
       r.kind !== t.kind ||
       r.isolation !== t.isolation ||
       !nonempty(r.drillId) ||
@@ -58,7 +60,14 @@ export async function runDrill(target, adapter, authorization, now = Date.now) {
     !nonempty(target.isolation)
   )
     throw new Error('invalid target');
-  if (authorization?.authorized !== true || !validId(authorization.drillId))
+  if (
+    authorization?.authorized !== true ||
+    !validId(authorization.drillId) ||
+    authorization.target !== target.id ||
+    authorization.sourceId !== target.sourceId ||
+    authorization.kind !== target.kind ||
+    authorization.isolation !== target.isolation
+  )
     throw new Error('explicit drill authorization required');
   for (const m of ['createIsolated', 'restore', 'verify', 'cleanup', 'confirmAbsent'])
     if (typeof adapter?.[m] !== 'function') throw new Error('adapter incomplete');
@@ -85,6 +94,7 @@ export async function runDrill(target, adapter, authorization, now = Date.now) {
       throw new Error('verification failed');
     result = {
       target: target.id,
+      sourceId: target.sourceId,
       kind: target.kind,
       isolation: target.isolation,
       drillId: authorization.drillId,
@@ -121,6 +131,7 @@ export function example(ctx) {
       receipts: [
         {
           target: 'database',
+          sourceId: 'source',
           kind: 'rds',
           isolation: 'sandbox',
           drillId: 'demo',

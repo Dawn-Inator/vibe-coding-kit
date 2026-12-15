@@ -178,7 +178,7 @@ export async function run(root, action, options = {}) {
     'optional',
     'projectRoot',
     ...(action === 'validate' ? [] : ['stage']),
-    ...(action === 'check' ? ['input'] : []),
+    ...(action === 'check' ? ['input', 'revision'] : []),
   ];
   if (
     Object.keys(options).some((k) => !allowed.includes(k)) ||
@@ -211,6 +211,12 @@ export async function run(root, action, options = {}) {
   let evidence,
     findings = [];
   if (action === 'check') {
+    const validRevision = (value) => typeof value === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
+    if (
+      (options.revision !== undefined && !validRevision(options.revision)) ||
+      (selected.some((name) => groups.publishing.includes(name)) && !validRevision(options.revision))
+    )
+      return { ok: false, error: 'A valid target revision is required' };
     try {
       evidence = read(root, options.input);
     } catch {
@@ -232,6 +238,8 @@ export async function run(root, action, options = {}) {
         (typeof evidence.revision !== 'string' || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(evidence.revision))
       )
         findings.push({ code: 'invalid-revision' });
+      else if (options.revision !== undefined && evidence.revision !== options.revision)
+        findings.push({ code: 'revision-mismatch' });
       else if (evidence.revision !== undefined) ctx.revision = evidence.revision;
       if (!object(evidence.modules)) findings.push({ code: 'invalid-evidence-modules' });
       else if (Object.keys(evidence.modules).some((name) => !selected.includes(name)))
@@ -288,6 +296,7 @@ export async function run(root, action, options = {}) {
     ...(action === 'demo' ? { synthetic: true } : {}),
     project: config.project,
     stage,
+    ...(action === 'check' && ctx.revision ? { revision: ctx.revision } : {}),
     modules: results,
     findings,
   };

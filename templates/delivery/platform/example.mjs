@@ -64,10 +64,23 @@ try {
       },
     };
     writeFileSync(path.join(root, 'evidence/good.json'), JSON.stringify(input));
-    command(['delivery', 'platform', 'check', '--stage', stage, '--input', 'evidence/good.json']);
+    command([
+      'delivery',
+      'platform',
+      'check',
+      '--stage',
+      stage,
+      '--input',
+      'evidence/good.json',
+      '--revision',
+      revision,
+    ]);
     input.modules.web.checks.tls = 'failed';
     writeFileSync(path.join(root, 'evidence/bad.json'), JSON.stringify(input));
-    command(['delivery', 'platform', 'check', '--stage', stage, '--input', 'evidence/bad.json'], 1);
+    command(
+      ['delivery', 'platform', 'check', '--stage', stage, '--input', 'evidence/bad.json', '--revision', revision],
+      1,
+    );
   }
   console.log('\n合成演练结束；结果不是实际部署验收。');
 } finally {

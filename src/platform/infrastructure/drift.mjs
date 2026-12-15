@@ -1,10 +1,12 @@
 // Pure reconciliation: collection is an explicit, separately invoked operation.
 export function defaults() {
-  return { resources: [], allowances: {} };
+  return { resources: [], allowances: {}, fieldMode: 'strict' };
 }
 export function validate(c) {
   const e = [];
   if (!Array.isArray(c?.resources)) return ['resources must be an array'];
+  if (c.fieldMode !== undefined && !['strict', 'managed'].includes(c.fieldMode))
+    e.push('fieldMode must be strict or managed');
   const keys = new Set();
   for (const r of c.resources) {
     if (
@@ -19,6 +21,7 @@ export function validate(c) {
     )
       e.push('resource requires type, id and attributes');
     else {
+      if (!Object.keys(r.attributes).length) e.push('resource attributes cannot be empty');
       const k = JSON.stringify([r.type, r.id]);
       if (keys.has(k)) e.push('duplicate resource');
       keys.add(k);
@@ -38,6 +41,7 @@ export function plan(c, ctx) {
     stage: ctx.stage,
     resources: c.resources || [],
     readOnly: true,
+    coverage: c.fieldMode === 'managed' ? 'managed-fields' : 'all-fields',
     collection: 'inject an inventory adapter; provide complete normalized observations',
   };
 }
@@ -79,11 +83,21 @@ export function evaluate(c, input, ctx) {
     const want = flatten(expected.attributes),
       got = flatten(actual.attributes),
       allowed = c.allowances?.[ctx.stage] || [];
-    for (const path of Object.keys(want))
+    const paths =
+      c.fieldMode === 'managed' ? Object.keys(want) : [...new Set([...Object.keys(want), ...Object.keys(got)])];
+    for (const path of paths)
       if (!allowed.includes(path) && want[path] !== got[path])
         findings.push({ code: 'attribute-drift', type: expected.type, id: expected.id, path });
   }
-  return { ok: findings.length === 0, findings };
+  const expectedKeys = new Set(c.resources.map((r) => JSON.stringify([r.type, r.id])));
+  for (const [key, resource] of seen)
+    if (!expectedKeys.has(key))
+      findings.push({ code: 'unexpected-resource', type: resource.type, id: resource.id });
+  return {
+    ok: findings.length === 0,
+    findings,
+    coverage: c.fieldMode === 'managed' ? 'managed-fields' : 'all-fields',
+  };
 }
 // The caller supplies an adapter that returns a complete normalized inventory.
 export function collect(config, ctx, adapter) {

@@ -1,5 +1,5 @@
 import { createInterface } from 'node:readline/promises';
-import { expandSelection } from '../platform/catalog.mjs';
+import { expandSelection, groups } from '../platform/catalog.mjs';
 
 const profiles = ['rapid', 'single', 'dual', 'standard', 'custom'];
 const testings = ['off', 'local', 'remote', 'hybrid'];
@@ -281,6 +281,17 @@ export async function chooseSetup(root, options = {}) {
         : '运维建议：可按环境选择 monitoring、logging、tracing、alerting、operations、cost-governance；默认不启用。\n',
     );
     await ask('ops', '运维模块 none / all / 逗号分隔的模块名（不创建资源或自动修复）', 'none');
+    const platformLabels = {
+      infrastructure: '基础设施',
+      security: '安全',
+      publishing: '发布',
+      engineering: '工程',
+    };
+    process.stdout.write(
+      '平台能力默认关闭；可选择整个领域，也可只选单个模块。轻量版建议按需选择，暂不需要时选 none。\n',
+    );
+    for (const [group, ids] of Object.entries(groups))
+      process.stdout.write(`  ${platformLabels[group]} ${group}: ${ids.join('、')}\n`);
     await ask('platform', '平台模块 none / all / 领域或模块 ID（逗号分隔）', 'none');
     let result;
     for (;;) {

@@ -28,8 +28,8 @@ export function evaluate(c, input, ctx) {
   if (
     input.target !== c.target ||
     input.stage !== ctx.stage ||
-    !input.revision ||
-    (ctx.revision && input.revision !== ctx.revision)
+    !/^[a-f0-9]{40}$/.test(ctx.revision || '') ||
+    input.revision !== ctx.revision
   )
     findings.push({ code: 'identity-mismatch' });
   if (
@@ -44,7 +44,7 @@ export function evaluate(c, input, ctx) {
   return { ok: findings.length === 0, findings };
 }
 export function example(ctx) {
-  const revision = ctx.revision || 'example-revision';
+  const revision = ctx.revision || 'a'.repeat(40);
   return {
     config: { ...defaults(ctx), target: 'example' },
     input: {
@@ -79,14 +79,26 @@ export async function execute(c, ctx, adapters = {}, options = {}) {
   if ((await adapters.authorize(request)) !== true) throw new Error('Authorization denied');
   if ((await adapters.preflight(request)) !== true) throw new Error('Preflight failed');
   if (!/^[a-f0-9]{64}$/.test(options.artifactSha256 || '')) throw new Error('Artifact digest required');
+  const clock = options.clock ?? Date.now;
+  if (typeof clock !== 'function') throw new Error('Invalid clock');
   const lease = await adapters.acquire(request);
   if (!lease) throw new Error('Lock unavailable');
   let result;
   try {
     for (const phase of ['origin', 'cdn', 'caddy']) {
       const step = Object.freeze({ ...request, phase, artifactSha256: options.artifactSha256 });
+      const startedAt = clock();
+      if (!Number.isFinite(startedAt)) throw new Error('Invalid clock');
       const deployment = await adapters.deploy(step, lease);
       const observed = await adapters.readback(step, deployment, lease);
+      const now = clock();
+      if (
+        !Number.isFinite(now) ||
+        now < startedAt ||
+        !Number.isFinite(observed?.observedAt) ||
+        observed.observedAt < startedAt
+      )
+        throw new Error('Invalid observation time');
       if (
         !observed ||
         observed.project !== request.project ||
@@ -97,12 +109,12 @@ export async function execute(c, ctx, adapters = {}, options = {}) {
         observed.artifactSha256 !== step.artifactSha256 ||
         observed.status !== 'ok' ||
         !Number.isFinite(observed.observedAt) ||
-        observed.observedAt > ctx.now ||
-        ctx.now - observed.observedAt > c.maxAgeMs
+        observed.observedAt > now ||
+        now - observed.observedAt > c.maxAgeMs
       )
         throw new Error('Phase readback failed');
       if (phase === 'caddy') {
-        result = evaluate(c, observed, ctx);
+        result = evaluate(c, observed, { ...ctx, now });
         if (!result.ok) throw new Error('Final readback failed');
       }
     }

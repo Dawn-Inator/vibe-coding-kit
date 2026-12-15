@@ -9,3 +9,7 @@
 `execute(config, ctx, adapters, options)` 默认只返回计划。仅 `options.apply: true` 且配置完整、上下文含项目、环境、目标和 40 位提交 SHA 时，调用显式注入的 `authorize` 授权回调；回调收到绑定信息，必须返回 true。适配器还需实现 `preflight`、跨进程共享锁 `acquire`、`deploy`、`readback`、`rollback` 和 `release`。`rollback` 必须核实旧版本恢复才返回 true；失败保留锁以供核对。已验证发布后的解锁失败不会触发回滚。适配器负责调用 Kit release 候选检查、部署和回滚；本模块默认不操作资源，配置与观测勿放密钥。
 
 Web 执行要求 `options.artifactSha256` 为 64 位 SHA-256，依次部署并读回 origin、cdn、caddy；每步读回必须绑定项目、目标、版本、阶段和产物摘要及时间，末步还须通过 TLS、路由等检查。
+
+执行时可注入 `options.clock`（返回毫秒，默认 `Date.now`）；每步读回必须不早于该步部署开始且不晚于读回时刻，并满足最大年龄。验收要求上下文提供与观测一致的完整 40 位提交 SHA。
+
+执行 `delivery platform check` 时须独立传入 `--revision <完整git-SHA>`，与输入顶层 `revision` 一致；从可信候选版本取得，不要从待检查证据中照抄。
