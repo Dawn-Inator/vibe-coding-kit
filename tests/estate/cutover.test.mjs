@@ -143,3 +143,27 @@ test('approval binds model and immutable intent', async () => {
     executeCutover(changed, { ...request, execute: true, approvedDigest: plan.digest }, initial, adapter),
   );
 });
+
+test('rejects unrelated traffic host and incomplete adapters before writing', async () => {
+  const altered = structuredClone(model);
+  const prod = altered.stages.find((s) => s.id === 'prod');
+  prod.hosts.push({ ...prod.hosts.find((h) => h.id === 'api-b'), id: 'unrelated' });
+  assert.throws(
+    () =>
+      planCutover(altered, request, { version: '1', weights: { 'api-a': 50, 'api-c': 0, unrelated: 50 } }),
+    /outside service/,
+  );
+  assert.throws(() => planCutover(model, { ...request, source: new String('api-a') }, initial));
+  const adapter = mock();
+  let writes = 0;
+  adapter.writeTraffic = async () => {
+    writes++;
+  };
+  delete adapter.readDrain;
+  const plan = planCutover(model, request, initial);
+  await assert.rejects(
+    executeCutover(model, { ...request, execute: true, approvedDigest: plan.digest }, initial, adapter),
+    /readDrain/,
+  );
+  assert.equal(writes, 0);
+});

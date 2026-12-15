@@ -30,6 +30,8 @@ export function planCutover(model, request, initial) {
   const service = stage?.services.find((s) => s.id === request.service);
   if (
     !service ||
+    typeof request.source !== 'string' ||
+    typeof request.target !== 'string' ||
     !service.hosts.includes(request.source) ||
     !service.hosts.includes(request.target) ||
     request.source === request.target
@@ -39,6 +41,8 @@ export function planCutover(model, request, initial) {
     throw new Error('invalid revision');
   if (!['canary', 'blue-green'].includes(request.strategy)) throw new Error('invalid strategy');
   const initialSnapshot = snapshot(initial, request.source, request.target);
+  if (Object.keys(initialSnapshot.weights).some((id) => !service.hosts.includes(id)))
+    throw new Error('traffic host outside service');
   if (initialSnapshot.weights[request.source] <= 0 || initialSnapshot.weights[request.target] !== 0)
     throw new Error('initial source or target traffic invalid');
   const steps = request.strategy === 'canary' ? request.steps : [100];
@@ -99,7 +103,9 @@ export async function executeCutover(model, request, initial, adapter) {
     (await adapter.authorize(plan.digest, plan.intent)) !== true
   )
     throw new Error('approval required');
-  if (typeof adapter.withLease !== 'function') throw new Error('lease required');
+  for (const name of ['withLease', 'readTraffic', 'writeTraffic', 'health', 'drain', 'readDrain']) {
+    if (typeof adapter[name] !== 'function') throw new Error(`adapter ${name} required`);
+  }
   return adapter.withLease(plan.intent, async (lease) => {
     if (!lease || typeof lease.token !== 'string' || !lease.token) throw new Error('fenced lease required');
     const intent = plan.intent;

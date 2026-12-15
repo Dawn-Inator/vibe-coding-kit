@@ -84,6 +84,33 @@ export function resiliencePlan(model) {
 }
 const fresh = (time, now) => Number.isSafeInteger(time) && time <= now && now - time <= DAY;
 const unique = (items, predicate) => (Array.isArray(items) ? items.filter(predicate) : []);
+const hasSyntheticMarker = (value) => {
+  if (!value || typeof value !== 'object') return false;
+  return Object.entries(value).some(
+    ([key, child]) =>
+      (/^(synthetic|demo|mock)$/i.test(key) && child !== false && child !== null) ||
+      (typeof child === 'string' && /^(synthetic|demo|mock)$/i.test(child.trim())) ||
+      hasSyntheticMarker(child),
+  );
+};
+const reservedDomain = (domain) =>
+  /(?:^|\.)(?:invalid|example|test|localhost)$/i.test(domain) ||
+  /(?:^|\.)example\.(?:com|net|org)$/i.test(domain);
+const usableAddress = (address) => {
+  if (typeof address !== 'string' || !isIP(address)) return false;
+  const text = address.toLowerCase();
+  if (/^(?:192\.0\.2|198\.51\.100|203\.0\.113)\./.test(text)) return false;
+  if (/^2001:0*db8(?::|$)/.test(text)) return false;
+  if (text.startsWith('::ffff:')) {
+    const tail = text.slice(7);
+    if (
+      /^(?:192\.0\.2|198\.51\.100|203\.0\.113)\./.test(tail) ||
+      /^(?:c000:0*2[0-9a-f]{2}|c633:0*64[0-9a-f]{2}|cb00:0*71[0-9a-f]{2})$/i.test(tail)
+    )
+      return false;
+  }
+  return true;
+};
 export function verifyResilience(model, input, now = Date.now()) {
   const invalid = validateEstate(model);
   if (invalid.length) return invalid.map((e) => `model: ${e}`);
@@ -91,6 +118,13 @@ export function verifyResilience(model, input, now = Date.now()) {
   if (!Number.isSafeInteger(now)) return ['invalid verification time'];
   if (!input || input.project !== model.project || !Array.isArray(input.stages))
     return ['input project or stages invalid'];
+  if (
+    input.source !== 'observed' ||
+    typeof input.collector !== 'string' ||
+    !input.collector.trim() ||
+    hasSyntheticMarker(input)
+  )
+    errors.push('observed source and collector required; synthetic evidence forbidden');
   for (const stage of model.stages) {
     const matches = unique(input.stages, (s) => s?.stage === stage.id);
     if (matches.length !== 1) {
@@ -101,6 +135,7 @@ export function verifyResilience(model, input, now = Date.now()) {
     if (!fresh(evidence.observedAt, now)) errors.push(`${stage.id}: stage evidence stale or future`);
     for (const service of stage.services.filter((s) => s.public)) {
       const hostname = `${service.id}.${stage.domain}`;
+      if (reservedDomain(hostname)) errors.push(`${stage.id}/${hostname}: reserved hostname`);
       const records = unique(evidence.dnsTls, (d) => d?.hostname === hostname);
       const d = records[0];
       if (
@@ -108,7 +143,7 @@ export function verifyResilience(model, input, now = Date.now()) {
         !fresh(d.observedAt, now) ||
         !Array.isArray(d.addresses) ||
         !d.addresses.length ||
-        d.addresses.some((a) => typeof a !== 'string' || isIP(a) === 0) ||
+        d.addresses.some((a) => !usableAddress(a)) ||
         d.tlsHostname !== hostname ||
         d.tlsValid !== true ||
         !Number.isSafeInteger(d.tlsExpiresAt) ||

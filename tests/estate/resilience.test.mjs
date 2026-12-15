@@ -5,7 +5,12 @@ import { resiliencePlan, verifyResilience } from '../../src/estate/resilience.mj
 const now = 200000000;
 function sample() {
   const model = createEstate({ profile: 'standard', scale: true });
+  model.stages.forEach((stage) => {
+    stage.domain = `${stage.id}.fixture-real.net`;
+  });
   const input = {
+    source: 'observed',
+    collector: 'test-collector',
     project: model.project,
     stages: model.stages.map((s) => ({
       stage: s.id,
@@ -15,7 +20,7 @@ function sample() {
         .map((x) => ({
           hostname: `${x.id}.${s.domain}`,
           observedAt: now,
-          addresses: ['192.0.2.1'],
+          addresses: ['8.8.8.8'],
           tlsHostname: `${x.id}.${s.domain}`,
           tlsValid: true,
           tlsExpiresAt: now + 1000,
@@ -90,5 +95,18 @@ test('DNS address must be an IP and IPv6 is accepted', () => {
   input.stages[0].dnsTls[0].addresses = ['not-an-ip'];
   assert.ok(verifyResilience(model, input, now).some((x) => x.includes('DNS/TLS')));
   input.stages[0].dnsTls[0].addresses = ['2001:db8::1'];
+  assert.ok(verifyResilience(model, input, now).some((x) => x.includes('DNS/TLS')));
+  input.stages[0].dnsTls[0].addresses = ['2606:4700:4700::1111'];
   assert.deepEqual(verifyResilience(model, input, now), []);
+});
+
+test('拒绝保留域、文档地址及嵌套模拟证据', () => {
+  const { model, input } = sample();
+  input.stages[0].recovery.synthetic = true;
+  assert.ok(verifyResilience(model, input, now).length);
+  delete input.stages[0].recovery.synthetic;
+  input.stages[0].dnsTls[0].addresses = ['192.0.2.1'];
+  assert.ok(verifyResilience(model, input, now).length);
+  model.stages[0].domain = 'example.com';
+  assert.ok(verifyResilience(model, input, now).length);
 });

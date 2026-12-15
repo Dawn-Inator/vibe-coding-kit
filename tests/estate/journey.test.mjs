@@ -49,6 +49,10 @@ test('CLI journey: rapid, standard, scale and evidence-bound estate verification
   );
   const model = JSON.parse(readFileSync(estatePath, 'utf8'));
   assert.equal(model.tier, 'scale');
+  model.stages.forEach((stage) => {
+    stage.domain = `${stage.id}.fixture-real.net`;
+  });
+  writeFileSync(estatePath, JSON.stringify(model));
   const check = success(invoke(root, 'estate', 'check'));
   const plan = success(invoke(root, 'estate', 'plan'));
   const render = success(invoke(root, 'estate', 'render'));
@@ -58,6 +62,8 @@ test('CLI journey: rapid, standard, scale and evidence-bound estate verification
   const now = Date.now();
   const evidence = {
     project: model.project,
+    source: 'observed',
+    collector: 'fixture-collector',
     digest: plan.digest,
     stages: model.stages.map((stage) => ({
       stage: stage.id,
@@ -66,7 +72,7 @@ test('CLI journey: rapid, standard, scale and evidence-bound estate verification
         .filter((s) => s.public)
         .map((s) => ({
           hostname: `${s.id}.${stage.domain}`,
-          addresses: ['192.0.2.1'],
+          addresses: ['8.8.8.8'],
           tlsHostname: `${s.id}.${stage.domain}`,
           tlsValid: true,
           tlsExpiresAt: now + 86400000,

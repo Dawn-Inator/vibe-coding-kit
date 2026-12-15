@@ -10,3 +10,5 @@
 CLI 输出 JSON，可重定向保存，例如 `node .vibe-coding/kit/cli.mjs delivery estate plan > estate-plan.json`。用 `jq -r '.diagram' estate-render.json` 可导出 render 的纯文本图，先将 `render` 输出保存为 `estate-render.json`；也可用 `jq '.network' estate-plan.json` 单独导出网络视图。保留完整输出中的摘要以绑定实际证据。
 
 不认识的参数会使命令失败；`--input` 仅供 verify 使用。check 和 verify 同样生成所有计划，以便拒绝无法规划的模型；错误信息不会包含原始 JSON 内容。
+
+verify 要求 `source` 为 `observed`、非空 `collector`，拒绝示例域名、文档地址和模拟标记；默认 `.invalid` 配置需先替换成真实目标。声明不证明证据来源，须保留可信采集原始记录。
