@@ -2,7 +2,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { groups, expandSelection } from './catalog.mjs';
+import { groups, expandSelection, revisionModules } from './catalog.mjs';
 
 const require = createRequire(import.meta.url);
 const kitRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -214,7 +214,7 @@ export async function run(root, action, options = {}) {
     const validRevision = (value) => typeof value === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
     if (
       (options.revision !== undefined && !validRevision(options.revision)) ||
-      (selected.some((name) => groups.publishing.includes(name)) && !validRevision(options.revision))
+      (selected.some((name) => revisionModules.includes(name)) && !validRevision(options.revision))
     )
       return { ok: false, error: 'A valid target revision is required' };
     try {

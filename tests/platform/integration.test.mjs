@@ -285,3 +285,19 @@ test('runtime evidence and revision-bound evidence require the appropriate scope
     false,
   );
 });
+
+test('all revision-bound modules require an explicit SHA before reading evidence', async (t) => {
+  const { revisionModules } = await import('../../src/platform/catalog.mjs');
+  const { run } = await import('../../src/platform/index.mjs');
+  const required = [...groups.publishing, 'supply-chain', 'contracts', 'migrations', 'debt'];
+  assert.deepEqual(new Set(revisionModules), new Set(required));
+  assert.equal(revisionModules.length, required.length);
+  const root = fixture(t);
+  mkdirSync(join(root, '.vibe-coding/delivery'), { recursive: true });
+  for (const id of required) {
+    writeFileSync(configPath(root), JSON.stringify(makeConfig([id], 'standard', 0)));
+    const result = await run(root, 'check', { stage: 'dev', input: 'missing-evidence.json' });
+    assert.equal(result.ok, false, id);
+    assert.match(result.error || '', /revision/i, `${id} must reject missing revision before reading input`);
+  }
+});

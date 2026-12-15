@@ -4,6 +4,13 @@ export const groups = Object.freeze({
   publishing: ['web', 'mobile', 'backend', 'versioning', 'artifacts', 'preflight'],
   engineering: ['services', 'contracts', 'migrations', 'providers', 'cache', 'local', 'load', 'debt'],
 });
+export const revisionModules = Object.freeze([
+  ...groups.publishing,
+  'supply-chain',
+  'contracts',
+  'migrations',
+  'debt',
+]);
 const names = Object.values(groups).flat();
 export function expandSelection(value) {
   if (value === undefined || value === 'none') return [];
