@@ -97,8 +97,17 @@ const reservedDomain = (domain) =>
   /(?:^|\.)(?:invalid|example|test|localhost)$/i.test(domain) ||
   /(?:^|\.)example\.(?:com|net|org)$/i.test(domain);
 const usableAddress = (address) => {
-  if (typeof address !== 'string' || !isIP(address)) return false;
-  const text = address.toLowerCase();
+  if (typeof address !== 'string' || address.includes('%')) return false;
+  const version = isIP(address);
+  if (!version) return false;
+  let text = address.toLowerCase();
+  if (version === 6) {
+    try {
+      text = new URL(`http://[${address}]/`).hostname.slice(1, -1).toLowerCase();
+    } catch {
+      return false;
+    }
+  }
   if (/^(?:192\.0\.2|198\.51\.100|203\.0\.113)\./.test(text)) return false;
   if (/^2001:0*db8(?::|$)/.test(text)) return false;
   if (text.startsWith('::ffff:')) {

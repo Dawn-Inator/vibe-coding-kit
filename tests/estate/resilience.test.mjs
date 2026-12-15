@@ -96,6 +96,19 @@ test('DNS address must be an IP and IPv6 is accepted', () => {
   assert.ok(verifyResilience(model, input, now).some((x) => x.includes('DNS/TLS')));
   input.stages[0].dnsTls[0].addresses = ['2001:db8::1'];
   assert.ok(verifyResilience(model, input, now).some((x) => x.includes('DNS/TLS')));
+  for (const address of [
+    '::ffff:192.0.2.1',
+    '0:0:0:0:0:ffff:c000:201',
+    '::ffff:198.51.100.1',
+    '::ffff:203.0.113.1',
+    'fe80::1%en0',
+  ]) {
+    input.stages[0].dnsTls[0].addresses = [address];
+    assert.ok(
+      verifyResilience(model, input, now).some((x) => x.includes('DNS/TLS')),
+      address,
+    );
+  }
   input.stages[0].dnsTls[0].addresses = ['2606:4700:4700::1111'];
   assert.deepEqual(verifyResilience(model, input, now), []);
 });
