@@ -1,0 +1,21 @@
+[Unit]
+Description=Trusted Kit Cloud Agent broker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=kit-cloud-agent
+Group=kit-cloud-agent
+EnvironmentFile=/etc/kit-cloud-agent/broker.env
+StateDirectory=kit-cloud-agent
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/node26/bin/node /opt/trusted-kit/src/cloud-agent/server.mjs
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

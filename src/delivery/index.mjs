@@ -127,6 +127,7 @@ async function choose(options) {
 }
 function planTemplates(components, pool, example, github, setup = false) {
   const entries = new Map();
+  if (components.includes('cloud-agent')) template(entries, 'cloud-agent/project.json', '.vibe-coding/delivery/cloud-agent.json');
   if (components.includes('architecture') && !setup)
     template(entries, 'suites.json', 'engineering/testing/registry/suites.json');
   if (components.includes('quality')) template(entries, 'quality.json', '.vibe-coding/delivery/quality.json');
@@ -226,7 +227,7 @@ async function install(root, action, options, setup = null) {
     ? [
         ...new Set([
           ...(previous?.components || []).filter(
-            (name) => !['ops', 'platform', 'architecture', 'release'].includes(name) || setup.components.includes(name),
+            (name) => !['ops', 'platform', 'architecture', 'release', 'cloud-agent'].includes(name) || setup.components.includes(name),
           ),
           ...setup.components,
         ]),
@@ -255,7 +256,7 @@ async function install(root, action, options, setup = null) {
   if (
     previous &&
     previous.components.some(
-      (name) => !components.includes(name) && !(setup && ['ops', 'platform', 'architecture', 'release'].includes(name)),
+      (name) => !components.includes(name) && !(setup && ['ops', 'platform', 'architecture', 'release', 'cloud-agent'].includes(name)),
     )
   )
     throw new Error('Use delivery disable to deactivate components and their managed workflows before upgrading');
@@ -412,6 +413,7 @@ async function doctor(root) {
         if (path.endsWith('/estate.json')) errors = (await import('../estate/model.mjs')).validateEstate(value);
         else if (path.endsWith('/network/topology.json') || path.endsWith('/network/fleet.json') || path.endsWith('/network/aliyun.json')) errors = (await import('../topology/index.mjs')).validate(value);
         else if (path.endsWith('/ops.json')) errors = (await import('../ops/index.mjs')).validate(value);
+        else if (path.endsWith('/cloud-agent.json')) (await import('../cloud-agent/contract.mjs')).validateProject(value);
         else if (path.endsWith('/platform.json')) errors = (await import('../platform/index.mjs')).validate(value);
         else if (path.endsWith('/onboarding.json')) (await import('../onboarding/choices.mjs')).normalizeSetup(value);
         else if (path.endsWith('/pool.json')) { const result = await (await import('../pool/index.mjs')).run(root, 'plan'); if (!result.ok) throw new Error(result.error || 'Invalid pool configuration'); }
@@ -531,6 +533,7 @@ export async function run(root, action, options = {}) {
         'topology',
         'ops',
         'platform',
+        'cloudAgent',
         'modules',
         'moduleInputs',
         'acceptance',
@@ -549,10 +552,23 @@ export async function run(root, action, options = {}) {
       const { chooseSetup } = await import('../onboarding/choices.mjs');
       const { setupPlan } = await import('../onboarding/plan.mjs');
       const current = loadState(root);
-      if (current && !current.onboarding)
-        throw new Error(
-          'Existing delivery installation predates setup; keep using delivery upgrade/disable or migrate manually after review',
-        );
+      if (current && !current.onboarding) {
+        const extra = supplied.filter((key) => !['cloudAgent', 'confirm'].includes(key));
+        if (options.cloudAgent === undefined || extra.length) throw new Error('Existing delivery installation predates setup; use upgrade/disable or specify only --cloud-agent yes|no');
+        if (options.confirm !== undefined && !['yes', 'no'].includes(options.confirm)) throw new Error('confirm must be yes or no');
+        if (options.confirm === 'no') return { ok: true, action, declined: true, writes: [] };
+        if (!['yes', 'no', true, false].includes(options.cloudAgent)) throw new Error('cloudAgent must be yes or no');
+        const enable = options.cloudAgent === 'yes' || options.cloudAgent === true;
+        if (enable === current.components.includes('cloud-agent')) return { ok: true, action, unchanged: true, writes: [] };
+        const expected = JSON.stringify(current);
+        const operation = () => {
+          if (JSON.stringify(loadState(root)) !== expected) throw new Error('Delivery setup changed while choices were being made; retry');
+          return enable
+            ? install(root, 'upgrade', { components: [...current.components, 'cloud-agent'].join(','), check: options.check })
+            : disable(root, { components: 'cloud-agent', check: options.check });
+        };
+        return options.check ? operation() : locked(root, operation);
+      }
       if (current?.onboardingNeedsReconfigure && !supplied.length)
         throw new Error('Components were disabled; explicitly reconfigure delivery setup');
       if (current?.onboarding && !supplied.length)
@@ -613,7 +629,7 @@ export async function run(root, action, options = {}) {
         if (
           previousPlan.components.some(
             (name) =>
-              !['ops', 'platform', 'architecture', 'release'].includes(name) &&
+              !['ops', 'platform', 'architecture', 'release', 'cloud-agent'].includes(name) &&
               current.components.includes(name) &&
               !plan.components.includes(name),
           )

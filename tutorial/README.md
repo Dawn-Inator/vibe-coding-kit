@@ -69,3 +69,5 @@
 从 [三档引导](delivery/onboarding.md#从-rapid-到-standard-再到-scale) 选择方案，查看 [Estate 指南](delivery/estate/README.md)了解网络、运行时、韧性和切换。
 
 按需查看 [技能包](skill-bundles.md)、[测试与验收](delivery/test.md)、[模块接入](delivery/modules.md)、[隔离执行](delivery/isolated.md)和[迁移](delivery/migrations.md)。
+
+需要跨本地与云端使用同一操作契约时，参见 [Cloud Agent](delivery/cloud-agent/README.md)。

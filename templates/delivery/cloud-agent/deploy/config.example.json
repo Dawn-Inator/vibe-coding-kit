@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "project": "demo",
+  "operations": ["host-status"],
+  "grants": [],
+  "aliyun": {
+    "region": "region-example",
+    "instanceId": "i-example0",
+    "commands": {
+      "host-test": "c-example0",
+      "host-build": "c-example1",
+      "deploy-dev": "c-example2"
+    }
+  },
+  "github": { "repository": "owner/repo" }
+}

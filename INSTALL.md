@@ -313,3 +313,7 @@ The optional policy uses quality for development and defaults to affected dynami
 ### 技能包
 
 `--skill-bundles core,frontend,backend,mobile,testing,cloud,scale` 可按需选择，也可指定 `all`；首次 rapid 安装默认 `core`。保留既有项目选择与显式排除，详见[技能包指南](tutorial/skill-bundles.md)。
+
+### 可选 Cloud Agent
+
+安装后可按需用 `delivery setup --cloud-agent yes` 预览并接入配置；管理员需完成 broker 与主机接线。见 [Cloud Agent 指南](tutorial/delivery/cloud-agent/README.md)。

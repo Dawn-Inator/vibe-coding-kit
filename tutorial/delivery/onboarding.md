@@ -137,3 +137,7 @@ node .vibe-coding/kit/cli.mjs delivery estate check
 启用测试时，`--modules` 由项目明确提供，`--module-inputs orders=apps/orders,stock=apps/stock` 映射真实输入范围；详见 [模块接入](modules.md)。非 rapid 且启用测试时可选 `--acceptance feedback|integration|release`，默认 `release`；rapid 采用 feedback，测试关闭时不指定该参数。验收级别只定义计划，真实任务和证据仍由项目接入。详见 [测试与验收](test.md)。
 
 可信 main 工作流和隔离执行有不同权限与接线边界；运行不可信代码时应使用隔离方案，详见 [隔离执行](isolated.md)。
+
+## 可选 Cloud Agent
+
+`--cloud-agent yes` 可生成项目配置，先预览并阅读 [Cloud Agent 指南](cloud-agent/README.md)；接线、授权和真实验收由项目负责。

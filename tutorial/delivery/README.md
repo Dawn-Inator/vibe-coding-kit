@@ -21,3 +21,5 @@
 [安装与恢复](install.md)介绍预览、升级、冲突和停用；[本地演练](quickstart.md)使用合成示例。选择事件、构建或机器只是配置，不自动购买机器、完成签名、部署或接通项目触发器。检查与发布权限仍由项目决定。
 
 按需阅读 [测试与验收](test.md)、[模块输入](modules.md)、[隔离执行](isolated.md)、[迁移](migrations.md)及 [Estate 签名](estate/signatures.md)。可信 main 与隔离执行的权限边界应分别配置。
+
+按需了解 [Cloud Agent](cloud-agent/README.md)：远程操作和权限边界需要管理员配置与独立回读。

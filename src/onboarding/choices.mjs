@@ -97,9 +97,11 @@ export function normalizeSetup(raw = {}) {
   if (testing === 'off' && !builds.length && github) throw new Error('GitHub templates require testing or builds');
   const topology = bool(raw.topology, profile !== 'rapid', 'topology');
   if (scale && !topology) throw new Error('scale requires topology enabled');
+  const cloudAgent = bool(raw.cloudAgent, false, 'cloudAgent');
   const ops = parseOps(raw.ops);
   return {
     profile,
+    ...(cloudAgent ? { cloudAgent: true } : {}),
     ...(scale ? { scale: true } : {}),
     testing,
     machines,
@@ -172,6 +174,7 @@ export function summary(c) {
   if (c.ops?.length) lines.push(`运维模块：${c.ops.join('、')}；仅生成声明和配置，不创建资源，也不启用自动修复。`);
   if (c.platform?.length) lines.push(`平台模块：${c.platform.join('、')}；仅生成配置，不自动执行。`);
   if (c.scale) lines.push('规模方案：沿用 standard 分支规则，并启用拓扑声明。');
+  if (c.cloudAgent) lines.push('Cloud Agent：生成项目接入配置；执行需要单独授权和配置。');
   if (c.topology) lines.push('网络拓扑：拟生成声明，实际网络需要独立配置与核验。');
   lines.push('确认后只生成所选配置与模板，不创建或启动机器、不接线 Git 钩子、不运行测试或部署。');
   return lines.join('\n');
@@ -204,6 +207,7 @@ export async function chooseSetup(root, options = {}) {
     'topology',
     'ops',
     'platform',
+    'cloudAgent',
   ])
     if (options[key] !== undefined) raw[key] = options[key];
   if (noninteractive) {
@@ -232,6 +236,7 @@ export async function chooseSetup(root, options = {}) {
       github: (v) => bool(v, false, 'github'),
       autoStop: (v) => bool(v, false, 'autoStop'),
       topology: (v) => bool(v, false, 'topology'),
+      cloudAgent: (v) => bool(v, false, 'cloudAgent'),
       ops: (v) => parseOps(v),
       platform: (v) => expandSelection(v),
       moduleInputs: (v) => { if (v && v.split(',').some(x => !/^[a-z][a-z0-9-]*=[a-zA-Z0-9_][a-zA-Z0-9._/-]*$/.test(x))) throw Error('映射无效'); },
@@ -319,6 +324,7 @@ export async function chooseSetup(root, options = {}) {
     for (const [group, ids] of Object.entries(groups))
       process.stdout.write(`  ${platformLabels[group]} ${group}: ${ids.join('、')}\n`);
     await ask('platform', '平台模块 none / all / 领域或模块 ID（逗号分隔）', 'none');
+    await ask('cloudAgent', '启用 Cloud Agent 项目配置 yes / no（默认关闭）', 'no');
     let result;
     for (;;) {
       try {

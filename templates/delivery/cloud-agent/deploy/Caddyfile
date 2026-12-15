@@ -1,0 +1,4 @@
+# Replace the domain with the broker's controlled DNS name.
+broker.example.invalid {
+    reverse_proxy 127.0.0.1:8787
+}

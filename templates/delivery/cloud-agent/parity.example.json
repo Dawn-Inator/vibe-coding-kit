@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "scope": { "scripts": ["test:module", "device:check", "future:build"] },
+  "entries": [
+    { "script": "test:module", "kind": "cloud", "operation": "module-test" },
+    { "script": "device:check", "kind": "local-only", "reason": "需要连接真实设备" },
+    { "script": "future:build", "kind": "pending", "reason": "尚未接入", "due": "2099-12-31" }
+  ]
+}

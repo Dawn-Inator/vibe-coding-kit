@@ -139,3 +139,7 @@ Kit's own `npm test` runs test files with CPU-aware concurrency capped at four b
 ## 技能包与测试接入
 
 首次 rapid 安装默认 `core`；可通过 `--skill-bundles core,frontend,backend,mobile,testing,cloud,scale` 选择所需包，或选择 `all`。详见 [技能包](tutorial/skill-bundles.md)、[模块与输入](tutorial/delivery/modules.md)、[测试与验收](tutorial/delivery/test.md)和[隔离执行](tutorial/delivery/isolated.md)。
+
+## Cloud Agent
+
+[Cloud Agent 指南](tutorial/delivery/cloud-agent/README.md)介绍可选接入、远程请求和独立回读；默认不部署云资源或授予生产权限。

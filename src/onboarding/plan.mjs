@@ -27,6 +27,7 @@ export function setupPlan(raw) {
   if (config.topology) components.push('topology', 'estate');
   if (config.ops?.length) components.push('ops');
   if (config.platform?.length) components.push('platform');
+  if (config.cloudAgent) components.push('cloud-agent');
   const files = {
     '.vibe-coding/delivery/onboarding.json': config,
   };
@@ -76,6 +77,7 @@ export function setupPlan(raw) {
       : []),
     '',
     '## 接下来',
+    ...(config.cloudAgent ? ['- Cloud Agent 配置位于 `.vibe-coding/delivery/cloud-agent.json`，请先审核并配置项目环境。'] : []),
     ...(config.platform?.length
       ? ['- 平台配置位于 `.vibe-coding/delivery/platform.json`；检查前接入真实配置和观测数据。']
       : []),

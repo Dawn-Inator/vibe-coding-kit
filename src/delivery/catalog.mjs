@@ -20,6 +20,7 @@ const entries = {
   policy: { capabilities: ['admission'], templates: ['policy/'], requires: ['quality'], workflows: [] },
   ops: { capabilities: ['operations'], templates: [], requires: [], workflows: [] },
   platform: { capabilities: ['platform'], templates: [], requires: [], workflows: [] },
+  'cloud-agent': { capabilities: ['cloud-agent'], templates: ['cloud-agent/project.json'], requires: [], workflows: [] },
 };
 for (const value of Object.values(entries)) {
   for (const item of Object.values(value)) Object.freeze(item);
