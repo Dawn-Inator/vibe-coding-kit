@@ -4,6 +4,7 @@ import { appendFile, access, realpath } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { resolve, relative, isAbsolute, join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
+import { acquireHostLease } from './host-lease.mjs';
 
 const idPattern = /^[a-z][a-z0-9-]{0,62}$/;
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -178,7 +179,7 @@ export function selectAssignedHost(env, pool, root, plan, moduleId, configured) 
   assert(assignedHost, 'module has no tasks');
   return assignedHost;
 }
-export async function quality(env, api) {
+async function qualityUnlocked(env, api) {
   selectRunner(env);
   await verifyRevision(env, api);
   const root = await sourceRoot(env);
@@ -241,7 +242,7 @@ export async function quality(env, api) {
     result = await qualityModule.runQuality(root, {
       revision: env.INPUT_REVISION,
       module: moduleId,
-      assignedHost,
+      ...(configured ? { assignedHost } : { pool: 'local' }),
       onProgress,
     });
   } catch (error) {
@@ -274,6 +275,14 @@ export async function quality(env, api) {
   });
   return { passed, notificationError };
 }
+export async function quality(env, api) {
+  const release = acquireHostLease(env.KIT_HOST_LOCK_DIRECTORY);
+  try {
+    return await qualityUnlocked(env, api);
+  } finally {
+    release();
+  }
+}
 export async function main(env = process.env) {
   const action = process.argv[2];
   if (action === 'select') {
@@ -287,22 +296,27 @@ export async function main(env = process.env) {
   } else if (action === 'build') {
     selectRunner(env);
     await verifyRevision(env, githubApi(env));
-    const root = await sourceRoot(env);
-    id(env.INPUT_RECIPE, 'recipe');
-    assert(['plan', 'build'].includes(env.INPUT_ACTION), 'build action must be plan or build');
-    assert(
-      env.INPUT_ACTION !== 'build' || env.INPUT_AUTHORIZE === 'build',
-      'build requires the exact authorization build',
-    );
-    delete process.env.GITHUB_TOKEN;
-    const build = await importKit(root, 'build');
-    const result = await build.run(root, env.INPUT_ACTION, {
-      recipe: env.INPUT_RECIPE,
-      revision: env.INPUT_REVISION,
-      ...(env.INPUT_ACTION === 'build' ? { execute: 'yes' } : {}),
-    });
-    console.log(JSON.stringify(result));
-    if (!result.ok) throw new Error('build operation failed');
+    const release = acquireHostLease(env.KIT_HOST_LOCK_DIRECTORY);
+    try {
+      const root = await sourceRoot(env);
+      id(env.INPUT_RECIPE, 'recipe');
+      assert(['plan', 'build'].includes(env.INPUT_ACTION), 'build action must be plan or build');
+      assert(
+        env.INPUT_ACTION !== 'build' || env.INPUT_AUTHORIZE === 'build',
+        'build requires the exact authorization build',
+      );
+      delete process.env.GITHUB_TOKEN;
+      const build = await importKit(root, 'build');
+      const result = await build.run(root, env.INPUT_ACTION, {
+        recipe: env.INPUT_RECIPE,
+        revision: env.INPUT_REVISION,
+        ...(env.INPUT_ACTION === 'build' ? { execute: 'yes' } : {}),
+      });
+      console.log(JSON.stringify(result));
+      if (!result.ok) throw new Error('build operation failed');
+    } finally {
+      release();
+    }
   } else throw new Error('expected select, quality, or build');
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))

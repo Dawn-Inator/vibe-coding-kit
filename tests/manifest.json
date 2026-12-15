@@ -46,6 +46,7 @@
   "orchestration/roles.test.mjs",
   "pool/scheduler.test.mjs",
   "quality/acceptance.test.mjs",
+  "quality/closure-revision.test.mjs",
   "quality/reuse.test.mjs",
   "release-delivery/release.test.mjs",
   "reporters/adapters.test.mjs",

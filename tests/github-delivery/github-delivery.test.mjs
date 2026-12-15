@@ -111,3 +111,91 @@ test('host must match the selected trusted runner and satisfy every task', () =>
   const fallback = { eligibleHosts: () => [{ id: 'local' }] };
   assert.equal(selectAssignedHost(env, fallback, '/source', plan, 'orders', false).id, 'local');
 });
+
+test('host-local lease excludes another process and permits a later owner', async () => {
+  const { mkdtempSync, realpathSync, rmdirSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { spawn, spawnSync } = await import('node:child_process');
+  const leaseUrl = new URL('../../src/github-delivery/host-lease.mjs', import.meta.url).href;
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), 'kit-host-test-'));
+  const holderCode = `import {acquireHostLease} from ${JSON.stringify(leaseUrl)};
+    const release = acquireHostLease(process.argv[1]);
+    process.stdout.write('READY\\n');
+    process.stdin.once('data', () => { release(); process.exit(0); });`;
+  const contenderCode = `import {acquireHostLease} from ${JSON.stringify(leaseUrl)};
+    try { const release = acquireHostLease(process.argv[1]); release(); }
+    catch (error) { process.stderr.write(error.message); process.exit(23); }`;
+  const holder = spawn(process.execPath, ['--input-type=module', '-e', holderCode, directory], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  try {
+    await new Promise((resolve, reject) => {
+      let text = '';
+      holder.stdout.on('data', (chunk) => {
+        text += chunk;
+        if (text.includes('READY\n')) resolve();
+      });
+      holder.once('error', reject);
+      holder.once('exit', (code) => reject(new Error(`holder exited before readiness: ${code}`)));
+    });
+    const blocked = spawnSync(process.execPath, ['--input-type=module', '-e', contenderCode, directory], {
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+    assert.equal(blocked.status, 23);
+    assert.match(blocked.stderr, /busy or a prior host lease/);
+    const finished = new Promise((resolve) => holder.once('exit', resolve));
+    holder.stdin.write('release\n');
+    assert.equal(await finished, 0);
+    const next = spawnSync(process.execPath, ['--input-type=module', '-e', contenderCode, directory], {
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+    assert.equal(next.status, 0, next.stderr);
+  } finally {
+    if (holder.exitCode === null) holder.kill();
+    rmdirSync(directory);
+  }
+});
+
+test('host-local lease rejects unsafe paths and fails closed after abrupt exit', async () => {
+  const { mkdtempSync, realpathSync, chmodSync, mkdirSync, unlinkSync, rmdirSync, symlinkSync } =
+    await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { spawnSync } = await import('node:child_process');
+  const { acquireHostLease } = await import('../../src/github-delivery/host-lease.mjs');
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'kit-host-safety-'));
+  const actual = join(root, 'actual');
+  const alias = join(root, 'alias');
+  mkdirSync(actual, { mode: 0o700 });
+  try {
+    assert.throws(() => acquireHostLease('relative/path'), /absolute/);
+    assert.throws(() => acquireHostLease(join(root, 'missing')), /must already exist/);
+    symlinkSync(actual, alias);
+    assert.throws(() => acquireHostLease(alias), /real directories/);
+    chmodSync(actual, 0o777);
+    assert.throws(() => acquireHostLease(actual), /not group\/world writable/);
+    chmodSync(actual, 0o700);
+    const leaseUrl = new URL('../../src/github-delivery/host-lease.mjs', import.meta.url).href;
+    const child = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import {acquireHostLease} from ${JSON.stringify(leaseUrl)}; acquireHostLease(process.argv[1]);`,
+        actual,
+      ],
+      { timeout: 5000 },
+    );
+    assert.equal(child.status, 0);
+    assert.throws(() => acquireHostLease(actual), /administrator recovery/);
+    unlinkSync(join(actual, 'kit-delivery-host.lock', 'owner.json'));
+    rmdirSync(join(actual, 'kit-delivery-host.lock'));
+  } finally {
+    unlinkSync(alias);
+    rmdirSync(actual);
+    rmdirSync(root);
+  }
+});

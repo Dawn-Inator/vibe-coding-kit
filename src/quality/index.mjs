@@ -2,7 +2,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, link, lstat, mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { realpath } from 'node:fs/promises';
 import { createPool } from '../pool/index.mjs';
 
 const ID = /^[a-z][a-z0-9-]{0,62}$/;
@@ -137,10 +140,10 @@ async function digestInputs(root, m) {
   return hash(stable({ module: m, records }));
 }
 export async function listModules(root) {
-  return (await config(path.resolve(root))).modules.map((m) => m.id);
+  return (await config(await realpath(path.resolve(root)))).modules.map((m) => m.id);
 }
 export async function getInputs(root, moduleId) {
-  root = path.resolve(root);
+  root = await realpath(path.resolve(root));
   id(moduleId, 'module');
   const cfg = await config(root);
   const m = cfg.modules.find((x) => x.id === moduleId);
@@ -173,6 +176,37 @@ let nodeDigestPromise;
 async function nodeDigest() {
   return (nodeDigestPromise ??= readFile(process.execPath).then(hash));
 }
+const execFileAsync = promisify(execFile);
+const SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
+const policyFile = fileURLToPath(import.meta.url);
+const permissionPolicy = 'declared-input-node-permission-v1';
+async function verifyRevision(root, revision) {
+  if (!SHA.test(revision)) return false;
+  const invoke = async (...args) =>
+    (
+      await execFileAsync('git', args, {
+        cwd: root,
+        env: taskEnvironment(),
+        timeout: 10000,
+        maxBuffer: 1024 * 1024,
+      })
+    ).stdout.trim();
+  const top = await invoke('rev-parse', '--show-toplevel');
+  if ((await realpath(top)) !== (await realpath(root)))
+    throw new Error('Revision verification requires the checkout root');
+  const head = await invoke('rev-parse', '--verify', 'HEAD');
+  if (head.toLowerCase() !== revision.toLowerCase()) throw new Error('Revision does not match HEAD');
+  const dirty = await invoke(
+    'status',
+    '--porcelain=v1',
+    '--untracked-files=all',
+    '--',
+    '.',
+    ':(exclude).kit-delivery',
+  );
+  if (dirty) throw new Error('Checkout is not clean');
+  return true;
+}
 async function currentEnvironmentDigest(m) {
   return hash(
     stable({
@@ -183,10 +217,27 @@ async function currentEnvironmentDigest(m) {
       executable: await nodeDigest(),
       env: taskEnvironment(),
       reuse: m.reuse ?? null,
+      dependencyPolicy: permissionPolicy,
+      producerPolicy: hash(await readFile(policyFile)),
     }),
   );
 }
-async function execute(root, task, host, scratch, signal) {
+function canRestrict(root, m, task, safeReuse) {
+  const [major, minor] = process.versions.node.split('.').map(Number);
+  if (!safeReuse || major < 20 || (major === 20 && minor < 19)) return false;
+  if (task.command.length !== 2 || task.command[0] !== 'node' || !task.command[1].endsWith('.mjs')) return false;
+  if (!task.requires.every((x) => x === 'node')) return false;
+  const entry = task.command[1].replace(/^\.\//, '');
+  if (path.isAbsolute(entry) || entry.split('/').some((x) => !x || x === '.' || x === '..')) return false;
+  if ([root, ...m.inputs].some((x) => /\*/.test(x))) return false;
+  return m.inputs.some((input) => entry === input || entry.startsWith(input + '/'));
+}
+function permissionArgs(root, inputs, scratch) {
+  const [major, minor] = process.versions.node.split('.').map(Number);
+  const flag = major > 23 || (major === 23 && minor >= 5) ? '--permission' : '--experimental-permission';
+  return [flag, ...[...inputs.map((x) => path.join(root, x)), scratch].map((p) => `--allow-fs-read=${p}`)];
+}
+async function execute(root, task, host, scratch, signal, inputs, restricted) {
   const startedAt = new Date().toISOString();
   let timedOut = false;
   let cancelled = false;
@@ -202,7 +253,8 @@ async function execute(root, task, host, scratch, signal) {
     let err = '';
     let done = false;
     let timer;
-    const child = spawn(task.command[0] === 'node' ? process.execPath : task.command[0], task.command.slice(1), {
+    const args = [...(restricted ? permissionArgs(root, inputs, scratch) : []), ...task.command.slice(1)];
+    const child = spawn(task.command[0] === 'node' ? process.execPath : task.command[0], args, {
       cwd: root,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -283,6 +335,8 @@ async function moduleRun(root, cfg, m, runId, revision, options, pool) {
   const base = `.kit-delivery/runs/${runId}/${m.id}`;
   const state = {
     version: 1,
+    revisionVerified: false,
+    dependencyClosureVerified: false,
     project: cfg.project,
     revision,
     runId,
@@ -326,6 +380,9 @@ async function moduleRun(root, cfg, m, runId, revision, options, pool) {
   }, 150);
   try {
     await update({ type: 'started', at: startedAt });
+    state.revisionVerified = await verifyRevision(root, revision);
+    state.dependencyClosureVerified = false;
+    state.dependencyPolicy = permissionPolicy;
     inputDigest = hash(stable({ project: cfg.project, inputs: await digestInputs(root, m) }));
     if (inputDigest !== (await getInputs(root, m.id)))
       throw new Error('Quality configuration changed before execution');
@@ -352,11 +409,9 @@ async function moduleRun(root, cfg, m, runId, revision, options, pool) {
     state.environmentDigest = environmentDigest;
     for (const task of m.tasks) {
       const key = receiptTaskKey(cfg.project, m.id, inputDigest, task, environmentDigest);
+      const restricted = canRestrict(root, m, task, reuseSafe);
       const old =
-        reuseSafe &&
-        task.command[0] === 'node' &&
-        task.requires.every((x) => x === 'node') &&
-        task.command.slice(1).every((x) => !path.isAbsolute(x) && !x.split('/').includes('..')) &&
+        restricted &&
         ['passed', 'failed'].includes(previous?.status) &&
         previous?.inputDigest === inputDigest &&
         !previous?.reason &&
@@ -364,6 +419,7 @@ async function moduleRun(root, cfg, m, runId, revision, options, pool) {
           (t) =>
             t.id === task.id &&
             t.status === 'passed' &&
+            t.dependencyClosureVerified === true &&
             t.key === key &&
             t.counts?.passed > 0 &&
             t.counts?.failed === 0 &&
@@ -405,7 +461,7 @@ async function moduleRun(root, cfg, m, runId, revision, options, pool) {
           },
           async (host) => {
             await update({ type: 'task-started', task: task.id, host: host?.id });
-            return execute(root, task, host, path.join(root, scratchRel), controller.signal);
+            return execute(root, task, host, path.join(root, scratchRel), controller.signal, m.inputs, restricted);
           },
           (reason) => {
             notify(options, {
@@ -429,6 +485,7 @@ async function moduleRun(root, cfg, m, runId, revision, options, pool) {
         };
       }
       const { stdout, stderr, ...summary } = result;
+      summary.dependencyClosureVerified = restricted && summary.status === 'passed';
       if (stdout !== undefined || stderr !== undefined) {
         await atomic(root, `${scratchRel}/log.json`, { stdout: stdout ?? '', stderr: stderr ?? '' }, true);
         summary.log = `${scratchRel}/log.json`;
@@ -438,6 +495,10 @@ async function moduleRun(root, cfg, m, runId, revision, options, pool) {
       state.running = null;
       await update({ type: 'task-finished', task: task.id, status: result.status });
     }
+    state.dependencyClosureVerified =
+      state.tasks.length === m.tasks.length &&
+      state.tasks.every((task) => task.dependencyClosureVerified === true);
+    if (state.revisionVerified) await verifyRevision(root, revision);
     const after = await getInputs(root, m.id);
     state.status =
       after !== inputDigest
@@ -447,6 +508,7 @@ async function moduleRun(root, cfg, m, runId, revision, options, pool) {
           ) ?? 'passed');
     if (after !== inputDigest) state.reason = 'Inputs changed during execution';
   } catch (e) {
+    state.revisionVerified = false;
     state.status = controller.signal.aborted ? 'cancelled' : 'blocked';
     state.reason = String(e?.message ?? e);
   } finally {
@@ -463,7 +525,7 @@ async function moduleRun(root, cfg, m, runId, revision, options, pool) {
   return receipt;
 }
 export async function runQuality(root, options = {}) {
-  root = path.resolve(root);
+  root = await realpath(path.resolve(root));
   const cfg = await config(root);
   if (typeof options.revision !== 'string' || !options.revision.trim() || options.revision.length > 200)
     throw new Error('A revision is required');
@@ -545,6 +607,7 @@ async function changed(root, runId) {
           return { module: m.id, changed: true, reason: 'Execution environment changed', inputDigest };
         const valid =
           previous.runId === runId &&
+          previous.dependencyClosureVerified === true &&
           previous.status === 'passed' &&
           !previous.reason &&
           Array.isArray(previous.tasks) &&
@@ -624,8 +687,8 @@ async function qualityStatus(root, options) {
   return { ok: true, runs: runs.sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 50) };
 }
 export async function run(root, action, options = {}) {
-  root = path.resolve(root);
   try {
+    root = await realpath(path.resolve(root));
     const allowed = new Set([
       'command',
       'positional',

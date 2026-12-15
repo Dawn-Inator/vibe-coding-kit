@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { getInputs, runQuality, run } from '../../src/quality/index.mjs';
 
-test('safe retry reuses unchanged evidence and invalidates source and policy changes', async (t) => {
+test('safe retry reuses restricted evidence and invalidates source and policy changes', async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'quality-reuse-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(path.join(root, '.vibe-coding/delivery'), { recursive: true });

@@ -193,15 +193,17 @@ async function snapshot(root, c, options) {
   if (typeof revision !== 'string' || !revision || revision.length > 200 || /[\x00-\x1f]/.test(revision))
     throw new Error('Provide a revision');
   const environment = id(options.environment || 'dev', 'environment');
-  if (environment === 'prod') {
-    if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error('Production requires a full Git SHA');
+  // Only the explicitly named dev environment accepts local revision labels.
+  // Every other environment, including project-defined ones, is a formal release.
+  if (environment !== 'dev') {
+    if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error('Formal releases require a full Git SHA');
     const head = await execute(['git', 'rev-parse', 'HEAD'], root);
     const status = await execute(
       ['git', 'status', '--porcelain', '--untracked-files=all', '--', '.', ' :(exclude).kit-delivery'.trim()],
       root,
     );
     if (head.code !== 0 || head.stdout.trim() !== revision || status.code !== 0 || status.stdout.trim())
-      throw new Error('Production requires a clean checkout at the exact revision');
+      throw new Error('Formal releases require a clean checkout at the exact revision');
   }
   const policy = c.environments[environment];
   if (!policy) throw new Error('Unknown environment');
@@ -229,6 +231,7 @@ async function snapshot(root, c, options) {
       r.version !== 1 ||
       r.project !== c.project ||
       r.revision !== revision ||
+      (environment !== 'dev' && r.revisionVerified !== true) ||
       r.module !== module ||
       r.runId !== runs[module] ||
       r.status !== 'passed' ||

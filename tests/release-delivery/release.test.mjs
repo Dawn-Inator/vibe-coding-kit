@@ -4,6 +4,8 @@ import { mkdtemp, mkdir, cp, readFile, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { runQuality } from '../../src/quality/index.mjs';
 import { run } from '../../src/release/index.mjs';
 
@@ -142,4 +144,59 @@ console.log(JSON.stringify({passed:1,failed:0,skipped:0,secret:'private-output'}
   } finally {
     delete process.env.TEST_RELEASE_SECRET;
   }
+});
+
+test('formal environments require verified receipts and a clean checkout at the exact commit', async (t) => {
+  const root = await fixture(t);
+  const configPath = path.join(root, '.vibe-coding/delivery/release.json');
+  const cfg = JSON.parse(await readFile(configPath, 'utf8'));
+  cfg.environments.preview = { requireArtifact: false };
+  await writeFile(configPath, JSON.stringify(cfg));
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  git('init');
+  git('add', '.');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture');
+  const revision = git('rev-parse', 'HEAD');
+  const labels = await runQuality(root, { revision: 'demo-1', pool: 'local' });
+  assert.equal(labels.ok, true);
+  assert.equal((await run(root, 'check', { revision: 'demo-1', runId: labels.runId })).ok, true);
+  for (const environment of ['stg', 'prod', 'preview']) {
+    const result = await run(root, 'check', { revision: 'demo-1', runId: labels.runId, environment });
+    assert.equal(result.ok, false);
+    assert.match(result.error, /full Git SHA/);
+  }
+  const quality = await runQuality(root, { revision, pool: 'local' });
+  assert.equal(quality.ok, true);
+  const runtime = path.join(root, '.kit-delivery');
+  await mkdir(path.join(runtime, 'artifacts'), { recursive: true });
+  const bytes = Buffer.from('synthetic test fixture');
+  await writeFile(path.join(runtime, 'fixture.bin'), bytes);
+  await writeFile(
+    path.join(runtime, 'artifacts', 'artifact-fixture.json'),
+    JSON.stringify({
+      id: 'artifact-fixture',
+      project: 'demo',
+      revision,
+      environment: 'stg',
+      file: '.kit-delivery/fixture.bin',
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    }),
+  );
+  const options = { revision, runId: quality.runId, environment: 'stg', artifact: 'artifact-fixture' };
+  assert.equal((await run(root, 'check', options)).ok, true);
+  const receiptPath = path.join(runtime, 'receipts', quality.runId, 'orders.json');
+  const original = await readFile(receiptPath, 'utf8');
+  const receipt = JSON.parse(original);
+  assert.equal(receipt.revisionVerified, true);
+  receipt.revisionVerified = false;
+  await writeFile(receiptPath, JSON.stringify(receipt));
+  assert.equal((await run(root, 'check', options)).ok, false);
+  await writeFile(receiptPath, original);
+  const wrong = await run(root, 'check', { ...options, revision: '0'.repeat(40) });
+  assert.equal(wrong.ok, false);
+  assert.match(wrong.error, /clean checkout at the exact revision/);
+  await writeFile(path.join(root, 'orders/service.mjs'), '\n// uncommitted\n', { flag: 'a' });
+  const dirty = await run(root, 'check', options);
+  assert.equal(dirty.ok, false);
+  assert.match(dirty.error, /clean checkout at the exact revision/);
 });

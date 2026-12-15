@@ -87,3 +87,75 @@ test('rejects paths outside project and symlink redirection', async (t) => {
   assert.equal(result.ok, false);
   assert.match(result.error, /Symlink/);
 });
+
+test('fleet declares distinct hosts, relay, fixtures, signing and per-environment origins', () => {
+  const model = fixture('fleet.json');
+  assert.deepEqual(validate(model), []);
+  const ids = new Set(model.nodes.map((node) => node.id));
+  for (const id of [
+    'github-relay',
+    'repo-mirror',
+    'tool-mirror',
+    'controller',
+    'control-data',
+    'light-runner',
+    'heavy-runner',
+    'load-runner',
+    'android-builder',
+    'macos-builder',
+    'signing-boundary',
+    'fixture-db',
+    'fixture-cache',
+    'egress',
+    'observability',
+    'dev-static',
+    'stg-static',
+    'prod-static',
+    'dev-media',
+    'stg-media',
+    'prod-media',
+  ]) {
+    assert.ok(ids.has(id), `missing ${id}`);
+  }
+  for (const edge of model.edges) {
+    assert.ok(edge.identity && edge.probe && edge.owner);
+    assert.ok(ids.has(edge.from) && ids.has(edge.to));
+  }
+});
+
+test('fleet rejects test hosts reaching production, signing or control data', () => {
+  const base = fixture('fleet.json');
+  for (const destination of ['prod-service', 'signing-boundary', 'controller', 'control-data']) {
+    const model = clone(base);
+    model.edges.push({
+      id: `bad-${destination}`,
+      from: 'light-runner',
+      to: destination,
+      environment: destination === 'prod-service' ? 'prod' : 'shared',
+      protocol: 'https',
+      port: 443,
+      direction: 'outbound',
+      public: false,
+      identity: 'test',
+      probe: 'test',
+      owner: 'test',
+    });
+    assert.ok(
+      validate(model).some((error) => /execution hosts may not access/.test(error)),
+      destination,
+    );
+  }
+});
+
+test('fleet drift reports missing relay path and altered identity references', async (t) => {
+  const model = fixture('fleet.json');
+  const root = project(t, model);
+  const observed = clone(model);
+  observed.edges = observed.edges.filter((edge) => edge.id !== 'relay-repo');
+  observed.edges.find((edge) => edge.id === 'release-signing-request').identity = 'unexpected-reference';
+  fs.writeFileSync(path.join(root, 'observed.json'), JSON.stringify(observed));
+  const result = await run(root, 'diff', { observed: 'observed.json' });
+  assert.equal(result.ok, false);
+  assert.ok(result.changes.some((entry) => entry.id === 'relay-repo' && entry.change === 'missing'));
+  assert.ok(result.changes.some((entry) => entry.id === 'release-signing-request' && entry.change === 'changed'));
+});

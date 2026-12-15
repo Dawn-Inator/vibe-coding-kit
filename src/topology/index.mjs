@@ -105,6 +105,16 @@ export function validate(model) {
       if (edge.public && PRIVATE_DATA.has(to.role)) err(at, 'public access to data services forbidden');
       if (['runner', 'builder'].includes(from.role) && PRIVATE_DATA.has(to.role) && to.environment !== 'local')
         err(at, 'execution hosts may not access environment data services');
+      // General execution hosts cannot reach production or control/signing services.
+      // Dedicated local fixture databases are the sole data-service exception above.
+      if (['runner', 'builder'].includes(from.role) && to.environment === 'prod')
+        err(at, 'execution hosts may not access production');
+      if (
+        ['runner', 'builder'].includes(from.role) &&
+        (['controller', 'identity'].includes(to.role) ||
+          (to.trust === 'management' && ['database', 'cache', 'queue', 'object-store'].includes(to.role)))
+      )
+        err(at, 'execution hosts may not access control or signing services or data');
       if (to.public === false && edge.public) err(at, 'public connection to private destination');
       const key = [edge.from, edge.to, edge.protocol, edge.port].join(':');
       if (connections.has(key)) err(at, 'duplicate connection');

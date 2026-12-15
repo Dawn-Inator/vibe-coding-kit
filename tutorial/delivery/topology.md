@@ -37,8 +37,12 @@ tenants, identities, data or routes. Independently review these paths and networ
 policy. The schema documents the shape; the runtime also checks relationships.
 Input paths must be project-relative and must not traverse symlinks.
 
-`network/terraform/` provides an optional Alibaba Cloud VPC and vSwitch skeleton
-parameterized by environment. It has no security groups, workloads or traffic
+`network/terraform/` provides an optional Alibaba Cloud skeleton with a VPC,
+vSwitch and security group per selected environment. Its parameterized rule and
+existing-instance attachment maps default to empty; declared rules are accept
+rules. Host bindings attach the environment group to existing ECS instances.
+Their role field is an inventory label, not a role-specific group, workload
+configuration or identity grant. The skeleton has no workloads or traffic
 switching; see its README for limitations. Applying or destroying infrastructure
 is an operator action outside this CLI. Run an actual provider plan, review cost,
 permissions and isolation, separately authorize changes, and verify deployed
@@ -51,3 +55,32 @@ does not configure or verify the provider firewall. Review the parameterized
 security-group rule and existing-host binding examples in `network/terraform/`;
 their maps are empty by default. Provider defaults, other groups, routes and
 shared infrastructure must be checked separately before claiming isolation.
+
+## Multi-machine fleet example
+
+`fleet.json` is an optional synthetic inventory, copied with the network template.
+It separates light, heavy and load runners, Android and macOS builders, a control
+hub and control database, a signing boundary, private artifact storage, local
+test fixtures, observability, and per-environment static and media origins. It
+also models an optional GitHub retrieval relay, a separate repository mirror and
+read-only tool mirror, and an egress proxy. Remove the relay and its edges if it
+is not used; provision the equivalent separately reviewed retrieval path. Identity
+values are descriptive references only, never credentials or provisioned roles.
+Inspect the declared paths from the Kit checkout with:
+
+```sh
+node cli.mjs delivery topology plan --project-root /path/to/project --config .vibe-coding/delivery/network/fleet.json
+```
+
+Execution hosts are prohibited from directly reaching prod nodes, control or
+signing identities/controllers, and management data stores. A local fixture
+represents isolated per-run test infrastructure; the operator must actually
+provision unique ephemeral fixtures and enforce isolation. The model cannot
+prove proxy authorization, repository read-only permissions, key custody, CDN
+origin restrictions, or end-to-end isolation through shared services. Operators
+must restrict egress to explicit destinations, bind identities to least privilege,
+keep signing material inside its boundary, and check effective network policy and
+provider readback. A model's omitted edge does not create a firewall rule. The
+Terraform skeleton is not a complete deployable fleet; provisioning the hosts,
+relay, mirrors, signing, fixture lifecycle and per-environment delivery remains a
+separate implementation and authorization.

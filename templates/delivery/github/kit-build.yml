@@ -64,6 +64,7 @@ jobs:
           ref: ${{ inputs.revision }}
           submodules: recursive
           persist-credentials: false
+      # Runner service must supply the administrator-controlled KIT_HOST_LOCK_DIRECTORY.
       - env:
           GITHUB_TOKEN: ${{ github.token }}
           KIT_TRUSTED_REPOSITORIES: ${{ vars.KIT_TRUSTED_REPOSITORIES }}
