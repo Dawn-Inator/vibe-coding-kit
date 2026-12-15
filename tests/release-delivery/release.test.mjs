@@ -151,7 +151,19 @@ test('formal environments require verified receipts and a clean checkout at the 
   const configPath = path.join(root, '.vibe-coding/delivery/release.json');
   const cfg = JSON.parse(await readFile(configPath, 'utf8'));
   cfg.environments.preview = { requireArtifact: false };
+  cfg.adapters.verifyInputs = ['node', 'fixture-verifier.mjs'];
   await writeFile(configPath, JSON.stringify(cfg));
+  await writeFile(path.join(root, '.gitignore'), 'verifier-mismatch.flag\n');
+  await writeFile(
+    path.join(root, 'fixture-verifier.mjs'),
+    `
+import { access } from 'node:fs/promises';
+let text = ''; for await (const chunk of process.stdin) text += chunk;
+const binding = JSON.parse(text); let mismatch = false;
+try { await access('verifier-mismatch.flag'); mismatch = true; } catch {}
+console.log(JSON.stringify({...binding, verified:true, module:mismatch ? 'wrong-module' : binding.module}));
+`,
+  );
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
   git('init');
   git('add', '.');
@@ -184,10 +196,24 @@ test('formal environments require verified receipts and a clean checkout at the 
   );
   const options = { revision, runId: quality.runId, environment: 'stg', artifact: 'artifact-fixture' };
   assert.equal((await run(root, 'check', options)).ok, true);
+  await writeFile(path.join(root, 'verifier-mismatch.flag'), 'mismatch');
+  const mismatch = await run(root, 'check', options);
+  assert.equal(mismatch.ok, false);
+  assert.match(mismatch.error, /binding mismatch/);
+  await rm(path.join(root, 'verifier-mismatch.flag'));
   const receiptPath = path.join(runtime, 'receipts', quality.runId, 'orders.json');
   const original = await readFile(receiptPath, 'utf8');
   const receipt = JSON.parse(original);
   assert.equal(receipt.revisionVerified, true);
+  assert.equal(receipt.dependencyClosureVerified, true);
+  receipt.dependencyClosureVerified = false;
+  await writeFile(receiptPath, JSON.stringify(receipt));
+  assert.equal((await run(root, 'check', options)).ok, true);
+  receipt.dependencyClosureVerified = true;
+  receipt.tasks[0].dependencyClosureVerified = false;
+  await writeFile(receiptPath, JSON.stringify(receipt));
+  assert.equal((await run(root, 'check', options)).ok, true);
+  receipt.tasks[0].dependencyClosureVerified = true;
   receipt.revisionVerified = false;
   await writeFile(receiptPath, JSON.stringify(receipt));
   assert.equal((await run(root, 'check', options)).ok, false);
@@ -199,4 +225,100 @@ test('formal environments require verified receipts and a clean checkout at the 
   const dirty = await run(root, 'check', options);
   assert.equal(dirty.ok, false);
   assert.match(dirty.error, /clean checkout at the exact revision/);
+});
+
+test('formal release rejects an unverified task that read an ignored undeclared file', async (t) => {
+  const root = await fixture(t);
+  const releasePath = path.join(root, '.vibe-coding/delivery/release.json');
+  const release = JSON.parse(await readFile(releasePath, 'utf8'));
+  release.environments.preview = { requireArtifact: false };
+  await writeFile(releasePath, JSON.stringify(release));
+  const qualityPath = path.join(root, '.vibe-coding/delivery/quality.json');
+  const qualityConfig = JSON.parse(await readFile(qualityPath, 'utf8'));
+  delete qualityConfig.modules.find((m) => m.id === 'orders').reuse;
+  await writeFile(qualityPath, JSON.stringify(qualityConfig));
+  await writeFile(path.join(root, '.gitignore'), '.ignored-input\n');
+  await writeFile(path.join(root, '.ignored-input'), 'first');
+  await writeFile(
+    path.join(root, 'orders/check.mjs'),
+    "\nimport { readFileSync } from 'node:fs';\nreadFileSync('.ignored-input');\n",
+    { flag: 'a' },
+  );
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  git('init');
+  git('add', '.');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture');
+  const revision = git('rev-parse', 'HEAD');
+  const quality = await runQuality(root, { revision, pool: 'local' });
+  assert.equal(quality.ok, true);
+  const receipt = JSON.parse(
+    await readFile(path.join(root, '.kit-delivery/receipts', quality.runId, 'orders.json'), 'utf8'),
+  );
+  assert.equal(receipt.dependencyClosureVerified, false);
+  await writeFile(path.join(root, '.ignored-input'), 'changed but ignored by Git');
+  const result = await run(root, 'check', { revision, runId: quality.runId, environment: 'preview' });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /Unverified dependency closure/);
+  const receiptPath = path.join(root, '.kit-delivery/receipts', quality.runId, 'orders.json');
+  receipt.dependencyClosureVerified = true;
+  await writeFile(receiptPath, JSON.stringify(receipt));
+  const taskOnly = await run(root, 'check', { revision, runId: quality.runId, environment: 'preview' });
+  assert.equal(taskOnly.ok, false);
+  assert.match(taskOnly.error, /Unverified dependency closure/);
+});
+
+test('bound trusted verifier can establish an otherwise unverified task for this candidate', async (t) => {
+  const root = await fixture(t);
+  const releasePath = path.join(root, '.vibe-coding/delivery/release.json');
+  const release = JSON.parse(await readFile(releasePath, 'utf8'));
+  release.environments.preview = { requireArtifact: false };
+  release.adapters.verifyInputs = ['node', 'fixture-verifier.mjs'];
+  await writeFile(releasePath, JSON.stringify(release));
+  const qualityPath = path.join(root, '.vibe-coding/delivery/quality.json');
+  const qualityConfig = JSON.parse(await readFile(qualityPath, 'utf8'));
+  delete qualityConfig.modules.find((m) => m.id === 'orders').reuse;
+  await writeFile(qualityPath, JSON.stringify(qualityConfig));
+  // Fixture simulates independent producer attestations; it is not a production verifier.
+  await writeFile(
+    path.join(root, 'fixture-verifier.mjs'),
+    `
+import {readFile} from 'node:fs/promises';
+let text=''; for await (const chunk of process.stdin) text += chunk;
+const request=JSON.parse(text);
+const evidence=JSON.parse(await readFile('.kit-delivery/attestations/'+request.module+'.json','utf8'));
+if (Object.keys(request).some(key => request[key] !== evidence[key])) process.exit(2);
+console.log(JSON.stringify({...evidence, verified:true}));
+`,
+  );
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  git('init');
+  git('add', '.');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture');
+  const revision = git('rev-parse', 'HEAD');
+  const quality = await runQuality(root, { revision, pool: 'local' });
+  assert.equal(quality.ok, true);
+  const attestationDir = path.join(root, '.kit-delivery/attestations');
+  await mkdir(attestationDir, { recursive: true });
+  for (const module of ['orders', 'stock', 'client']) {
+    const raw = await readFile(path.join(root, '.kit-delivery/receipts', quality.runId, `${module}.json`), 'utf8');
+    const receipt = JSON.parse(raw);
+    if (module === 'orders') assert.equal(receipt.dependencyClosureVerified, false);
+    const binding = {
+      project: 'demo',
+      module,
+      revision,
+      runId: quality.runId,
+      environment: 'preview',
+      inputDigest: receipt.inputDigest,
+      receiptDigest: createHash('sha256').update(JSON.stringify(receipt)).digest('hex'),
+    };
+    await writeFile(path.join(attestationDir, `${module}.json`), JSON.stringify(binding));
+  }
+  const options = { revision, runId: quality.runId, environment: 'preview' };
+  assert.equal((await run(root, 'check', options)).ok, true);
+  const attestationPath = path.join(attestationDir, 'orders.json');
+  const binding = JSON.parse(await readFile(attestationPath, 'utf8'));
+  binding.receiptDigest = '0'.repeat(64);
+  await writeFile(attestationPath, JSON.stringify(binding));
+  assert.equal((await run(root, 'check', options)).ok, false);
 });

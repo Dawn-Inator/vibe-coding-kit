@@ -90,7 +90,7 @@ async function config(root) {
     if (!policy || typeof policy.requireArtifact !== 'boolean') throw new Error('Invalid environment policy');
   }
   for (const [name, cmd] of Object.entries(c.adapters))
-    if (!['deploy', 'readback', 'rollback'].includes(name) || !commandValid(cmd))
+    if (!['deploy', 'readback', 'rollback', 'verifyInputs'].includes(name) || !commandValid(cmd))
       throw new Error('Invalid adapter');
   return c;
 }
@@ -267,7 +267,30 @@ async function snapshot(root, c, options) {
       )
         throw new Error(`Task evidence changed or incomplete: ${module}/${task.id}`);
     }
-    receipts.push({ module, runId: r.runId, inputDigest: digest, receiptDigest: hash(JSON.stringify(r)) });
+    const closureVerified =
+      r.dependencyClosureVerified === true && r.tasks.every((task) => task.dependencyClosureVerified === true);
+    if (environment !== 'dev' && !closureVerified && !c.adapters.verifyInputs)
+      throw new Error(`Unverified dependency closure: ${module}`);
+    const receiptDigest = hash(JSON.stringify(r));
+    if (environment !== 'dev' && c.adapters.verifyInputs) {
+      const binding = {
+        project: c.project,
+        module,
+        revision,
+        runId: r.runId,
+        environment,
+        inputDigest: digest,
+        receiptDigest,
+      };
+      const verified = await adapter(c, 'verifyInputs', root, binding);
+      if (
+        !verified ||
+        verified.verified !== true ||
+        Object.entries(binding).some(([key, value]) => verified[key] !== value)
+      )
+        throw new Error(`Input verification failed or binding mismatch: ${module}`);
+    }
+    receipts.push({ module, runId: r.runId, inputDigest: digest, receiptDigest });
   }
   const integrations = [];
   for (const item of c.integrations)

@@ -59,7 +59,12 @@
           "timeoutMs": 30000,
           "report": "counts"
         }
-      ]
+      ],
+      "reuse": {
+        "safe": true,
+        "trustDomain": "local-example",
+        "environment": "node-example-v1"
+      }
     },
     {
       "id": "client",
@@ -80,7 +85,12 @@
           "timeoutMs": 30000,
           "report": "counts"
         }
-      ]
+      ],
+      "reuse": {
+        "safe": true,
+        "trustDomain": "local-example",
+        "environment": "node-example-v1"
+      }
     }
   ]
 }
