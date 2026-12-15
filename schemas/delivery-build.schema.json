@@ -79,7 +79,8 @@
           "enum": [
             "android",
             "ios",
-            "docker"
+            "docker",
+            "web"
           ]
         },
         "format": {
@@ -88,7 +89,8 @@
             "aab",
             "archive",
             "ipa",
-            "image"
+            "image",
+            "bundle"
           ]
         },
         "mode": {
@@ -144,7 +146,31 @@
             }
           }
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "platform": {
+                "const": "web"
+              }
+            },
+            "required": [
+              "platform"
+            ]
+          },
+          "then": {
+            "properties": {
+              "format": {
+                "const": "bundle"
+              },
+              "mode": {
+                "const": "synthetic"
+              }
+            }
+          }
+        }
+      ]
     },
     "envNames": {
       "type": "array",

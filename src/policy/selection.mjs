@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 
 const presets = [
-  ['branchMode', 'Branch layout', ['standard', 'single', 'dual', 'custom']],
+  ['branchMode', 'Branch layout', ['standard', 'single', 'dual', 'rapid', 'custom']],
   ['testMode', 'Test profile', ['standard', 'light', 'strict', 'custom']],
   ['trigger', 'Accepted trigger', ['manual', 'pre-commit', 'push', 'pr', 'mixed']],
 ];
@@ -18,6 +18,10 @@ export async function selectPolicy(options, previous) {
     for (const [key, label, choices] of presets) {
       const fallback = previous?.[key] ?? choices[0];
       let value = options[key];
+      if (value === undefined && selection.branchMode === 'rapid') {
+        if (key === 'testMode') value = 'standard';
+        if (key === 'trigger') value = 'manual';
+      }
       if (value === undefined && !previous && interactive) {
         prompt ??= createInterface({ input: process.stdin, output: process.stdout });
         value =
@@ -34,6 +38,20 @@ export async function selectPolicy(options, previous) {
   const tests = template('test-policy');
   const gates = template('gates');
   const { branchMode, testMode, trigger } = selection;
+  if (branchMode === 'rapid') {
+    if (testMode !== 'standard' || trigger !== 'manual')
+      throw new Error('Rapid requires test-mode standard and trigger manual');
+    branches.profile = 'rapid';
+    branches.branches = [
+      { pattern: 'dev', environment: 'dev', gate: 'rapid-dev' },
+      { pattern: 'main', environment: 'prod', gate: 'rapid-prod' },
+    ];
+    gates.gates = {
+      precommit: { scope: 'none', checks: [], release: false },
+      'rapid-dev': { scope: 'affected', checks: [], release: false, architecture: false },
+      'rapid-prod': { scope: 'affected', checks: [], release: false, architecture: false },
+    };
+  }
   if (branchMode === 'single' || branchMode === 'dual') {
     const keep = branchMode === 'single' ? ['production'] : ['develop', 'production'];
     branches.branches = branches.branches.filter((b) => keep.includes(b.gate));

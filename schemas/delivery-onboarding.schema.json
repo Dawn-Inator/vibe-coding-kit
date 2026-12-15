@@ -1,0 +1,244 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Delivery onboarding choices",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "profile",
+    "testing",
+    "machines",
+    "source",
+    "pool",
+    "slots",
+    "modules",
+    "github",
+    "autoStop",
+    "builds",
+    "buildPool",
+    "trigger",
+    "testMode",
+    "topology"
+  ],
+  "properties": {
+    "profile": {
+      "enum": [
+        "rapid",
+        "single",
+        "dual",
+        "standard",
+        "custom"
+      ]
+    },
+    "testing": {
+      "enum": [
+        "off",
+        "local",
+        "remote",
+        "hybrid"
+      ]
+    },
+    "machines": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 64
+    },
+    "source": {
+      "enum": [
+        "existing",
+        "new"
+      ]
+    },
+    "pool": {
+      "enum": [
+        "shared",
+        "dedicated",
+        "mixed"
+      ]
+    },
+    "slots": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 32
+    },
+    "github": {
+      "type": "boolean"
+    },
+    "autoStop": {
+      "type": "boolean"
+    },
+    "builds": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "android",
+          "ios",
+          "web"
+        ]
+      }
+    },
+    "buildPool": {
+      "enum": [
+        "shared",
+        "dedicated"
+      ]
+    },
+    "trigger": {
+      "enum": [
+        "manual",
+        "push",
+        "pr",
+        "mixed",
+        "pre-commit"
+      ]
+    },
+    "testMode": {
+      "enum": [
+        "standard",
+        "light",
+        "strict",
+        "custom"
+      ]
+    },
+    "topology": {
+      "type": "boolean"
+    },
+    "modules": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,62}$",
+        "not": {
+          "enum": [
+            "global",
+            "policy"
+          ]
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "testing": {
+            "enum": [
+              "remote",
+              "hybrid"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "machines": {
+            "minimum": 1
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "machines": {
+            "const": 0
+          },
+          "autoStop": {
+            "const": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "profile": {
+            "const": "rapid"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "trigger": {
+            "const": "manual"
+          },
+          "testMode": {
+            "const": "standard"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "testing": {
+            "const": "off"
+          },
+          "buildPool": {
+            "const": "shared"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "builds": {
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "testing": {
+            "const": "local"
+          },
+          "pool": {
+            "const": "mixed"
+          }
+        }
+      },
+      "then": false
+    },
+    {
+      "if": {
+        "properties": {
+          "testing": {
+            "const": "off"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "trigger": {
+            "const": "manual"
+          },
+          "testMode": {
+            "const": "standard"
+          },
+          "modules": {
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "testing": {
+            "const": "off"
+          },
+          "builds": {
+            "maxItems": 0
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "github": {
+            "const": false
+          }
+        }
+      }
+    }
+  ]
+}

@@ -340,3 +340,39 @@ test('GitHub choice also rejects a pre-existing Vault skill without creating any
   assert.equal(existsSync(join(fixture.project, '.gitmodules')), false);
   assert.match(readFileSync(join(path, 'SKILL.md'), 'utf8'), /Keep it/);
 });
+
+test('install delegates explicit onboarding to the pinned Kit and defaults testing off', () => {
+  const fixture = consumerProject();
+  const moduleFile = join(fixture.source, 'src/delivery/index.mjs');
+  writeFileSync(moduleFile, `import { writeFileSync } from 'node:fs'; import { join } from 'node:path';
+    export async function run(root, action, options) {
+      if (action !== 'setup') throw Error('wrong action');
+      if (!options.check) writeFileSync(join(root, 'onboarding-fixture.json'), JSON.stringify(options));
+      return { ok: true, action, options };
+    }\n`);
+  commit(fixture.source, 'fixture onboarding implementation');
+  const preview = run(fixture, ['--onboarding', 'rapid', '--check']);
+  assert.equal(preview.status, 1);
+  assert.match(preview.stdout, /Would request delivery setup profile rapid/);
+  assert.equal(existsSync(join(fixture.project, '.vibe-coding/kit')), false);
+  const installed = run(fixture, ['--onboarding', 'rapid']);
+  assert.equal(installed.status, 0, installed.stderr || installed.stdout);
+  const output = join(fixture.project, 'onboarding-fixture.json');
+  assert.deepEqual(JSON.parse(readFileSync(output, 'utf8')), { profile: 'rapid', testing: 'off' });
+  rmSync(output);
+  const repeated = run(fixture);
+  assert.equal(repeated.status, 0, repeated.stderr || repeated.stdout);
+  assert.equal(existsSync(output), false);
+});
+
+test('install refuses explicit onboarding on an older pinned CLI before project initialization', () => {
+  const fixture = consumerProject();
+  const sourceCli = join(fixture.source, 'cli.mjs');
+  const content = readFileSync(sourceCli, 'utf8');
+  writeFileSync(sourceCli, content.replace('[--onboarding rapid|standard|single|dual|custom|skip]', '[legacy]'));
+  commit(fixture.source, 'fixture older CLI without onboarding');
+  const result = run(fixture, ['--onboarding', 'rapid']);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /revision does not support delivery onboarding/);
+  assert.equal(existsSync(join(fixture.project, '.vibe-coding/project.config.json')), false);
+});

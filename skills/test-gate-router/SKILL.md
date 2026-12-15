@@ -14,7 +14,7 @@ independent of cross-service release checks and runner placement.
 
 ## Routine execution and parallelism
 
-Default to dynamic tests for affected business modules. Architecture auditing is an optional,
+Follow the selected project policy for whether tests run and which affected modules need them. If testing is off, do not claim test evidence; if rapid feedback is selected, run it only when explicitly requested. Architecture auditing is an optional,
 independent component: when enabled it is mandatory at formal release, not a routine dev gate.
 Pre-commit checks require explicit project opt-in. Run independent modules and tasks in parallel
 within bounded CPU, memory and shared-resource budgets. Declare genuine dependencies or exclusive
@@ -30,7 +30,7 @@ project's trigger wiring. Preview the target with `node .vibe-coding/kit/cli.mjs
 For a PR use the target branch and `--event pr`. Treat static versus dynamic checks, task weight,
 scope and host as separate decisions. Name deferred modules. Never treat a preview, PR result or
 pre-commit success as permission to deploy. Keep trigger and execution authorization separate.
-See `.vibe-coding/kit/tutorial/delivery/policy.md` in a consuming project.
+For first-time choices see `.vibe-coding/kit/tutorial/delivery/onboarding.md`; `rapid` is manual feedback with no production admission. See `.vibe-coding/kit/tutorial/delivery/policy.md` in a consuming project.
 
 ## The two decisions, and why they're kept separate
 

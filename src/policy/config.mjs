@@ -76,9 +76,72 @@ function read(root, name, keys, editable = false, extra = []) {
 }
 export async function load(root, components) {
   for (const component of ['quality']) ensure(components.includes(component), 'Policy requires ' + component);
-  const { branches } = read(root, 'branch-policy', ['branches'], true);
+  const branchPolicy = read(root, 'branch-policy', ['branches'], true, ['profile']);
+  ensure(branchPolicy.profile === undefined || branchPolicy.profile === 'rapid', 'Invalid branch profile');
+  const { branches } = branchPolicy;
+  const rapid = branchPolicy.profile === 'rapid';
   const { gates } = read(root, 'gates', ['gates'], true);
   const tests = read(root, 'test-policy', ['events', 'lightTaskIds', 'checks', 'smoke'], false, ['maxParallel']);
+  if (rapid) {
+    const exactRoutes = [
+      { pattern: 'dev', environment: 'dev', gate: 'rapid-dev' },
+      { pattern: 'main', environment: 'prod', gate: 'rapid-prod' },
+    ];
+    ensure(
+      Array.isArray(branches) &&
+        branches.length === 2 &&
+        exactRoutes.every((expected) =>
+          branches.some(
+            (row) =>
+              row &&
+              Object.keys(row).length === 3 &&
+              Object.entries(expected).every(([key, value]) => row[key] === value),
+          ),
+        ),
+      'Rapid requires exactly dev and main routes',
+    );
+    ensure(
+      Array.isArray(tests.events) &&
+        tests.events.length === 1 &&
+        tests.events[0] === 'manual' &&
+        Array.isArray(tests.checks) &&
+        tests.checks.length === 0 &&
+        Array.isArray(tests.smoke) &&
+        tests.smoke.length === 0,
+      'Rapid permits manual business-test feedback only',
+    );
+    ensure(
+      gates &&
+        typeof gates === 'object' &&
+        !Array.isArray(gates) &&
+        Object.keys(gates).length === 3 &&
+        ['precommit', 'rapid-dev', 'rapid-prod'].every((name) => Object.hasOwn(gates, name)),
+      'Invalid rapid gates',
+    );
+    for (const name of ['rapid-dev', 'rapid-prod']) {
+      const gate = gates[name];
+      ensure(
+        gate &&
+          Object.keys(gate).length === 4 &&
+          gate.scope === 'affected' &&
+          Array.isArray(gate.checks) &&
+          gate.checks.length === 0 &&
+          gate.release === false &&
+          gate.architecture === false,
+        'Rapid gates must be affected feedback only',
+      );
+    }
+    const precommit = gates.precommit;
+    ensure(
+      precommit &&
+        Object.keys(precommit).length === 3 &&
+        precommit.scope === 'none' &&
+        Array.isArray(precommit.checks) &&
+        precommit.checks.length === 0 &&
+        precommit.release === false,
+      'Invalid rapid precommit placeholder',
+    );
+  }
   ensure(
     unique(tests.events, (e) => ['manual', 'pre-commit', 'push', 'pr'].includes(e)) && tests.events.length,
     'Invalid events',
@@ -159,8 +222,8 @@ export async function load(root, components) {
     );
     patterns.add(row.pattern);
     const gate = gates[row.gate];
-    ensure(row.environment !== 'prod' || gate.release, 'Production requires release evidence');
-    ensure(row.environment === 'dev' || gate.scope === 'all', 'Non-dev requires every module');
+    ensure(rapid || row.environment !== 'prod' || gate.release, 'Production requires release evidence');
+    ensure(rapid || row.environment === 'dev' || gate.scope === 'all', 'Non-dev requires every module');
     ensure(!gate.release || row.environment !== 'dev', 'Formal gates require a non-dev environment');
   }
   const quality = await qualityConfig(root);
@@ -178,6 +241,7 @@ export async function load(root, components) {
   const kitDigest = engineDigest();
   const policyDigest = digest({
     kitDigest,
+    profile: branchPolicy.profile ?? null,
     branches,
     gates,
     tests,
@@ -188,7 +252,17 @@ export async function load(root, components) {
         ? readFileSync(target(root, 'engineering/testing/registry/suites.json'), 'utf8')
         : null,
   });
-  return { branches, gates, tests, quality, release, checks, policyDigest, kitDigest };
+  return {
+    branches,
+    gates,
+    tests,
+    quality,
+    release,
+    checks,
+    policyDigest,
+    kitDigest,
+    profile: branchPolicy.profile ?? null,
+  };
 }
 
 export function resolveGate(config, branch, event, requestedEnvironment) {
@@ -213,5 +287,13 @@ export function resolveGate(config, branch, event, requestedEnvironment) {
   const gate = event === 'pre-commit' ? 'precommit' : row.gate;
   const rule = config.gates[gate];
   ensure(!rule.release || config.release, 'Enable release for this branch');
-  return { branch, event, environment, gate, ...rule, architecture: rule.release || rule.architecture === true };
+  return {
+    branch,
+    event,
+    environment,
+    gate,
+    ...rule,
+    architecture: rule.release || rule.architecture === true,
+    ...(config.profile === 'rapid' ? { feedbackOnly: true } : {}),
+  };
 }

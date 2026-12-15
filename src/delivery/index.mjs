@@ -123,13 +123,13 @@ async function choose(options) {
     prompt.close();
   }
 }
-function planTemplates(components, pool, example, github) {
+function planTemplates(components, pool, example, github, setup = false) {
   const entries = new Map();
   if (components.includes('architecture'))
     template(entries, 'suites.json', 'engineering/testing/registry/suites.json');
   if (components.includes('quality')) template(entries, 'quality.json', '.vibe-coding/delivery/quality.json');
   if (components.includes('pool')) template(entries, `pool/${pool}.json`, '.vibe-coding/delivery/pool.json');
-  if (components.includes('build')) template(entries, 'build', '.vibe-coding/delivery/build');
+  if (components.includes('build') && !setup) template(entries, 'build', '.vibe-coding/delivery/build');
   if (components.includes('release')) template(entries, 'release.json', '.vibe-coding/delivery/release.json');
   if (components.includes('topology')) template(entries, 'network', '.vibe-coding/delivery/network');
   if (example) template(entries, 'example', '');
@@ -217,11 +217,15 @@ export function applyTransaction(root, writes, { beforeCommit = () => {} } = {})
     );
   }
 }
-async function install(root, action, options) {
+async function install(root, action, options, setup = null) {
   const previous = loadState(root);
   if (action === 'upgrade' && !previous) throw new Error('Delivery is not initialized');
-  const components = options.components !== undefined || !previous ? await choose(options) : previous.components;
-  let pool = options.pool || previous?.pool;
+  const components = setup
+    ? [...new Set([...(previous?.components || []), ...setup.components])]
+    : options.components !== undefined || !previous
+      ? await choose(options)
+      : previous.components;
+  let pool = setup?.config.pool || options.pool || previous?.pool;
   if (!pool && components.includes('pool') && process.stdin.isTTY && process.stdout.isTTY && !options.check) {
     const prompt = createInterface({ input: process.stdin, output: process.stdout });
     try {
@@ -233,17 +237,27 @@ async function install(root, action, options) {
   pool ||= 'shared';
   if (!['shared', 'dedicated', 'mixed'].includes(pool))
     throw new Error('--pool must be shared, dedicated, or mixed');
-  const example = yesNo(options.example, 'example', previous?.example || false);
-  const github = yesNo(options.github, 'github', previous?.github || false);
+  const example = setup
+    ? previous?.example || false
+    : yesNo(options.example, 'example', previous?.example || false);
+  const github = setup ? setup.config.github : yesNo(options.github, 'github', previous?.github || false);
   if (previous && previous.components.some((name) => !components.includes(name)))
     throw new Error('Use delivery disable to deactivate components and their managed workflows before upgrading');
   if (previous?.github && !github) throw new Error('Use delivery disable to deactivate managed workflows');
-  const entries = planTemplates(components, pool, example, github);
+  const entries = planTemplates(components, pool, example, github, !!setup);
   let policy = previous?.policy;
   if (components.includes('policy')) {
     if (!components.includes('quality')) throw new Error('Select quality with policy');
     const { selectPolicy } = await import('../policy/selection.mjs');
-    policy = await selectPolicy(options, policy);
+    const policyOptions = setup
+      ? {
+          ...options,
+          branchMode: setup.config.profile,
+          testMode: setup.config.testMode,
+          trigger: setup.config.trigger,
+        }
+      : options;
+    policy = await selectPolicy(policyOptions, policy);
     for (const [name, data] of Object.entries(policy.files)) {
       entries.set('.vibe-coding/delivery/' + name, { data: json(data), mode: 0o644 });
     }
@@ -252,8 +266,28 @@ async function install(root, action, options) {
       template(entries, 'policy/pre-commit.mjs', '.vibe-coding/delivery/triggers/pre-commit.mjs');
     if (['push', 'pr', 'mixed'].includes(policy.trigger))
       template(entries, 'policy/github.mjs', '.vibe-coding/delivery/triggers/github.mjs');
-  } else if (['branchMode', 'testMode', 'trigger'].some((k) => options[k] !== undefined)) {
+  } else if (!setup && ['branchMode', 'testMode', 'trigger'].some((k) => options[k] !== undefined)) {
     throw new Error('Policy options require --components including policy');
+  }
+  if (setup) {
+    // A disabled test setup still declares branch mappings in machine-readable form.
+    if (!components.includes('policy')) {
+      const { selectPolicy } = await import('../policy/selection.mjs');
+      const selected = await selectPolicy({
+        branchMode: setup.config.profile,
+        testMode: setup.config.testMode,
+        trigger: setup.config.trigger,
+        check: true,
+      });
+      entries.set('.vibe-coding/delivery/branch-policy.json', {
+        data: json(selected.files['branch-policy.json']),
+        mode: 0o644,
+      });
+    }
+    for (const [path, value] of Object.entries(setup.files)) {
+      if (!safe(path)) throw new Error(`Unsafe generated path: ${path}`);
+      entries.set(path, { data: typeof value === 'string' ? Buffer.from(value) : json(value), mode: 0o644 });
+    }
   }
   const files = { ...(previous?.files || {}) };
   const conflicts = [];
@@ -286,7 +320,16 @@ async function install(root, action, options) {
       Buffer.from(`${ignoreText}${ignoreText && !ignoreText.endsWith('\n') ? '\n' : ''}${ignoreLine}\n`),
       ignore,
     ]);
-  const state = { version: 1, components, pool, example, github, ...(policy && { policy }), files };
+  const state = {
+    version: 1,
+    components,
+    pool,
+    example,
+    github,
+    ...(policy && { policy }),
+    ...((setup?.config || previous?.onboarding) && { onboarding: setup?.config || previous.onboarding }),
+    files,
+  };
   const stateBefore = read(root, statePath);
   const next = json(state);
   if (!stateBefore || !stateBefore.equals(next)) writes.push([statePath, next, stateBefore]);
@@ -298,6 +341,7 @@ async function install(root, action, options) {
     check: !!options.check,
     components,
     ...(policy && { policy }),
+    ...(setup && { onboarding: setup.config, summary: setup.summary, machines: setup.machines }),
     pool,
     example,
     github,
@@ -355,10 +399,13 @@ function disable(root, options) {
     delete files[path];
   }
   if (conflicts.length) return { ok: false, conflicts, disabled: [] };
+  const remaining = state.components.filter((item) => !disabled.includes(item));
   const next = {
     ...state,
-    components: state.components.filter((item) => !disabled.includes(item)),
-    github: state.github,
+    components: remaining,
+    github: state.github && remaining.some((item) => Object.hasOwn(workflows, item)),
+    ...(state.onboarding &&
+      disabled.some((item) => state.components.includes(item)) && { onboardingNeedsReconfigure: true }),
     files,
   };
   const before = read(root, statePath);
@@ -398,8 +445,90 @@ async function locked(root, operation) {
 }
 export async function run(root, action, options = {}) {
   root = resolve(root);
-  if (action === 'init' || action === 'upgrade' || action === 'disable') {
-    const operation = () => (action === 'disable' ? disable(root, options) : install(root, action, options));
+  if (['init', 'upgrade', 'setup', 'disable'].includes(action)) {
+    if (options.positional && options.positional.length !== 1)
+      throw new Error(`Unexpected delivery ${action} arguments`);
+    const baseKeys = new Set(['command', 'positional', 'skill', 'optional', 'projectRoot', 'check']);
+    const supplied = Object.keys(options).filter((key) => !baseKeys.has(key));
+    const choices = {
+      setup: [
+        'profile',
+        'testing',
+        'machines',
+        'slots',
+        'source',
+        'pool',
+        'github',
+        'autoStop',
+        'builds',
+        'buildPool',
+        'topology',
+        'modules',
+        'trigger',
+        'testMode',
+        'confirm',
+      ],
+      init: ['components', 'pool', 'example', 'github', 'branchMode', 'testMode', 'trigger'],
+      upgrade: ['components', 'pool', 'example', 'github', 'branchMode', 'testMode', 'trigger'],
+      disable: ['components'],
+    };
+    const unsupported = supplied.filter((key) => !choices[action].includes(key));
+    if (unsupported.length || options.skill?.length || options.optional?.length)
+      throw new Error(`Unsupported delivery ${action} options: ${unsupported.join(', ') || 'skill/optional'}`);
+    if (action === 'setup') {
+      const { chooseSetup } = await import('../onboarding/choices.mjs');
+      const { setupPlan } = await import('../onboarding/plan.mjs');
+      const current = loadState(root);
+      if (current && !current.onboarding)
+        throw new Error(
+          'Existing delivery installation predates setup; keep using delivery upgrade/disable or migrate manually after review',
+        );
+      if (current?.onboardingNeedsReconfigure && !supplied.length)
+        throw new Error('Components were disabled; explicitly reconfigure delivery setup');
+      if (current?.onboarding && !supplied.length)
+        return { ok: true, action, unchanged: true, onboarding: current.onboarding, writes: [] };
+      const chosen = await chooseSetup(root, { ...(current?.onboarding || {}), ...options });
+      if (!chosen) return { ok: true, action, declined: true, writes: [] };
+      const plan = setupPlan(chosen);
+      if (current?.onboarding) {
+        if (
+          current.components.some((name) => ['quality', 'architecture'].includes(name)) &&
+          JSON.stringify(current.onboarding.modules) !== JSON.stringify(plan.config.modules)
+        )
+          throw new Error(
+            'Changing modules requires disabling quality, policy, architecture and release first; review retained starter files before reconfiguring',
+          );
+        const previousPlan = setupPlan(current.onboarding);
+        if (
+          previousPlan.components.some(
+            (name) => current.components.includes(name) && !plan.components.includes(name),
+          )
+        )
+          throw new Error('Use delivery disable before removing previously enabled components');
+      }
+      const expected = JSON.stringify(current);
+      const operation = () => {
+        if (JSON.stringify(loadState(root)) !== expected)
+          throw new Error('Delivery setup changed while choices were being made; retry');
+        return install(root, 'setup', options, plan);
+      };
+      return options.check ? operation() : locked(root, operation);
+    }
+    const operation = async () => {
+      if (action === 'disable') return disable(root, options);
+      const current = loadState(root);
+      if (action === 'init' && current?.onboarding)
+        throw new Error('This project uses delivery setup; use setup or upgrade rather than init');
+      if (action === 'upgrade' && current?.onboarding) {
+        if (supplied.length) throw new Error('Use delivery setup to change onboarding settings');
+        const { setupPlan } = await import('../onboarding/plan.mjs');
+        const plan = setupPlan(current.onboarding);
+        if (plan.components.some((name) => !current.components.includes(name)))
+          throw new Error('A setup component was disabled; use delivery setup to reconfigure');
+        return install(root, action, options, plan);
+      }
+      return install(root, action, options);
+    };
     return options.check ? operation() : locked(root, operation);
   }
   if (action === 'doctor') return doctor(root);

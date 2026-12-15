@@ -78,15 +78,15 @@ function config(root) {
     if (seen.has(recipe.id)) throw new Error('Duplicate recipe');
     seen.add(recipe.id);
     if (
-      !['android', 'ios', 'docker'].includes(recipe.platform) ||
-      !['apk', 'aab', 'archive', 'ipa', 'image'].includes(recipe.format) ||
+      !['android', 'ios', 'docker', 'web'].includes(recipe.platform) ||
+      !['apk', 'aab', 'archive', 'ipa', 'image', 'bundle'].includes(recipe.format) ||
       !['synthetic', 'command'].includes(recipe.mode)
     )
       throw new Error('Invalid recipe');
     if (
-      !{ android: ['apk', 'aab'], ios: ['archive', 'ipa'], docker: ['image'] }[recipe.platform].includes(
-        recipe.format,
-      )
+      !{ android: ['apk', 'aab'], ios: ['archive', 'ipa'], docker: ['image'], web: ['bundle'] }[
+        recipe.platform
+      ].includes(recipe.format)
     )
       throw new Error('Invalid platform format');
     for (const action of ['build', 'sign', 'upload', 'testflight']) {
@@ -97,6 +97,8 @@ function config(root) {
       )
         throw new Error(`Invalid ${action} command`);
     }
+    if (recipe.platform === 'web' && recipe.mode !== 'synthetic')
+      throw new Error('Web recipes currently support synthetic builds only');
     if (recipe.mode === 'command' && (!recipe.commands?.build || !recipe.output))
       throw new Error('Command recipes require build command and output');
     if (
@@ -243,7 +245,7 @@ function loadArtifact(root, artifactId) {
 }
 function manifest(root, data, recipe, rev, version, bytes, extra = {}) {
   const artifactId = unique('artifact');
-  const file = `${runtime}/files/${artifactId}.${recipe.format === 'image' ? 'tar' : recipe.format === 'archive' ? 'zip' : recipe.format}`;
+  const file = `${runtime}/files/${artifactId}.${recipe.format === 'image' ? 'tar' : recipe.format === 'archive' || recipe.format === 'bundle' ? 'zip' : recipe.format}`;
   writeFileSync(safe(root, file, true), bytes, { flag: 'wx', mode: 0o600 });
   const result = {
     version: 1,

@@ -3,7 +3,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, re
 import { spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { arch, platform, tmpdir } from 'node:os';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runReuseCatalog } from './src/contracts/reuse-catalog.mjs';
 import { checkHygiene, writeBaseline } from './src/hygiene/check.mjs';
 import { checkKit, getKitRegistration, inspectKit, prepareKit } from './src/dependencies/submodule.mjs';
@@ -86,11 +86,57 @@ function git(root, args, { allowFailure = false, env = process.env } = {}) {
   return { status: result.status, stdout: result.stdout || '', stderr: result.stderr || '' };
 }
 
+const ONBOARDING_PROFILES = new Set(['rapid', 'standard', 'single', 'dual', 'custom', 'skip']);
+function validateOnboarding(options) {
+  if (options.onboarding !== undefined && !ONBOARDING_PROFILES.has(options.onboarding)) throw new Error('--onboarding must be rapid, standard, single, dual, custom, or skip');
+}
+function supportsOnboarding(kitRoot) {
+  const cli = resolve(kitRoot, 'cli.mjs');
+  if (!existsSync(cli) || !existsSync(resolve(kitRoot, 'src/delivery/index.mjs'))) return false;
+  const help = spawnSync(process.execPath, [cli, 'help'], { encoding: 'utf8' });
+  return !help.error && help.status === 0 && help.stdout.includes('--onboarding') && help.stdout.includes('delivery setup');
+}
+function printSetupResult(result, { check = false } = {}) {
+  if (check || !result.ok || !process.stdin.isTTY || !process.stdout.isTTY) {
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  if (result.declined) { console.log('已取消可选配置。'); return; }
+  if (result.unchanged) { console.log('配置已存在，未作更改。'); return; }
+  const files = Array.isArray(result.writes) ? result.writes : [];
+  console.log(files.length ? `配置完成，已写入 ${files.length} 个文件：${files.slice(0, 8).join('、')}${files.length > 8 ? ' 等' : ''}` : '配置完成，没有新增文件。');
+  console.log('配置位置：.vibe-coding/delivery/install.json');
+  console.log('下一步：运行 node .vibe-coding/kit/cli.mjs delivery doctor 检查配置。');
+}
+async function onboarding(root, profile, { check = false, interactive = false } = {}) {
+  if (profile === 'skip') return;
+  const kitRoot = resolve(root, KIT_PATH);
+  if (!supportsOnboarding(kitRoot)) {
+    if (profile !== undefined) throw new Error('The pinned Kit revision does not support delivery onboarding; update the Kit pin before opting in. Existing configuration was preserved.');
+    console.log('The pinned Kit revision has no delivery onboarding; core initialization is complete.');
+    return;
+  }
+  if (interactive && profile === undefined) {
+    console.log('可以现在配置自动化测试、分支与机器规划，也可以跳过，稍后再设置。');
+    const prompt = createInterface({ input: process.stdin, output: process.stdout });
+    let answer;
+    try { answer = (await prompt.question('开始可选配置吗？[y/N] ')).trim().toLowerCase(); } finally { prompt.close(); }
+    if (!['y', 'yes'].includes(answer)) { console.log('已跳过可选配置。'); return; }
+  }
+  const { run } = await import(pathToFileURL(resolve(kitRoot, 'src/delivery/index.mjs')).href);
+  const tty = process.stdin.isTTY && process.stdout.isTTY;
+  const args = { ...(profile === undefined ? {} : { profile, ...(!tty || check ? { testing: 'off' } : {}) }), ...(check ? { check: true } : {}) };
+  const result = await run(root, 'setup', args);
+  printSetupResult(result, { check });
+  if (!result.ok) throw new Error('Delivery setup did not complete; inspect the reported conflicts or error.');
+}
+
 async function install(root, options) {
   if (options.managedDockOptIn !== undefined || options.installMediated !== undefined) {
     throw new Error('The managed Dock setup options are retired and no longer supported.');
   }
-  const allowed = new Set(['command', 'positional', 'skill', 'optional', 'projectRoot', 'url', 'ref', 'identityName', 'identityEmail', 'mirrorPolicy', 'check', 'secrets']);
+  validateOnboarding(options);
+  const allowed = new Set(['command', 'positional', 'skill', 'optional', 'projectRoot', 'url', 'ref', 'identityName', 'identityEmail', 'mirrorPolicy', 'check', 'secrets', 'onboarding']);
   const unsupported = Object.keys(options).filter((key) => !allowed.has(key));
   if (unsupported.length) throw new Error(`Unsupported install option(s): ${unsupported.map((key) => `--${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`).join(', ')}`);
   if (options.positional.length) throw new Error(`Unexpected install argument(s): ${options.positional.join(' ')}`);
@@ -121,7 +167,9 @@ async function install(root, options) {
         throw new Error(`Project is pinned to ${ready.commit}, while --ref '${options.ref}' resolves locally to ${requestedCommit}; install does not upgrade registered kits. Use the project's explicit kit update workflow to change the pin.`);
       }
     }
+    if (options.onboarding && options.onboarding !== 'skip' && !supportsOnboarding(resolve(rootReal, KIT_PATH))) throw new Error('The pinned Kit revision does not support delivery onboarding; update the Kit pin before opting in.');
     if (options.check) {
+      if (options.onboarding && options.onboarding !== 'skip') await onboarding(rootReal, options.onboarding, { check: true });
       if (options.optional.length) await configureOptional(rootReal, resolve(rootReal, KIT_PATH), optionalOverrides, { interactive: false, checkOnly: true });
       const skills = syncProjectSkills({ projectRoot: rootReal, kitRoot: resolve(rootReal, KIT_PATH), checkOnly: true });
       if (!skills.ok) throw new Error(`Kit is initialized but skill projections need repair: ${skills.problems.join('; ')}. Run the project's skills:sync command.`);
@@ -129,6 +177,7 @@ async function install(root, options) {
       return;
     }
     if (options.optional.length) await configureOptional(rootReal, resolve(rootReal, KIT_PATH), optionalOverrides, { interactive: false });
+    if (options.onboarding && options.onboarding !== 'skip') await onboarding(rootReal, options.onboarding);
     const skills = syncProjectSkills({ projectRoot: rootReal, kitRoot: resolve(rootReal, KIT_PATH), checkOnly: true });
     if (!skills.ok) throw new Error(`Kit is initialized but skill projections need repair: ${(skills.problems || []).join('; ')}. Run the project's skills:sync command.`);
     console.log(options.optional.length
@@ -166,6 +215,7 @@ async function install(root, options) {
   if (options.check) {
     if (secrets) console.log(`Secrets choice: ${secrets.method}${secrets.repository ? `; would create private ${secrets.repository} and clone to ${secrets.localPath}` : '; Vault setup remains project-owned'}.`);
     printOptionalSummary(optional, selectionPlan);
+    if (options.onboarding && options.onboarding !== 'skip') console.log(`Would request delivery setup profile ${options.onboarding} with testing off after initialization; selected revision compatibility and delivery changes cannot be checked before registration.`);
     console.log(`Would register ${url} at ${KIT_PATH}, initialize the selected kit revision, and create ${plan.writes.length} project file(s). Remote state was not checked.`);
     process.exitCode = 1;
     return;
@@ -211,6 +261,7 @@ async function install(root, options) {
   if (!existsSync(targetCli)) throw new Error(`Kit submodule is registered at ${KIT_PATH}${resolvedRef ? ` (${resolvedRef})` : ''}, but that revision has no cli.mjs to run init. Registration remains; inspect the pin and use a supported kit revision.`);
   const help = spawnSync(process.execPath, [targetCli, 'help'], { cwd: rootReal, encoding: 'utf8' });
   if (help.error || help.status !== 0 || !help.stdout.includes('--identity-name')) throw new Error(`Selected kit revision does not support the required init options; kit registration remains. Choose a compatible revision before configuring project configuration.`);
+  if (options.onboarding && options.onboarding !== 'skip' && !supportsOnboarding(resolve(rootReal, KIT_PATH))) throw new Error('Selected Kit revision does not support delivery onboarding. Registration remains; choose a compatible pin before initialization.');
   if (secrets?.method === 'github') {
     try { createSecretRepository(rootReal, secrets); } catch (error) {
       throw new Error(`${error.message} To recover, inspect GitHub ${secrets.repository} and local checkout ${secrets.localPath}; create a private repository only if absent, verify its ownership and privacy, clone it to that path, then run init with these arguments: ${JSON.stringify(['init', '--project-root', rootReal, '--url', url, '--identity-name', options.identityName, '--identity-email', options.identityEmail, '--mirror-policy', mirrorPolicy, '--secrets', 'github', '--secrets-repository', secrets.repository, '--secrets-local-path', secrets.localPath, ...options.skill.flatMap((skill) => ['--skill', skill])])}. Pass each JSON string as one argument.`);
@@ -218,6 +269,7 @@ async function install(root, options) {
     console.log(`Created private secret repository ${secrets.repository} and cloned it to ${secrets.localPath}; it will be preserved if later setup fails.`);
   }
   const initArgs = ['init', '--project-root', rootReal, '--url', url, '--identity-name', options.identityName, '--identity-email', options.identityEmail, '--mirror-policy', mirrorPolicy];
+  if (options.onboarding !== undefined && supportsOnboarding(resolve(rootReal, KIT_PATH))) initArgs.push('--onboarding', options.onboarding);
   if (secrets?.method) initArgs.push('--secrets', secrets.method);
   if (secrets?.method === 'github') initArgs.push('--secrets-repository', secrets.repository, '--secrets-local-path', secrets.localPath);
   for (const skill of options.skill) initArgs.push('--skill', skill);
@@ -740,6 +792,9 @@ function requireReaddirSync(path) {
 }
 
 async function init(root, options) {
+  validateOnboarding(options);
+  const firstInit = !existsSync(resolve(root, '.vibe-coding/project.config.json'));
+  if (options.onboarding && options.onboarding !== 'skip' && !supportsOnboarding(resolve(root, KIT_PATH))) throw new Error('The pinned Kit revision does not support delivery onboarding; update the Kit pin before opting in.');
   if (options.managedDockOptIn !== undefined || options.installMediated !== undefined) {
     throw new Error('The managed Dock setup options are retired and no longer supported.');
   }
@@ -767,6 +822,10 @@ async function init(root, options) {
     throw new Error('Initialization needs an explicit conflict or missing-identity resolution');
   }
   if (options.check) {
+    if (options.onboarding && options.onboarding !== 'skip') {
+      if (firstInit) console.log(`Would request delivery setup profile ${options.onboarding} with testing off after core initialization; delivery changes are not yet planned.`);
+      else await onboarding(root, options.onboarding, { check: true });
+    }
     if (plan.writes.length) process.exitCode = 1;
     return;
   }
@@ -780,6 +839,8 @@ async function init(root, options) {
   await installOptionalComponents(resolve(root, '.vibe-coding/kit'), selected.components, process.env, optionalStatuses);
   printOptionalSummary(plan.config.optional, selected);
   console.log('Initialization complete. No package.json or business dependencies were created.');
+  if (options.onboarding !== undefined) await onboarding(root, options.onboarding);
+  else if (firstInit && process.stdin.isTTY && process.stdout.isTTY) await onboarding(root, undefined, { interactive: true });
 }
 
 async function main() {
@@ -790,10 +851,17 @@ async function main() {
     case 'delivery': {
       const action = options.positional[0];
       if (!action) throw new Error('Usage: cli.mjs delivery <init|upgrade|doctor|disable|component> [action] [options]');
-      if (['init', 'upgrade', 'doctor', 'disable'].includes(action) && options.positional.length !== 1) throw new Error(`Unexpected delivery arguments: ${options.positional.slice(1).join(' ')}`);
+      if (['init', 'upgrade', 'doctor', 'disable', 'setup'].includes(action) && options.positional.length !== 1) throw new Error(`Unexpected delivery arguments: ${options.positional.slice(1).join(' ')}`);
+      if (action === 'setup') {
+        const allowed = new Set(['command', 'positional', 'skill', 'optional', 'projectRoot', 'profile', 'testing', 'modules', 'machines', 'source', 'pool', 'slots', 'github', 'autoStop', 'builds', 'buildPool', 'trigger', 'testMode', 'topology', 'confirm', 'check']);
+        if (Object.keys(options).some(key => !allowed.has(key)) || options.skill.length || options.optional.length) throw new Error('Usage: cli.mjs delivery setup [--profile rapid|standard|single|dual|custom] [--testing off|local|remote|hybrid] [--check]');
+      }
       const { run } = await import('./src/delivery/index.mjs');
-      const result = await run(root, action, options);
-      console.log(JSON.stringify(result, null, 2));
+      const setupKeys = ['profile', 'testing', 'modules', 'machines', 'source', 'pool', 'slots', 'github', 'autoStop', 'builds', 'buildPool', 'trigger', 'testMode', 'topology', 'confirm', 'check'];
+      const forwarded = action === 'setup' ? Object.fromEntries(setupKeys.filter(key => options[key] !== undefined).map(key => [key, options[key]])) : options;
+      const result = await run(root, action, forwarded);
+      if (action === 'setup') printSetupResult(result, { check: options.check });
+      else console.log(JSON.stringify(result, null, 2));
       if (!result.ok) process.exitCode = 1;
       return;
     }
@@ -918,7 +986,7 @@ async function main() {
       return;
     }
     case 'help':
-      console.log(`Usage: vibe-coding-kit install --project-root <path> --identity-name <name> --identity-email <email> [--url <git-url>] [--ref <tag-or-commit>] [--skill <selection>] [--optional <group>=on|off] [--mirror-policy local|tracked] [--secrets github|vault] [--check]\n       node cli.mjs <init|check|prepare|inspect|secrets|skills|optional configure|worktree|backend-check|hygiene|reuse-catalog|delivery> --project-root <path> [options]\nOptional groups: ${OPTIONAL_GROUPS.join(', ')}. Backend: --config <project-relative JSON path>`);
+      console.log(`Usage: vibe-coding-kit install --project-root <path> --identity-name <name> --identity-email <email> [--url <git-url>] [--ref <tag-or-commit>] [--skill <selection>] [--optional <group>=on|off] [--mirror-policy local|tracked] [--secrets github|vault] [--onboarding rapid|standard|single|dual|custom|skip] [--check]\n       node cli.mjs <init|check|prepare|inspect|secrets|skills|optional configure|worktree|backend-check|hygiene|reuse-catalog|delivery> --project-root <path> [options]\nOptional delivery setup: node cli.mjs delivery setup [--profile rapid|standard|single|dual|custom] [--testing off|local|remote|hybrid] [--check].\nOptional groups: ${OPTIONAL_GROUPS.join(', ')}. Backend: --config <project-relative JSON path>`);
       return;
     default: throw new Error(`Unknown command: ${options.command}`);
   }

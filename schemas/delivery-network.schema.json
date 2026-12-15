@@ -3,33 +3,268 @@
   "$id": "https://example.invalid/schemas/delivery-network.schema.json",
   "title": "Delivery network declaration",
   "type": "object",
-  "required": ["version", "project", "nodes", "edges"],
+  "required": [
+    "version",
+    "project",
+    "nodes",
+    "edges"
+  ],
   "properties": {
-    "version": { "const": 1 },
-    "project": { "$ref": "#/$defs/id" },
-    "nodes": { "type": "array", "items": { "$ref": "#/$defs/node" } },
-    "edges": { "type": "array", "items": { "$ref": "#/$defs/edge" } }
+    "version": {
+      "const": 1
+    },
+    "project": {
+      "$ref": "#/$defs/id"
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/node"
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/edge"
+      }
+    },
+    "onboarding": {
+      "type": "object",
+      "description": "Review-only selection metadata; does not prove that resources exist.",
+      "properties": {
+        "profile": {
+          "enum": [
+            "rapid",
+            "dual",
+            "single",
+            "standard",
+            "custom"
+          ]
+        },
+        "testing": {
+          "enum": [
+            "off",
+            "local",
+            "remote",
+            "hybrid"
+          ]
+        },
+        "remoteMachineCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 64
+        },
+        "pool": {
+          "enum": [
+            "shared",
+            "dedicated",
+            "mixed"
+          ]
+        },
+        "buildPool": {
+          "enum": [
+            "shared",
+            "dedicated"
+          ]
+        },
+        "github": {
+          "type": "boolean"
+        },
+        "source": {
+          "enum": [
+            "existing",
+            "new"
+          ]
+        },
+        "autoStop": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    }
   },
   "$defs": {
-    "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$" },
-    "environment": { "enum": ["local", "dev", "stg", "prod", "shared", "external"] },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,62}$"
+    },
+    "environment": {
+      "enum": [
+        "local",
+        "dev",
+        "stg",
+        "prod",
+        "shared",
+        "external"
+      ]
+    },
     "node": {
-      "type": "object", "required": ["id", "environment", "role", "trust", "public", "owner"],
+      "type": "object",
+      "required": [
+        "id",
+        "environment",
+        "role",
+        "trust",
+        "public",
+        "owner"
+      ],
       "properties": {
-        "id": { "$ref": "#/$defs/id" }, "environment": { "$ref": "#/$defs/environment" },
-        "role": { "enum": ["client", "dns", "cdn", "load-balancer", "proxy", "gateway", "service", "worker", "database", "cache", "queue", "object-store", "runner", "builder", "controller", "identity", "source", "artifact-store", "release", "external-api", "observability", "budget"] },
-        "trust": { "enum": ["public", "edge", "application", "data", "execution", "management", "external"] },
-        "public": { "type": "boolean" }, "owner": { "type": "string", "minLength": 1 }
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "environment": {
+          "$ref": "#/$defs/environment"
+        },
+        "role": {
+          "enum": [
+            "client",
+            "dns",
+            "cdn",
+            "load-balancer",
+            "proxy",
+            "gateway",
+            "service",
+            "worker",
+            "database",
+            "cache",
+            "queue",
+            "object-store",
+            "runner",
+            "builder",
+            "controller",
+            "identity",
+            "source",
+            "artifact-store",
+            "release",
+            "external-api",
+            "observability",
+            "budget"
+          ]
+        },
+        "trust": {
+          "enum": [
+            "public",
+            "edge",
+            "application",
+            "data",
+            "execution",
+            "management",
+            "external"
+          ]
+        },
+        "public": {
+          "type": "boolean"
+        },
+        "owner": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "enum": [
+            "planned-placeholder",
+            "declared-host-not-provisioned"
+          ]
+        },
+        "hostId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "physicalHost": {
+          "type": "string",
+          "minLength": 1
+        },
+        "slots": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "pool": {
+          "enum": [
+            "shared",
+            "dedicated",
+            "mixed"
+          ]
+        },
+        "modules": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "platforms": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "shared": {
+          "type": "boolean"
+        },
+        "os": {
+          "type": "string"
+        }
       }
     },
     "edge": {
-      "type": "object", "required": ["id", "from", "to", "environment", "protocol", "port", "direction", "public", "identity", "probe", "owner"],
+      "type": "object",
+      "required": [
+        "id",
+        "from",
+        "to",
+        "environment",
+        "protocol",
+        "port",
+        "direction",
+        "public",
+        "identity",
+        "probe",
+        "owner"
+      ],
       "properties": {
-        "id": { "$ref": "#/$defs/id" }, "from": { "$ref": "#/$defs/id" }, "to": { "$ref": "#/$defs/id" },
-        "environment": { "$ref": "#/$defs/environment" }, "protocol": { "enum": ["tcp", "udp", "https", "dns"] },
-        "port": { "type": "integer", "minimum": 1, "maximum": 65535 }, "direction": { "const": "outbound" },
-        "public": { "type": "boolean" }, "identity": { "type": "string", "minLength": 1 },
-        "probe": { "type": "string", "minLength": 1 }, "owner": { "type": "string", "minLength": 1 }
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "from": {
+          "$ref": "#/$defs/id"
+        },
+        "to": {
+          "$ref": "#/$defs/id"
+        },
+        "environment": {
+          "$ref": "#/$defs/environment"
+        },
+        "protocol": {
+          "enum": [
+            "tcp",
+            "udp",
+            "https",
+            "dns"
+          ]
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "direction": {
+          "const": "outbound"
+        },
+        "public": {
+          "type": "boolean"
+        },
+        "identity": {
+          "type": "string",
+          "minLength": 1
+        },
+        "probe": {
+          "type": "string",
+          "minLength": 1
+        },
+        "owner": {
+          "type": "string",
+          "minLength": 1
+        }
       }
     }
   }

@@ -61,11 +61,17 @@ node "$KIT/cli.mjs" delivery policy plan --branch main --project-root .
 
 | 安装参数 | 选择及效果 |
 | --- | --- |
-| `--branch-mode` | `single` 只映射 main，`dual` 映射 develop、main，`standard` 使用上表，`custom` 生成待配置分支模板 |
+| `--branch-mode` | `rapid` 只映射 dev、main 并提供手动测试反馈；`single` 只映射 main，`dual` 映射 develop、main，`standard` 使用上表，`custom` 生成待配置分支模板 |
 | `--test-mode` | `light` 将 feedback、landing 与 develop 设为 affected-light，只执行受影响的轻量完整模块，含重任务的模块整体推迟，`standard` 使用上表，`strict` 对 feedback 与 landing 运行受影响的全部模块、develop 运行所有模块，`custom` 生成待配置阶段模板 |
 | `--trigger` | `manual` 默认手动。`pre-commit`、`push`、`pr` 各追加一种事件，`mixed` 全部追加。事件白名单与实际触发器分开配置 |
 
 首次安装选择 policy 时，终端会询问未提供的选项。非交互默认使用 standard、standard、manual。自定义模板含 `configured: false`，填写并审核后设为 true。升级保留既有选择，模板和本地内容同时改变会报告冲突。手工修改配置后以项目 JSON 为准。
+
+### Rapid：手动业务测试反馈
+
+`--branch-mode rapid --test-mode standard --trigger manual` 将 `dev` 映射到 dev、`main` 映射到 prod。这里的 prod 是分支对应的环境标签，不是部署动作。仅在显式启用 `quality,policy` 并手动执行时，按受影响范围运行完整模块业务测试；没有可比较的基线时保守运行全部模块。该预设不运行静态检查或架构审计，也不产生正式发布证据、审批豁免或部署。即使全部模块通过，结果仍是 `feedbackOnly: true`、`admitted: false`。正式发布仍需独立启用并满足正式发布策略。
+
+Rapid 仅接受 manual 和 standard；配置中的路由、事件及反馈阶段经过严格校验。修改路由、加入触发器或改成发布阶段会被拒绝。它与普通 `dual` 策略分开，不改变普通策略对生产环境的发布证据要求。新项目引导可在不启用测试时先不安装 quality 和 policy，之后再选择此预设。
 
 ## 4. 三份配置和执行规则
 

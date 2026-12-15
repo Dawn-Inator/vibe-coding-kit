@@ -384,3 +384,90 @@ test('pool exclusive resources serialize across modules but leave other resource
     /Global/,
   );
 });
+
+test('onboarding machine plans respect machine counts, pool layouts and fail-closed remote health', async (t) => {
+  const { machinePlan } = await import('../../src/onboarding/machines.mjs');
+  const base = {
+    profile: 'custom',
+    testing: 'hybrid',
+    machines: 2,
+    source: 'existing',
+    pool: 'dedicated',
+    slots: 2,
+    github: false,
+    autoStop: false,
+    topology: false,
+    builds: ['ios', 'web'],
+    buildPool: 'dedicated',
+    modules: ['orders', 'stock', 'client'],
+  };
+  const plan = machinePlan(base);
+  assert.equal(plan.hosts.length, 3);
+  assert.equal(plan.hosts.filter((h) => h.environment === 'remote').length, 2);
+  assert.deepEqual(
+    plan.hosts.map((h) => h.modules),
+    [['orders'], ['stock'], ['client']],
+  );
+  assert.equal(plan.buildHosts.find((h) => h.platforms.includes('ios')).os, 'macos');
+  const root = setup(t, plan.pool);
+  assert.equal(eligibleHosts(root, { project: 'project', module: 'stock', requires: ['node'] }).length, 0);
+  assert.throws(() => machinePlan({ ...base, machines: 1 }), /one test host per module/);
+  const mixed = machinePlan({ ...base, pool: 'mixed' });
+  assert.deepEqual(mixed.hosts[0].modules, ['orders']);
+  assert.deepEqual(mixed.hosts[1].modules, ['stock', 'client']);
+  const shared = machinePlan({ ...base, pool: 'shared', buildPool: 'shared' });
+  assert.equal(shared.buildHosts[0].id, shared.hosts[0].id);
+  assert.deepEqual(shared.hosts[0].modules, ['*']);
+  assert.equal(machinePlan({ ...base, testing: 'off', machines: 0, builds: [] }).pool, null);
+  assert.throws(() => machinePlan({ ...base, testing: 'local', machines: 2 }), /zero/);
+  assert.throws(() => machinePlan({ ...base, testing: 'off', machines: 0, buildPool: 'shared' }), /require/);
+});
+
+test('onboarding starters use the planned modules and leave assertions explicitly unfinished', async () => {
+  const { machinePlan, moduleNames } = await import('../../src/onboarding/machines.mjs');
+  const { testingFiles } = await import('../../src/onboarding/starter.mjs');
+  const base = {
+    profile: 'dual',
+    testing: 'hybrid',
+    machines: 1,
+    source: 'existing',
+    pool: 'dedicated',
+    slots: 2,
+    github: false,
+    autoStop: false,
+    topology: false,
+    builds: [],
+    buildPool: 'dedicated',
+  };
+  assert.deepEqual(moduleNames(base), ['module-1', 'module-2']);
+  assert.deepEqual(moduleNames({ ...base, modules: [] }), ['module-1', 'module-2']);
+  assert.deepEqual(moduleNames({ ...base, testing: 'off', machines: 0, modules: [] }), ['app']);
+  const machines = machinePlan(base),
+    files = testingFiles(base, machines);
+  const quality = files['.vibe-coding/delivery/quality.json'];
+  assert.equal(quality.project, 'project');
+  assert.deepEqual(
+    quality.modules.map((m) => m.id),
+    moduleNames(base),
+  );
+  for (const m of quality.modules) {
+    const script = m.tasks[0].command[1];
+    assert.match(files[script], /process\.exitCode = 1/);
+    assert.ok(m.inputs.some((input) => script.startsWith(`${input}/`)));
+  }
+  assert.deepEqual(Object.keys(files['.vibe-coding/delivery/release.json'].environments), ['dev', 'prod']);
+  const registry = files['engineering/testing/registry/suites.json'];
+  assert.deepEqual(
+    registry.modules.map((m) => m.id),
+    moduleNames(base),
+  );
+  assert.equal(
+    new Set(Object.values(files).filter((x) => typeof x === 'string')).size,
+    Object.values(files).filter((x) => typeof x === 'string').length,
+  );
+  const rapid = testingFiles({ ...base, profile: 'rapid' }, machines);
+  assert.equal(rapid['.vibe-coding/delivery/release.json'], undefined);
+  assert.equal(rapid['engineering/testing/registry/suites.json'], undefined);
+  const single = testingFiles({ ...base, profile: 'single' }, machines);
+  assert.deepEqual(Object.keys(single['.vibe-coding/delivery/release.json'].environments), ['prod']);
+});

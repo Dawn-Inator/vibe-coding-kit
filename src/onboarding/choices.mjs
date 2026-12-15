@@ -1,0 +1,303 @@
+import { createInterface } from 'node:readline/promises';
+
+const profiles = ['rapid', 'single', 'dual', 'standard', 'custom'];
+const testings = ['off', 'local', 'remote', 'hybrid'];
+const triggers = ['manual', 'push', 'pr', 'mixed', 'pre-commit'];
+const modes = ['standard', 'light', 'strict', 'custom'];
+const platforms = ['android', 'ios', 'web'];
+function choice(value, allowed, name) {
+  if (!allowed.includes(value)) throw new Error(`${name} must be one of: ${allowed.join(', ')}`);
+  return value;
+}
+function bool(value, fallback, name) {
+  if (value === undefined) return fallback;
+  if (value === true || value === 'yes') return true;
+  if (value === false || value === 'no') return false;
+  throw new Error(`${name} must be yes or no`);
+}
+function number(value, fallback, min, max, name) {
+  if (value === undefined) return fallback;
+  if (
+    !(typeof value === 'number' && Number.isInteger(value)) &&
+    !(typeof value === 'string' && /^[0-9]+$/.test(value))
+  )
+    throw new Error(`${name} must be an integer`);
+  const n = Number(value);
+  if (!Number.isSafeInteger(n) || n < min || n > max) throw new Error(`${name} must be between ${min} and ${max}`);
+  return n;
+}
+export function normalizeSetup(raw = {}) {
+  const profile = choice(raw.profile ?? 'rapid', profiles, 'profile');
+  const testing = choice(raw.testing ?? 'off', testings, 'testing');
+  const remote = testing === 'remote' || testing === 'hybrid';
+  const machines = number(raw.machines, remote ? 1 : 0, remote ? 1 : 0, remote ? 64 : 0, 'machines');
+  const source = choice(raw.source ?? 'existing', ['existing', 'new'], 'source');
+  const pool = choice(raw.pool ?? 'shared', ['shared', 'dedicated', 'mixed'], 'pool');
+  const slots = number(raw.slots, 2, 1, 32, 'slots');
+  let modules = raw.modules ?? [];
+  if (typeof modules === 'string') modules = modules.trim() ? modules.split(',').map((x) => x.trim()) : [];
+  if (
+    !Array.isArray(modules) ||
+    modules.some(
+      (x) => typeof x !== 'string' || !/^[a-z][a-z0-9-]{0,62}$/.test(x) || ['global', 'policy'].includes(x),
+    ) ||
+    new Set(modules).size !== modules.length
+  )
+    throw new Error('modules must contain unique safe lowercase IDs, excluding global and policy');
+  const hosts = testing === 'local' ? 1 : testing === 'hybrid' ? machines + 1 : machines;
+  if (testing !== 'off' && pool === 'dedicated' && modules.length > hosts)
+    throw new Error('dedicated pool needs at least one host per named module');
+  if (testing !== 'off' && pool === 'mixed' && (hosts < 2 || (modules.length > 0 && modules.length < 2)))
+    throw new Error('mixed pool needs at least two hosts and, if named, two modules');
+  const github = bool(raw.github, false, 'github');
+  const autoStop = bool(raw.autoStop, false, 'autoStop');
+  if (autoStop && !remote) throw new Error('autoStop requires remote or hybrid testing');
+  let builds = raw.builds ?? [];
+  if (typeof builds === 'string')
+    builds = builds === 'none' || builds === '' ? [] : builds.split(',').map((x) => x.trim());
+  if (
+    !Array.isArray(builds) ||
+    builds.some((x) => !platforms.includes(x)) ||
+    new Set(builds).size !== builds.length
+  )
+    throw new Error('builds must contain unique android, ios, web or none');
+  const buildPool = choice(raw.buildPool ?? 'dedicated', ['shared', 'dedicated'], 'buildPool');
+  if (builds.length && buildPool === 'shared' && testing === 'off')
+    throw new Error('shared builds require a test host');
+  const trigger = choice(raw.trigger ?? 'manual', triggers, 'trigger');
+  const testMode = choice(raw.testMode ?? 'standard', modes, 'testMode');
+  if (profile === 'rapid' && (trigger !== 'manual' || testMode !== 'standard'))
+    throw new Error('rapid requires manual trigger and standard testing');
+  if (testing === 'off' && (trigger !== 'manual' || testMode !== 'standard' || modules.length))
+    throw new Error('testing off requires manual trigger, standard mode and no modules');
+  if (testing === 'off' && !builds.length && github) throw new Error('GitHub templates require testing or builds');
+  const topology = bool(raw.topology, profile !== 'rapid', 'topology');
+  return {
+    profile,
+    testing,
+    machines,
+    source,
+    pool,
+    slots,
+    modules: [...modules],
+    github,
+    autoStop,
+    builds: [...builds],
+    buildPool,
+    trigger,
+    testMode,
+    topology,
+  };
+}
+export function summary(c) {
+  const branches = {
+    rapid: ['dev → dev', 'main → prod'],
+    single: ['main → prod'],
+    dual: ['develop → dev', 'main → prod'],
+    standard: ['feature/*、*/develop、develop → dev', 'gate/staging、staging → stg', 'main → prod'],
+    custom: ['自定义分支 → 环境（需要编辑确认）'],
+  };
+  const lines = ['分支 → 环境', ...branches[c.profile].map((x) => `  ${x}`)];
+  if (c.testing === 'off') lines.push('测试：关闭；不强制执行测试，也不安装测试触发器。');
+  else {
+    const timing = {
+      manual: '手动',
+      push: '手动，或接线后的推送',
+      pr: '手动，或接线后的拉取请求',
+      mixed: '手动，或接线后的提交前、推送、拉取请求',
+      'pre-commit': '手动，或接线后的提交前',
+    }[c.trigger];
+    const scope =
+      c.profile === 'rapid'
+        ? '各分支仅对受影响模块提供可选动态反馈，不构成发布准入'
+        : c.testMode === 'strict'
+          ? '开发反馈检查受影响模块，develop 检查全部；正式阶段检查全部并要求发布证据'
+          : c.testMode === 'custom'
+            ? '测试范围需要在配置中编辑确认'
+            : c.testMode === 'light'
+              ? '开发阶段检查受影响模块并推迟重型模块；正式阶段检查全部并要求发布证据'
+              : '开发阶段检查完整的受影响模块；正式阶段检查全部并要求发布证据';
+    lines.push(
+      `测试：${timing}时按配置运行；${scope}。没有变更基线时保守选择全部模块。`,
+      `测试执行：本机 ${['local', 'hybrid'].includes(c.testing) ? 1 : 0} 台，远程 ${c.machines} 台；${c.pool}，每机 ${c.slots} 槽；模块 ${c.modules.join('、') || (c.pool === 'shared' ? '自动 app' : '按机器自动生成')}。`,
+    );
+    if (['pre-commit', 'mixed'].includes(c.trigger))
+      lines.push('提交前仅在配置了额外轻量静态检查时运行该检查；选择事件本身不会安装钩子。');
+    if (['push', 'pr', 'mixed'].includes(c.trigger))
+      lines.push('推送或拉取请求需另行接线；事件许可本身不会启用自动运行。');
+    if (c.machines)
+      lines.push(`远程机器来源：${c.source}；自动停机${c.autoStop ? '仅规划，需另行配置' : '关闭'}。`);
+    lines.push('初始测试为占位任务，需替换为项目真实测试。');
+  }
+  if (c.builds.length)
+    lines.push(
+      `构建：${c.builds.join('、')}；${c.buildPool === 'shared' ? '共享测试机器' : `独立构建机器 ${c.builds.length} 台（每平台一台）`}${c.builds.includes('ios') ? '；iOS 需要 macOS' : ''}。`,
+    );
+  if (c.github) lines.push('GitHub：拟安装手动工作流模板；Runner 需要另行配置和授权。');
+  if (c.topology) lines.push('网络拓扑：拟生成声明，实际网络需要独立配置与核验。');
+  lines.push('确认后只生成所选配置与模板，不创建或启动机器、不接线 Git 钩子、不运行测试或部署。');
+  return lines.join('\n');
+}
+export async function chooseSetup(root, options = {}) {
+  void root;
+  if (options.confirm === 'no') return null;
+  const noninteractive =
+    Boolean(options.check) || options.confirm === 'yes' || !process.stdin.isTTY || !process.stdout.isTTY;
+  if (noninteractive && !options.profile) throw new Error('Non-interactive setup requires --profile');
+  const raw = {};
+  for (const key of [
+    'profile',
+    'testing',
+    'machines',
+    'source',
+    'pool',
+    'slots',
+    'modules',
+    'github',
+    'autoStop',
+    'builds',
+    'buildPool',
+    'trigger',
+    'testMode',
+    'topology',
+  ])
+    if (options[key] !== undefined) raw[key] = options[key];
+  if (noninteractive) {
+    const result = normalizeSetup(raw);
+    if (options.confirm !== undefined && !['yes', 'no'].includes(options.confirm))
+      throw new Error('confirm must be yes or no');
+    return result;
+  }
+  const prompt = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    process.stdout.write(
+      '方案：rapid 为 dev/main 小团队手动流程；single 为 main；dual 为 develop/main；standard 为 develop→dev、staging→stg、main→prod 常规流程；custom 可编辑。dev 用于开发反馈，stg 用于候选验证，prod 用于正式发布。\n测试在手动执行或选定事件触发时运行；越全面、机器越多，耗时和成本可能越高。建议小团队先选 rapid 和本地或关闭测试。\n共享机器节省资源，独占机器隔离更强；混合模式按角色分配。GitHub 模板仅按选择安装，自动化默认关闭。iOS 构建需要 macOS。自动停机仅生成规划，不操作资源。\n',
+    );
+    const validators = {
+      profile: (v) => choice(v, profiles, 'profile'),
+      testing: (v) => choice(v, testings, 'testing'),
+      machines: (v) => number(v, 1, 1, 64, 'machines'),
+      slots: (v) => number(v, 2, 1, 32, 'slots'),
+      source: (v) => choice(v, ['existing', 'new'], 'source'),
+      pool: (v) => choice(v, ['shared', 'dedicated', 'mixed'], 'pool'),
+      buildPool: (v) => choice(v, ['shared', 'dedicated'], 'buildPool'),
+      trigger: (v) => choice(v, triggers, 'trigger'),
+      testMode: (v) => choice(v, modes, 'testMode'),
+      github: (v) => bool(v, false, 'github'),
+      autoStop: (v) => bool(v, false, 'autoStop'),
+      topology: (v) => bool(v, false, 'topology'),
+      builds: (v) => {
+        const items = v === 'none' || !v ? [] : v.split(',').map((x) => x.trim());
+        if (items.some((x) => !platforms.includes(x)) || new Set(items).size !== items.length)
+          throw Error('平台无效或重复');
+      },
+      modules: (v) => {
+        const items = v ? v.split(',').map((x) => x.trim()) : [];
+        if (
+          items.some((x) => !/^[a-z][a-z0-9-]{0,62}$/.test(x) || ['global', 'policy'].includes(x)) ||
+          new Set(items).size !== items.length
+        )
+          throw Error('模块 ID 无效或重复');
+      },
+    };
+    async function ask(key, label, fallback) {
+      if (raw[key] !== undefined) return;
+      for (;;) {
+        const answer = (await prompt.question(`${label} [${fallback}]: `)).trim() || fallback;
+        try {
+          validators[key](answer);
+          raw[key] = answer;
+          return;
+        } catch (error) {
+          process.stdout.write(`输入无效：${error.message}，请重试。\n`);
+        }
+      }
+    }
+    await ask('profile', '方案 rapid / single / dual / standard / custom', 'rapid');
+    await ask('testing', '测试：off 关闭 / local 本机 / remote 远程 / hybrid 两者', 'off');
+    if (raw.testing === 'remote' || raw.testing === 'hybrid') {
+      await ask('machines', '远程测试机器数量 1–64', '1');
+      await ask('source', '机器来源 existing / new', 'existing');
+      await ask('autoStop', '生成自动停机规划（不执行）yes / no', 'no');
+    }
+    if (raw.testing !== 'off') {
+      await ask('pool', '测试机器分配 shared / dedicated / mixed', 'shared');
+      await ask('slots', '每机并发槽位 1–32', '2');
+      await ask('modules', '模块 ID（逗号分隔，留空自动生成）', '');
+    }
+    await ask('builds', '构建平台 android、ios（需 macOS）、web，逗号分隔；none 不启用', 'none');
+    if (raw.builds !== 'none' && raw.builds !== '' && !(Array.isArray(raw.builds) && !raw.builds.length))
+      await ask('buildPool', '构建机器 shared / dedicated', 'dedicated');
+    if (raw.testing !== 'off' && raw.profile !== 'rapid') {
+      process.stdout.write(
+        '触发时机：manual 手动；push 推送；pr 拉取请求；mixed 混合；pre-commit 提交前。请按团队成本与反馈需求选择。\n',
+      );
+      await ask('trigger', '触发 manual / push / pr / mixed / pre-commit', 'manual');
+      await ask(
+        'testMode',
+        '强度：standard 完整受影响模块 / light 推迟重型模块 / strict 扩大范围 / custom 自定义',
+        'standard',
+      );
+    }
+    if (
+      raw.testing !== 'off' ||
+      (raw.builds !== 'none' && raw.builds !== '' && !(Array.isArray(raw.builds) && !raw.builds.length))
+    )
+      await ask('github', '安装 GitHub 手动工作流模板（Runner 在受信机器执行任务）yes / no', 'no');
+    await ask('topology', '启用网络拓扑声明 yes / no', raw.profile === 'rapid' ? 'no' : 'yes');
+    let result;
+    for (;;) {
+      try {
+        result = normalizeSetup(raw);
+        break;
+      } catch (error) {
+        process.stdout.write(`配置不兼容：${error.message}。可修改未通过命令行指定的字段，或取消。\n`);
+        const key = (
+          await prompt.question('输入要修改的字段名（如 pool、modules、machines、buildPool），回车取消: ')
+        ).trim();
+        if (!key) return null;
+        if (!Object.hasOwn(validators, key) || options[key] !== undefined) {
+          process.stdout.write('字段不可修改，请重试。\n');
+          continue;
+        }
+        delete raw[key];
+        await ask(
+          key,
+          `重新输入 ${key}`,
+          key === 'modules'
+            ? ''
+            : key === 'machines'
+              ? '1'
+              : key === 'pool'
+                ? 'shared'
+                : key === 'buildPool'
+                  ? 'dedicated'
+                  : key === 'slots'
+                    ? '2'
+                    : key === 'builds'
+                      ? 'none'
+                      : key === 'profile'
+                        ? 'rapid'
+                        : key === 'testing'
+                          ? 'off'
+                          : key === 'trigger'
+                            ? 'manual'
+                            : key === 'testMode'
+                              ? 'standard'
+                              : key === 'source'
+                                ? 'existing'
+                                : 'no',
+        );
+      }
+    }
+    process.stdout.write(`\n${summary(result)}\n`);
+    for (;;) {
+      const answer = (await prompt.question('确认此配置？输入 yes 才继续，直接回车取消: ')).trim();
+      if (answer === 'yes') return result;
+      if (answer === 'no' || answer === '') return null;
+      process.stdout.write('请输入 yes、no，或直接回车取消。\n');
+    }
+  } finally {
+    prompt.close();
+  }
+}

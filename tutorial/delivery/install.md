@@ -1,31 +1,28 @@
-# Optional delivery components
+# 安装、预览与维护 Delivery
 
-Delivery is disabled by default. It requires Node.js 20 or later and an existing Kit checkout. Installing these components does not provision a host, contact a cloud provider, run a test, or create a remote trigger unless explicitly selected. Paths below assume the Kit is at `.vibe-coding/kit`; use the path to your checkout otherwise.
+Delivery 是可选能力，基础 Kit 安装后仍可选择关闭。先阅读[首次接入引导](onboarding.md)，确定分支方案、测试位置和实际资源。使用 Node.js 20+；下文假定 Kit 已固定在 `.vibe-coding/kit` 且当前目录为项目根。首次基础安装需先按[安装指南](../../INSTALL.md)完成 Git 与身份预检。
+
+终端首次安装或初始化可以按向导选择；非交互环境中，AI 应在执行实际安装前用对话询问少量必要选项，已有明确指令则沿用。用户决定跳过时选择 `--onboarding skip`。已确定选择后，首次基础安装可传 `--onboarding rapid|single|dual|standard|custom|skip`；`rapid` 是面向小团队的手动反馈方案，不提供生产准入。基础安装的身份参数仍需使用项目当前人类开发者的真实身份。
+
+基础安装完成后，可以只读预览独立的 Delivery 配置：
 
 ```sh
-node .vibe-coding/kit/cli.mjs delivery init --project-root . --components quality,pool,coordinator,build,release,topology --pool shared --example yes
+node .vibe-coding/kit/cli.mjs delivery setup --project-root . --profile rapid --testing off --check
+```
+
+审阅输出，确认拟写入文件和冲突；在已授权的范围内去掉 `--check` 应用；非交互执行需提供 `--profile`，不需要 `--confirm`。`--confirm yes` 可跳过交互提问，`--confirm no` 取消。可按需要将 `--profile` 设为 `single|dual|standard|custom`，测试位置设为 `local|remote|hybrid`；`off` 是默认值。具体机器、触发和构建决策见[首次接入引导](onboarding.md)。后续先用预览核对项目已有自定义配置，避免把预设当成现有策略的自动迁移。
+
+如果需要逐组件控制，仍可直接使用以下入口。`--example yes` 仅适用于明确要安装合成演练文件的项目，真实项目按自己的模块替换配置。
+
+```sh
+node .vibe-coding/kit/cli.mjs delivery init --project-root . --components quality,pool,release --pool shared --example yes
 node .vibe-coding/kit/cli.mjs delivery doctor --project-root .
-```
-
-`--components` takes any comma-separated subset of `quality,pool,coordinator,build,release,topology,architecture,policy`. Omit it at a terminal to choose interactively (empty input selects none); it is required for a non-interactive first install. `--pool shared|dedicated|mixed` selects the pool template, with `shared` as the non-interactive default; the terminal prompt asks for a layout when pool is selected and no prior choice exists; edit the installed configuration to fit your own machines. `--example yes|no` explicitly copies the synthetic example into the project root. `--github yes` explicitly installs GitHub workflow templates for the selected components: `kit-module.yml` for quality and `kit-build.yml` for build. It assumes Kit is checked out at `.vibe-coding/kit`. Review runner and trust requirements before dispatching it; no workflow is added by default. An existing identical unmanaged file is left untouched and reported as unmanaged.
-
-The installed configuration lives in `.vibe-coding/delivery/`, and `.kit-delivery/` is added to `.gitignore` for local runtime data. The install state and SHA-256 hashes for files created by Kit live in `.vibe-coding/delivery/install.json`. Enabling a component only selects its files and command routing; consult that component's tutorial for configuration, dependencies, and execution instructions. Some components consume evidence produced by others.
-
-```sh
-# Preview all proposed writes without making changes.
 node .vibe-coding/kit/cli.mjs delivery upgrade --project-root . --check
-# Select another pool explicitly.
-node .vibe-coding/kit/cli.mjs delivery upgrade --project-root . --pool mixed
-# Route an installed component's action.
-node .vibe-coding/kit/cli.mjs delivery quality plan --project-root .
-# Disable routing for a subset, or omit --components to disable all.
-node .vibe-coding/kit/cli.mjs delivery disable --project-root . --components pool
+node .vibe-coding/kit/cli.mjs delivery disable --project-root . --components release
 ```
 
-Upgrade retains previous choices unless specified. When a local file differs from its recorded digest but the incoming template is unchanged, upgrade preserves it and lists it as customized. If both the local file and the incoming template changed, upgrade reports a conflict with digests and differing line numbers; resolve it manually before retrying. Disable prevents CLI routing and removes only unchanged Kit-managed workflows for the disabled components. A modified managed workflow selected for removal blocks the entire operation until you resolve it; identical pre-existing unmanaged workflows are never removed. Disable leaves configuration, example files, receipts and other runtime data in place. Re-enable a component with `upgrade --components` and its workflow is restored if GitHub remains enabled. Reducing a component selection uses `disable`, not `upgrade`. `doctor` reports missing or modified managed files and a missing runtime ignore entry. Configuration is project-owned after installation, so deliberate edits also appear as modifications; reconcile them manually when upgrading. No cloud resources are removed.
+引导选择记录在 `.vibe-coding/delivery/onboarding.json`。组件配置位于 `.vibe-coding/delivery/`，安装状态记录于其中的 `install.json`，本地运行数据位于 `.kit-delivery/`。启用组件不执行测试；按组件教程设置项目命令和输入后，再选择适当范围、执行位置和授权。显式启用 GitHub 模板后，也要自行检查工作流、信任边界、runner、事件和分支保护。工作流与 hook 不是生产审批。
 
-Install, upgrade, and disable serialize with `.kit-delivery-install.lock` in the project root. If an interrupted process leaves the lock, first verify that no installer is active, then remove the lock and retry. `--check` previews changes without taking the lock; a later live operation rechecks the files.
+升级保留未冲突的项目自定义；模板和本地文件同时变化时会报告冲突，先人工审阅再处理。`doctor` 报告托管文件缺失或变更。停用保留配置和回执，只移除符合条件、未被修改的 Kit 管理工作流；已修改工作流需先处理，项目自行移除其他接线。安装、升级和停用使用项目根目录的 `.kit-delivery-install.lock`；中断后先确认没有安装程序在运行，再处理遗留锁。`--check` 是预览，实际应用时仍会重新检查。
 
-The optional [architecture audit](architecture.md) requires quality for validation. It installs `engineering/testing/registry/suites.json` and adds a read-only check to `doctor`. Use `delivery architecture check` to audit ownership separately from template drift. Disabling architecture retains the registry.
-
-[Branch policy](policy.md) is opt-in and requires quality. Architecture is independently optional for development; formal release gates require both architecture and release. Select triggers separately and connect them in the project. The policy installer never installs a live workflow or replaces Git hooks.
+机器、数据库、网络、签名、制品服务和部署由项目自行准备与授权。配置模板、离线拓扑或本地回执不能证明云资源已创建、可达或已获发布许可。

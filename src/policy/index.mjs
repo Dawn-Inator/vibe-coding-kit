@@ -25,6 +25,7 @@ export async function inspectPolicy(root, components) {
       ok: true,
       policyDigest: config.policyDigest,
       kitDigest: config.kitDigest,
+      profile: config.profile,
       events: config.tests.events,
       routes: config.branches.map((row) => ({
         ...row,
@@ -152,7 +153,8 @@ async function evaluate(root, c, components, options) {
     const unverifiedModules = c.quality.modules
       .map((module) => module.id)
       .filter((id) => !checkedModules.includes(id));
-    if (unverifiedModules.length) Object.assign(result, { feedbackOnly: true, checkedModules, unverifiedModules });
+    if (p.feedbackOnly || unverifiedModules.length)
+      Object.assign(result, { feedbackOnly: true, checkedModules, unverifiedModules });
   }
   if (p.architecture) {
     ensure(components.includes('architecture'), 'Architecture component is required for this gate');

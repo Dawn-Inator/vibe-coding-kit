@@ -1,0 +1,198 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { run } from '../../src/delivery/index.mjs';
+
+const kit = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+function fixture(t) {
+  const root = mkdtempSync(join(tmpdir(), 'kit-onboarding-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  return root;
+}
+const read = (root, name) => readFileSync(join(root, name), 'utf8');
+const json = (root, name) => JSON.parse(read(root, name));
+const invoke = (root, ...args) =>
+  spawnSync(process.execPath, [join(kit, 'cli.mjs'), 'delivery', ...args, '--project-root', root], {
+    encoding: 'utf8',
+  });
+const rejected = async (root, options) => {
+  let result;
+  try {
+    result = await run(root, 'setup', { ...options, confirm: 'yes' });
+  } catch (error) {
+    assert.ok(error instanceof Error);
+    return;
+  }
+  assert.equal(result.ok, false, JSON.stringify(result));
+};
+
+// A preview must not create even its lock, state, or runtime directory.
+test('CLI setup preview is read-only and validates choices', (t) => {
+  const root = fixture(t);
+  const preview = invoke(root, 'setup', '--profile', 'rapid', '--check');
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.equal(JSON.parse(preview.stdout).ok, true);
+  assert.deepEqual(readdirSync(root), []);
+  const invalid = invoke(root, 'setup', '--profile', 'not-a-profile', '--check');
+  assert.notEqual(invalid.status, 0);
+  assert.deepEqual(readdirSync(root), []);
+});
+
+test('CLI setup applies only after explicit noninteractive confirmation', (t) => {
+  const root = fixture(t);
+  const declined = invoke(root, 'setup', '--profile', 'rapid', '--confirm', 'no');
+  assert.equal(declined.status, 0, declined.stderr);
+  assert.deepEqual(readdirSync(root), []);
+  const accepted = invoke(root, 'setup', '--profile', 'rapid', '--confirm', 'yes');
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.equal(JSON.parse(accepted.stdout).ok, true);
+  assert.equal(json(root, '.vibe-coding/delivery/onboarding.json').testing, 'off');
+});
+
+test('rapid defaults to no tests, with no workflow or machine configuration', async (t) => {
+  const root = fixture(t);
+  const result = await run(root, 'setup', { profile: 'rapid', confirm: 'yes' });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const selection = json(root, '.vibe-coding/delivery/onboarding.json');
+  assert.equal(selection.profile, 'rapid');
+  assert.equal(selection.testing, 'off');
+  assert.equal(existsSync(join(root, '.vibe-coding/delivery/quality.json')), false);
+  assert.equal(existsSync(join(root, '.vibe-coding/delivery/pool.json')), false);
+  assert.equal(existsSync(join(root, '.github/workflows')), false);
+});
+
+test('rapid local tests are optional and describe dev and main independently', async (t) => {
+  const root = fixture(t);
+  const result = await run(root, 'setup', {
+    profile: 'rapid',
+    testing: 'local',
+    trigger: 'manual',
+    confirm: 'yes',
+  });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const choice = json(root, '.vibe-coding/delivery/onboarding.json');
+  assert.equal(choice.testing, 'local');
+  const hosts = json(root, '.vibe-coding/delivery/pool.json').hosts;
+  assert.equal(hosts.filter((host) => host.environment === 'local').length, 1);
+  assert.equal(hosts.filter((host) => host.environment === 'remote').length, 0);
+  const guide = read(root, '.vibe-coding/delivery/ONBOARDING.md');
+  assert.match(guide, /dev/);
+  assert.match(guide, /main/);
+  assert.ok(existsSync(join(root, '.vibe-coding/delivery/quality.json')));
+});
+
+test('standard hybrid setup keeps exact requested machines, builds and topology', async (t) => {
+  const root = fixture(t);
+  const result = await run(root, 'setup', {
+    profile: 'standard',
+    testing: 'hybrid',
+    machines: '3',
+    slots: '2',
+    pool: 'mixed',
+    source: 'existing',
+    builds: 'android,ios,web',
+    buildPool: 'dedicated',
+    github: 'no',
+    autoStop: 'no',
+    topology: 'yes',
+    trigger: 'manual',
+    testMode: 'standard',
+    modules: 'orders,inventory,client',
+    confirm: 'yes',
+  });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const selection = json(root, '.vibe-coding/delivery/onboarding.json');
+  assert.equal(selection.machines, 3);
+  assert.equal(selection.testing, 'hybrid');
+  assert.deepEqual(selection.modules, ['orders', 'inventory', 'client']);
+  const quality = json(root, '.vibe-coding/delivery/quality.json');
+  assert.equal(quality.project, 'project');
+  assert.deepEqual(
+    quality.modules.map((module) => module.id),
+    selection.modules,
+  );
+  const pool = json(root, '.vibe-coding/delivery/pool.json');
+  assert.equal(pool.hosts.filter((host) => host.environment === 'local').length, 1);
+  assert.equal(pool.hosts.filter((host) => host.environment === 'remote').length, 3);
+  assert.ok(pool.hosts.every((host) => host.slots === 2));
+  const assignments = json(root, '.vibe-coding/delivery/build/assignments.json');
+  assert.deepEqual(assignments.assignments.map((x) => x.platform).sort(), ['android', 'ios', 'web']);
+  assert.equal(assignments.hosts.length, 3);
+  const topology = json(root, '.vibe-coding/delivery/network/topology.json');
+  assert.equal(
+    topology.nodes.filter((node) => node.role === 'runner' && node.id.startsWith('configured-runner-')).length,
+    4,
+  );
+  assert.equal(
+    topology.nodes.filter((node) => node.role === 'builder' && node.id.startsWith('configured-builder-')).length,
+    3,
+  );
+  assert.ok(topology.nodes.some((node) => node.role === 'builder' && node.platforms?.includes('web')));
+});
+
+test('invalid setup combinations reject without leaving files', async (t) => {
+  for (const options of [
+    { profile: 'bad' },
+    { profile: 'standard', testing: 'remote', machines: '0' },
+    { profile: 'standard', testing: 'local', machines: '2' },
+    { profile: 'standard', testing: 'hybrid', machines: '65' },
+    { profile: 'standard', testing: 'local', slots: '33' },
+    { profile: 'standard', testing: 'remote', machines: '2', pool: 'dedicated', modules: 'one,two,three' },
+    { profile: 'standard', testing: 'remote', machines: '1', pool: 'mixed' },
+    { profile: 'standard', testing: 'local', modules: 'same,same' },
+    { profile: 'standard', testing: 'local', builds: 'android,unknown' },
+    { profile: 'rapid', testing: 'off', builds: 'web', buildPool: 'shared' },
+  ]) {
+    const root = fixture(t);
+    await rejected(root, options);
+    assert.deepEqual(readdirSync(root), [], JSON.stringify(options));
+  }
+});
+
+test('upgrade retains setup choices and preserves customized files', async (t) => {
+  const root = fixture(t);
+  const initial = await run(root, 'setup', {
+    profile: 'standard',
+    testing: 'remote',
+    machines: '2',
+    slots: '2',
+    pool: 'shared',
+    source: 'new',
+    builds: 'web',
+    buildPool: 'dedicated',
+    topology: 'yes',
+    github: 'no',
+    autoStop: 'no',
+    trigger: 'manual',
+    testMode: 'light',
+    confirm: 'yes',
+  });
+  assert.equal(initial.ok, true, JSON.stringify(initial));
+  const onboarding = read(root, '.vibe-coding/delivery/onboarding.json');
+  const poolPath = '.vibe-coding/delivery/pool.json';
+  const edited = json(root, poolPath);
+  edited.hosts[0].slots = 7;
+  writeFileSync(join(root, poolPath), JSON.stringify(edited, null, 2) + '\n');
+  const customized = read(root, poolPath);
+  const preview = await run(root, 'upgrade', { check: true });
+  assert.equal(preview.ok, true, JSON.stringify(preview));
+  assert.equal(read(root, poolPath), customized);
+  const updated = await run(root, 'upgrade', {});
+  assert.equal(updated.ok, true, JSON.stringify(updated));
+  assert.equal(read(root, '.vibe-coding/delivery/onboarding.json'), onboarding);
+  assert.equal(read(root, poolPath), customized);
+});
+
+test('setup refuses an existing conflicting project configuration', async (t) => {
+  const root = fixture(t);
+  mkdirSync(join(root, '.vibe-coding/delivery'), { recursive: true });
+  const path = '.vibe-coding/delivery/quality.json';
+  writeFileSync(join(root, path), 'owner configuration\n');
+  await rejected(root, { profile: 'rapid', testing: 'local' });
+  assert.equal(read(root, path), 'owner configuration\n');
+  assert.equal(existsSync(join(root, '.vibe-coding/delivery/onboarding.json')), false);
+});

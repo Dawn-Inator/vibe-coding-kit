@@ -1,32 +1,18 @@
-# Delivery components
+# 可选交付组件
 
-These optional components use Node.js 20 or newer. Start with the [local quickstart](quickstart.md), or use the guides below to configure individual components. Installation enables command routing and copies selected templates; it does not provision machines or authorize external actions.
+初次接入先读[中文引导](onboarding.md)：它帮助开发者和 AI 根据分支、测试位置与机器做选择。Node.js 20+；组件默认关闭。已有项目保留自己的工作流和发布策略。
 
-| Component | Dependencies and compatibility | Guide |
+| 组件 | 作用与前置条件 | 指南 |
 | --- | --- | --- |
-| Policy | Opt-in branch and event routing, static and dynamic checks, module and release evidence. Requires quality for development; architecture is optional there and required for formal releases. | [Policy](policy.md) |
-| Architecture | Optional read-only suite ownership, input and command checks. Requires quality. Required for formal releases when policy is enabled. | [Architecture](architecture.md) |
-| Quality | Local Node execution; uses the pool adapter, with a local fallback when pool configuration is absent. Project tasks must report counts. | [Quality](quality.md) |
-| Reporters | Adapters for pytest, Vitest and Playwright counts; install the corresponding project test framework separately. | [Reporters](reporters.md) |
-| Pool | Optional placement configuration for quality; shared, dedicated and mixed layouts change host assignment, not module definitions. | [Pool](pool.md) |
-| Coordinator | Quality and pool configuration, trusted clean checkouts at the same full revision, and an explicitly selected dedicated PostgreSQL control database. | [Coordinator](coordinator.md) |
-| Build | Independent recipes and private artifact storage; real platforms need their own tools and validation. | [Build](build.md) |
-| Release | Matching quality receipts and integration inputs; configured environment policies may additionally require a build artifact. | [Release](release.md) |
-| Topology | Independent offline declarations; no provider or live network connection is required. | [Topology](topology.md) |
-| GitHub templates | Explicit opt-in, trusted repositories and self-hosted runners; use quality or build configuration from the selected revision. | [GitHub](github.md) |
+| Quality | 项目定义模块、必测任务和结果；本机执行或通过机池放置 | [质量](quality.md) |
+| Pool | 按能力配置共享、独占或混合机器 | [机池](pool.md) |
+| Coordinator | 使用独立 PostgreSQL 控制库协调可信机器；需要 quality、pool 和固定提交的干净检出 | [协调器](coordinator.md) |
+| Policy | 可选分支与事件路由；需要 quality。正式发布还需架构与发布证据 | [策略](policy.md) |
+| Architecture | 可选的只读测试归属检查；需要 quality | [架构](architecture.md) |
+| Build | 构建配方、产物摘要和存储适配，真实工具链由项目负责 | [构建](build.md) |
+| Release | 读取匹配的回执、集成证据和项目要求的制品 | [发布](release.md) |
+| Topology | 离线网络声明和检查 | [网络](topology.md) |
+| GitHub 模板 | 显式选择后提供示例工作流；项目负责审核和接线 | [GitHub](github.md) |
+| Reporters | 对项目已安装的测试框架适配结果数量 | [报告器](reporters.md) |
 
-See [installation](install.md) for conflicts, selection, and recovery. Noninteractive setup and update examples, using the Kit checkout path and project root appropriate for your system:
-
-```sh
-node /path/to/kit/cli.mjs delivery init --components quality,pool,release --pool shared --example yes --project-root /path/to/project
-node /path/to/kit/cli.mjs delivery doctor --project-root /path/to/project
-node /path/to/kit/cli.mjs delivery upgrade --check --project-root /path/to/project
-node /path/to/kit/cli.mjs delivery upgrade --pool mixed --project-root /path/to/project
-node /path/to/kit/cli.mjs delivery disable --components release --project-root /path/to/project
-```
-
-Review upgrade conflicts before applying. Disable retains configuration and evidence; consult the installation guide for workflow removal and re-enablement. An interrupted installer can leave a lock: first establish that no installer is active, then follow the recovery instructions. For a failed quality run, retain the run ID and retry the affected module; previous receipts remain separate. Coordinator recovery requires lease and host fencing, as described in its guide. After an interrupted external build or deployment, inspect the destination before retrying. Rollback is an explicit release action using a prior verified deployment record and configured rollback and readback adapters; it is not automatic.
-
-Local receipts, artifact hashes, and topology plans are evidence from trusted operators and inputs; local files are not signatures or protection against a privileged user. The example does not establish real infrastructure, network reachability, signing, store submission, or production readiness. Review actual machine isolation, credentials, provider state, and readback separately. Build execution, signing, upload, deployment, rollback, and cloud changes have distinct authorization requirements; a successful local check does not approve them. The provided topology output is an offline declaration and access matrix, not a firewall or provider readback.
-
-Development defaults to dynamic checks for affected modules; file-level sharding is opt-in. See [test parallelism](../../guidance/test-parallelism.md) for isolation and concurrency guidance.
+[安装与恢复](install.md)介绍预览、升级、冲突和停用；[本地演练](quickstart.md)使用合成示例。选择事件、构建或机器只是配置，不自动购买机器、完成签名、部署或接通项目触发器。检查与发布权限仍由项目决定。

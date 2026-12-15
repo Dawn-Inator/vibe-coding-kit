@@ -165,3 +165,107 @@ test('root worktree command checks and prepares the configured kit before dispat
   assert.equal(result.status, 0, result.stderr || result.stdout);
   assert.match(result.stdout, /primary|worktree|branch/iu);
 });
+
+function enableFixtureOnboarding(fixture) {
+  const sourceDelivery = join(fixture.source, 'src/delivery');
+  mkdirSync(sourceDelivery, { recursive: true });
+  writeFileSync(join(fixture.source, 'cli.mjs'), `console.log('--identity-name --onboarding delivery setup');\n`);
+  writeFileSync(join(sourceDelivery, 'index.mjs'), `import { writeFileSync } from 'node:fs'; import { join } from 'node:path';
+    export async function run(root, action, options) {
+      if (action !== 'setup') throw Error('wrong action');
+      if (!options.check) writeFileSync(join(root, 'fixture-onboarding.json'), JSON.stringify(options));
+      return { ok: true, action, options };
+    }\n`);
+  commit(fixture.source, 'seed compatible onboarding fixture');
+  const ref = git(fixture.source, ['rev-parse', 'HEAD']).stdout.trim();
+  // Fetch the source branch so both the prior pin and its new descendant remain reachable.
+  git(fixture.project, ['-C', '.vibe-coding/kit', 'fetch', 'origin', 'main:refs/remotes/origin/main']);
+  git(fixture.project, ['-C', '.vibe-coding/kit', 'checkout', '--detach', ref]);
+  git(fixture.project, ['add', '--', '.vibe-coding/kit']);
+}
+
+test('init uses the pinned onboarding implementation, previews safely, and skips on repeat by default', () => {
+  const fixture = freshRegisteredProject();
+  enableFixtureOnboarding(fixture);
+  const args = ['init', '--project-root', fixture.project, '--url', pathToFileURL(fixture.source).href, '--identity-name', 'Fixture User', '--identity-email', 'fixture@example.invalid'];
+  const preview = cli([...args, '--onboarding', 'rapid', '--check']);
+  assert.equal(preview.status, 1);
+  assert.match(preview.stdout, /Would request delivery setup profile rapid/);
+  assert.equal(existsSync(join(fixture.project, 'fixture-onboarding.json')), false);
+  const initialized = cli([...args, '--onboarding', 'rapid']);
+  assert.equal(initialized.status, 0, initialized.stderr || initialized.stdout);
+  assert.deepEqual(JSON.parse(readFileSync(join(fixture.project, 'fixture-onboarding.json'), 'utf8')), { profile: 'rapid', testing: 'off' });
+  unlinkSync(join(fixture.project, 'fixture-onboarding.json'));
+  const repeat = cli(args);
+  assert.equal(repeat.status, 0, repeat.stderr || repeat.stdout);
+  assert.equal(existsSync(join(fixture.project, 'fixture-onboarding.json')), false);
+  assert.equal(cli([...args, '--onboarding', 'skip']).status, 0);
+  assert.equal(existsSync(join(fixture.project, 'fixture-onboarding.json')), false);
+});
+
+test('init rejects an incompatible pinned onboarding revision and invalid profile before writing', () => {
+  const fixture = freshRegisteredProject();
+  const args = ['init', '--project-root', fixture.project, '--url', pathToFileURL(fixture.source).href, '--identity-name', 'Fixture User', '--identity-email', 'fixture@example.invalid'];
+  const old = cli([...args, '--onboarding', 'rapid']);
+  assert.notEqual(old.status, 0);
+  assert.match(old.stderr, /pinned Kit revision does not support delivery onboarding/);
+  assert.equal(existsSync(join(fixture.project, '.vibe-coding/project.config.json')), false);
+  const invalid = cli([...args, '--onboarding', 'other']);
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /--onboarding must be/);
+  assert.equal(existsSync(join(fixture.project, '.vibe-coding/project.config.json')), false);
+});
+
+test('delivery setup rejects unknown options before invoking the setup implementation', () => {
+  const fixture = makeProject();
+  const result = cli(['delivery', 'setup', '--project-root', fixture.project, '--profile', 'rapid', '--unexpected', 'value']);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Usage: cli\.mjs delivery setup/);
+});
+
+
+test('interactive onboarding offer accepts yes and safely skips a blank answer', { skip: process.platform === 'win32' }, () => {
+  // A real pseudo-terminal is needed because a pipe does not set isTTY.
+  const python = `import os, pty, select, subprocess, sys, time
+master, slave = pty.openpty()
+child = subprocess.Popen(sys.argv[2:], stdin=slave, stdout=slave, stderr=slave, close_fds=True)
+os.close(slave)
+output = b''
+sent = False
+deadline = time.monotonic() + 30
+while time.monotonic() < deadline:
+    ready, _, _ = select.select([master], [], [], 0.1)
+    if ready:
+        try: data = os.read(master, 65536)
+        except OSError: break
+        if not data: break
+        output += data
+        if not sent and '开始可选配置吗？'.encode() in output:
+            os.write(master, sys.argv[1].encode() + b'\\n')
+            sent = True
+    if child.poll() is not None and not ready: break
+if child.poll() is None:
+    try: child.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait()
+        sys.stdout.buffer.write(output)
+        sys.exit(124)
+os.close(master)
+sys.stdout.buffer.write(output)
+sys.exit(child.wait())`;
+  for (const { answer, profile } of [{ answer: '' }, { answer: 'y' }, { answer: '', profile: 'rapid' }]) {
+    const fixture = freshRegisteredProject();
+    enableFixtureOnboarding(fixture);
+    const args = ['init', '--project-root', fixture.project, '--url', pathToFileURL(fixture.source).href, '--identity-name', 'Fixture User', '--identity-email', 'fixture@example.invalid'];
+    if (profile) args.push('--onboarding', profile);
+    const result = spawnSync('python3', ['-c', python, answer, process.execPath, cliFilePath, ...args], { encoding: 'utf8', timeout: 40000 });
+    assert.equal(result.status, 0, result.error?.message || result.stdout || result.stderr);
+    assert.equal((result.stdout.match(/开始可选配置吗？/g) || []).length, profile ? 0 : 1);
+    const marker = join(fixture.project, 'fixture-onboarding.json');
+    assert.equal(existsSync(marker), answer === 'y' || !!profile);
+    if (profile) assert.deepEqual(JSON.parse(readFileSync(marker, 'utf8')), { profile });
+    else if (answer === 'y') assert.deepEqual(JSON.parse(readFileSync(marker, 'utf8')), {});
+    else assert.match(result.stdout, /已跳过可选配置/);
+  }
+});

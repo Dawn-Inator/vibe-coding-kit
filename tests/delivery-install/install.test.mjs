@@ -216,3 +216,77 @@ test('policy requires quality but architecture stays optional and independently 
   assert.ok(result.components.includes('policy'));
   await assert.rejects(run(root, 'disable', { components: 'quality' }), /Disable policy/);
 });
+
+test('setup keeps a web-only build plan free of unrelated platform templates', async (t) => {
+  const root = fixture(t);
+  const result = await run(root, 'setup', { profile: 'rapid', testing: 'off', builds: 'web', confirm: 'yes' });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const buildRoot = join(root, '.vibe-coding/delivery/build');
+  assert.deepEqual(readdirSync(buildRoot).sort(), ['assignments.json', 'recipes.json']);
+  assert.equal(existsSync(join(buildRoot, 'platform/android-sign.mjs')), false);
+  assert.equal(existsSync(join(buildRoot, 'platform/testflight.mjs')), false);
+});
+
+test('setup refuses to adopt legacy installations and init cannot replace an onboarded plan', async (t) => {
+  const legacy = fixture(t);
+  await run(legacy, 'init', { components: 'quality' });
+  const original = read(legacy, '.vibe-coding/delivery/quality.json');
+  await assert.rejects(run(legacy, 'setup', { profile: 'rapid', confirm: 'yes' }), /predates setup/);
+  assert.equal(read(legacy, '.vibe-coding/delivery/quality.json'), original);
+  const root = fixture(t);
+  await run(root, 'setup', { profile: 'rapid', confirm: 'yes' });
+  await assert.rejects(run(root, 'init', { components: 'quality' }), /uses delivery setup/);
+});
+
+test('setup can be reconfigured after disable without silently restoring GitHub workflows', async (t) => {
+  const root = fixture(t);
+  await run(root, 'setup', { profile: 'rapid', testing: 'local', github: 'yes', confirm: 'yes' });
+  const disabled = await run(root, 'disable', {});
+  assert.equal(disabled.ok, true);
+  assert.equal(state(root).github, false);
+  await assert.rejects(run(root, 'setup', {}), /explicitly reconfigure/);
+  const reconfigured = await run(root, 'setup', { testing: 'off', github: 'no', confirm: 'yes' });
+  assert.equal(reconfigured.ok, true, JSON.stringify(reconfigured));
+  assert.deepEqual(state(root).components, []);
+  assert.equal(state(root).onboarding.testing, 'off');
+  assert.equal(state(root).onboarding.github, false);
+  assert.equal(state(root).onboardingNeedsReconfigure, undefined);
+  assert.equal(existsSync(join(root, '.github/workflows/kit-module.yml')), false);
+});
+
+test('setup rejects module changes while quality or architecture remains active', async (t) => {
+  const root = fixture(t);
+  await run(root, 'setup', {
+    profile: 'standard',
+    testing: 'local',
+    modules: 'orders',
+    topology: 'no',
+    confirm: 'yes',
+  });
+  const before = read(root, 'engineering/testing/registry/suites.json');
+  await assert.rejects(
+    run(root, 'setup', { modules: 'stock', confirm: 'yes' }),
+    /Changing modules requires disabling/,
+  );
+  assert.equal(read(root, 'engineering/testing/registry/suites.json'), before);
+});
+
+test('push and PR setup install adapter only; off setup records branch map with minimal files', async (t) => {
+  const root = fixture(t);
+  const result = await run(root, 'setup', {
+    profile: 'dual',
+    testing: 'local',
+    trigger: 'push',
+    topology: 'no',
+    confirm: 'yes',
+  });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.ok(existsSync(join(root, '.vibe-coding/delivery/triggers/github.mjs')));
+  assert.equal(existsSync(join(root, '.github/workflows')), false);
+  assert.match(read(root, '.vibe-coding/delivery/ONBOARDING.md'), /triggers\/github\.mjs/);
+  const off = fixture(t);
+  await run(off, 'setup', { profile: 'rapid', testing: 'off', confirm: 'yes' });
+  assert.equal(existsSync(join(off, '.vibe-coding/delivery/machine-plan.json')), false);
+  assert.ok(existsSync(join(off, '.vibe-coding/delivery/branch-policy.json')));
+  assert.match(read(off, '.vibe-coding/delivery/ONBOARDING.md'), /测试已关闭/);
+});

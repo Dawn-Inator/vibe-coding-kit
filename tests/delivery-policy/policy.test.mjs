@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   writeFileSync,
   rmSync,
   appendFileSync,
@@ -16,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run } from '../../src/delivery/index.mjs';
 import { requireAdmission } from '../../src/policy/index.mjs';
+import { selectPolicy } from '../../src/policy/selection.mjs';
 import { sanitizedGitEnv } from '../../src/git-environment.mjs';
 
 const components = 'quality,architecture,policy,release';
@@ -598,4 +600,101 @@ test('a later successful affected push remains feedback after an earlier module 
     ['stock'],
   );
   assert.equal(stock.quality.receipts[0].status, 'passed');
+});
+
+test('rapid selection accepts only its manual standard profile', async () => {
+  const chosen = await selectPolicy({ branchMode: 'rapid', testMode: 'standard', trigger: 'manual' });
+  assert.equal(chosen.files['branch-policy.json'].profile, 'rapid');
+  assert.deepEqual(
+    chosen.files['branch-policy.json'].branches.map((row) => row.pattern),
+    ['dev', 'main'],
+  );
+  await assert.rejects(
+    selectPolicy({ branchMode: 'rapid', testMode: 'light', trigger: 'manual' }),
+    /Rapid requires/,
+  );
+  await assert.rejects(
+    selectPolicy({ branchMode: 'rapid', testMode: 'standard', trigger: 'push' }),
+    /Rapid requires/,
+  );
+});
+
+test('interactive rapid selection does not ask incompatible follow-up questions', async () => {
+  const stdinTTY = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
+  const stdoutTTY = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY');
+  try {
+    Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
+    Object.defineProperty(process.stdout, 'isTTY', { value: true, configurable: true });
+    const chosen = await selectPolicy({ branchMode: 'rapid' });
+    assert.deepEqual(chosen.selection, { branchMode: 'rapid', testMode: 'standard', trigger: 'manual' });
+  } finally {
+    if (stdinTTY) Object.defineProperty(process.stdin, 'isTTY', stdinTTY);
+    else delete process.stdin.isTTY;
+    if (stdoutTTY) Object.defineProperty(process.stdout, 'isTTY', stdoutTTY);
+    else delete process.stdout.isTTY;
+  }
+});
+
+test('rapid routes are manual feedback only even when every module passes', async (t) => {
+  const root = await fixture(t, {
+    components: 'quality,policy',
+    branchMode: 'rapid',
+    testMode: 'standard',
+    trigger: 'manual',
+  });
+  const checked = await policy(root, 'check');
+  assert.equal(checked.ok, true, JSON.stringify(checked));
+  assert.equal(checked.profile, 'rapid');
+  const devPlan = await plan(root, 'dev');
+  const mainPlan = await plan(root, 'main');
+  assert.equal(devPlan.plan.environment, 'dev');
+  assert.equal(mainPlan.plan.environment, 'prod');
+  for (const preview of [devPlan, mainPlan]) {
+    assert.equal(preview.plan.feedbackOnly, true);
+    assert.equal(preview.plan.release, false);
+    assert.equal(preview.plan.architecture, false);
+    assert.deepEqual(preview.plan.static, []);
+  }
+  assert.equal((await plan(root, 'develop')).ok, false);
+  assert.equal((await plan(root, 'main', { event: 'push' })).ok, false);
+  assert.equal((await plan(root, 'main', { environment: 'dev' })).ok, false);
+  repo(root, 'main');
+  const result = await invoke(root);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.feedbackOnly, true);
+  assert.equal(result.admitted, false);
+  assert.equal(result.admissionPath, undefined);
+  assert.deepEqual(result.unverifiedModules, []);
+  assert.equal(result.checkedModules.length, 3);
+  await assert.rejects(
+    requireAdmission(root, ['quality', 'policy'], { environment: 'prod' }),
+    /does not admit releases/,
+  );
+});
+
+test('rapid refuses trigger, route, and gate edits instead of weakening formal profiles', async (t) => {
+  const root = await fixture(t, { components: 'quality,policy', branchMode: 'rapid' });
+  edit(root, 'test-policy', (p) => p.events.push('push'));
+  assert.equal((await policy(root, 'check')).ok, false);
+  edit(root, 'test-policy', (p) => (p.events = ['manual']));
+  edit(root, 'branch-policy', (p) => (p.branches[1].environment = 'dev'));
+  assert.equal((await policy(root, 'check')).ok, false);
+  edit(root, 'branch-policy', (p) => (p.branches[1].environment = 'prod'));
+  edit(root, 'gates', (p) => (p.gates['rapid-prod'].release = true));
+  assert.equal((await policy(root, 'check')).ok, false);
+  edit(root, 'gates', (p) => (p.gates['rapid-prod'].release = false));
+  edit(root, 'branch-policy', (p) => delete p.profile);
+  assert.equal((await policy(root, 'check')).ok, false);
+  const invalidRoot = mkdtempSync(join(tmpdir(), 'kit-rapid-invalid-'));
+  t.after(() => rmSync(invalidRoot, { recursive: true, force: true }));
+  await assert.rejects(
+    run(invalidRoot, 'init', {
+      components: 'quality,policy',
+      branchMode: 'rapid',
+      testMode: 'standard',
+      trigger: 'push',
+    }),
+    /Rapid requires test-mode standard and trigger manual/,
+  );
+  assert.deepEqual(readdirSync(invalidRoot), []);
 });

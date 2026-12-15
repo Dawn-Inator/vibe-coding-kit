@@ -159,3 +159,95 @@ test('fleet drift reports missing relay path and altered identity references', a
   assert.ok(result.changes.some((entry) => entry.id === 'relay-repo' && entry.change === 'missing'));
   assert.ok(result.changes.some((entry) => entry.id === 'release-signing-request' && entry.change === 'changed'));
 });
+
+test('onboarding generates only chosen environment profiles and valid tailored views', async () => {
+  const { networkFiles } = await import('../../src/onboarding/network.mjs');
+  const config = {
+    topology: true,
+    testing: 'remote',
+    machines: 2,
+    slots: 2,
+    pool: 'shared',
+    source: 'existing',
+    github: false,
+    autoStop: false,
+    builds: ['android'],
+    buildPool: 'shared',
+  };
+  const machines = {
+    pool: 'shared',
+    hosts: [
+      { id: 'test-one', environment: 'remote', physicalHost: 'host-one', slots: 2, modules: ['orders'] },
+      { id: 'test-two', environment: 'remote', physicalHost: 'host-two', slots: 2, modules: ['stock'] },
+    ],
+    buildHosts: [
+      { id: 'android-job', physicalHost: 'host-one', platforms: ['android'], shared: true, os: 'linux' },
+    ],
+  };
+  for (const [profile, expected] of [
+    ['rapid', ['dev', 'prod']],
+    ['dual', ['dev', 'prod']],
+    ['single', ['prod']],
+    ['standard', ['dev', 'stg', 'prod']],
+    ['custom', ['dev', 'stg', 'prod']],
+  ]) {
+    const views = networkFiles({ ...config, profile }, machines);
+    for (const name of ['network/topology.json', 'network/fleet.json', 'network/aliyun.json']) {
+      const model = views[name];
+      assert.deepEqual(validate(model), [], name);
+      assert.equal(model.project, 'project');
+      assert.deepEqual(
+        [
+          ...new Set(model.nodes.map((n) => n.environment).filter((e) => ['dev', 'stg', 'prod'].includes(e))),
+        ].sort(),
+        expected.toSorted(),
+      );
+      assert.equal(model.nodes.filter((n) => n.role === 'runner').length, 2);
+      const builders = model.nodes.filter((n) => n.role === 'builder');
+      assert.equal(builders.length, 1);
+      assert.equal(builders[0].physicalHost, 'host-one');
+      assert.equal(builders[0].shared, true);
+      assert.ok(!model.nodes.some((n) => n.id === 'github-relay'));
+    }
+  }
+});
+
+test('onboarding handles no testing, local sharing, relay selection and omitted topology', async () => {
+  const { networkFiles } = await import('../../src/onboarding/network.mjs');
+  const config = {
+    profile: 'single',
+    topology: true,
+    testing: 'off',
+    machines: 0,
+    slots: 1,
+    pool: 'shared',
+    source: 'new',
+    github: true,
+    autoStop: false,
+    builds: [],
+    buildPool: 'shared',
+  };
+  const machines = { pool: 'shared', hosts: [], buildHosts: [] };
+  const model = networkFiles(config, machines)['network/topology.json'];
+  assert.deepEqual(validate(model), []);
+  assert.equal(model.nodes.filter((n) => ['runner', 'builder'].includes(n.role)).length, 0);
+  assert.ok(model.nodes.some((n) => n.id === 'github-relay'));
+  assert.ok(!model.nodes.some((n) => n.id === 'fixture-db'));
+  assert.deepEqual(networkFiles({ ...config, topology: false }, machines), {});
+  const local = networkFiles(
+    { ...config, testing: 'local' },
+    {
+      pool: 'shared',
+      hosts: [{ id: 'local-runner', physicalHost: 'local-machine', environment: 'local', slots: 2 }],
+      buildHosts: [
+        { id: 'local-builder', physicalHost: 'local-machine', platforms: ['image'], shared: true, os: 'linux' },
+      ],
+    },
+  )['network/topology.json'];
+  assert.deepEqual(validate(local), []);
+  assert.equal(local.nodes.find((n) => n.role === 'builder').environment, 'local');
+  assert.equal(
+    local.nodes.find((n) => n.role === 'builder').physicalHost,
+    local.nodes.find((n) => n.role === 'runner').physicalHost,
+  );
+});

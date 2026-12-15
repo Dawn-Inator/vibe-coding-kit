@@ -7,10 +7,20 @@ Vibe Coding Kit is a versioned set of reusable AI-assisted engineering tools, pr
 在一个已提交且工作区干净的 Git 项目根目录，用 Node.js 20+、Git 和 npm 执行下面命令。请将身份参数替换为项目真实的提交名称和邮箱：
 
 ```sh
-npx --yes --package=github:Dawn-Inator/vibe-coding-kit vibe-coding-kit install --project-root . --identity-name 'Your Project AI' --identity-email 'ai@example.org'
+npx --yes --package=github:Dawn-Inator/vibe-coding-kit vibe-coding-kit install --project-root . --identity-name 'Your Name' --identity-email 'you@example.org'
 ```
 
-这里的 `ai@example.org` 是格式示意，不能原样使用。默认将公开 skill 复制到项目自有的 `.vibe-coding/skills/`，再同步到工具目录；项目可按需调整。新项目默认关闭可选类别；例如可附加 `--optional lark=on`。安装不会因可选组件配置登录账号、创建仓库或云资源。命令将 Kit 注册为 `.vibe-coding/kit` submodule，并生成项目自有配置、接入文件及根目录边界声明和检查入口；项目需按实际情况适配边界。安装不会替项目配置门禁、提交变更或安装业务依赖。完整安装、技能选择、适配和升级步骤见[中文安装与项目适配指南](INSTALL.md)。
+这里的 `you@example.org` 是格式示意，不能原样使用。默认将公开 skill 复制到项目自有的 `.vibe-coding/skills/`，再同步到工具目录；项目可按需调整。新项目默认关闭可选类别；例如可附加 `--optional lark=on`。安装不会因可选组件配置登录账号、创建仓库或云资源。命令将 Kit 注册为 `.vibe-coding/kit` submodule，并生成项目自有配置、接入文件及根目录边界声明和检查入口；项目需按实际情况适配边界。安装不会替项目配置门禁、提交变更或安装业务依赖。完整安装、技能选择、适配和升级步骤见[中文安装与项目适配指南](INSTALL.md)。
+
+### 可选交付配置
+
+首次接入时，AI 应先按[中文引导](tutorial/delivery/onboarding.md)询问分支和测试位置；即使没有交互终端，也先在对话中确认用户尚未决定的选项。小团队可选 `rapid`：`dev` / `main`，测试默认关闭，启用后只做手动的受影响模块反馈，不提供生产准入。首次安装或初始化可传 `--onboarding rapid`，暂不配置可传 `--onboarding skip`。已安装后可先预览：
+
+```sh
+node .vibe-coding/kit/cli.mjs delivery setup --project-root . --profile rapid --testing off --check
+```
+
+预览不运行测试、创建机器、签名或部署；需要自动触发时还须项目自行接线。完整选择与恢复见[交付组件安装说明](tutorial/delivery/install.md)。
 
 ## Repository and consumer path
 

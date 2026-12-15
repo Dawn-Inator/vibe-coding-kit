@@ -2,6 +2,8 @@
 
 Vibe Coding Kit 以 Git submodule 固定版本。`install` 把 submodule、项目配置和初始文件接入现有项目；以后用 `prepare` 准备父仓库已固定的版本，用 `check` 只读检查。它不会替项目决定门禁、发布或业务规则。
 
+**首次接入的 AI 助手：在运行实际安装之前，先查看[首次引导](tutorial/delivery/onboarding.md)，用少量问题了解尚未决定的分支方案和测试位置。** 非交互终端也要先通过对话获得选择；已经明确的选择无需重复询问。小团队可以推荐 `rapid` 和测试关闭，或让用户选择稍后配置。安装不会替项目创建机器、接通自动触发器、签名或部署。
+
 需要后端结构检查时，参考 [Python、TypeScript、Go 配置与接入说明](tutorial/06-codebase-architecture/backend-guardrails.md)，配置实际源码范围及语言工具链，再运行 `node .vibe-coding/kit/cli.mjs backend-check --project-root .`。项目自行将检查接入所选门禁。
 
 ## 前置条件
@@ -17,15 +19,15 @@ Kit 不需要发布到 npm registry，也没有额外运行时依赖。通过 Gi
 在项目根目录运行，并将身份替换为项目真实值：
 
 ```sh
-npx --yes --package=github:Dawn-Inator/vibe-coding-kit vibe-coding-kit install --project-root . --identity-name 'Your Project AI' --identity-email 'ai@example.org'
+npx --yes --package=github:Dawn-Inator/vibe-coding-kit vibe-coding-kit install --project-root . --identity-name 'Your Name' --identity-email 'you@example.org'
 ```
 
-`ai@example.org` 仅表示参数格式，必须换成真实、可用的项目提交邮箱。首次接入要求仓库干净；命令运行后会新增 submodule 和生成文件，检查输出并按项目流程提交这些变更。
+`you@example.org` 仅表示参数格式，必须换成真实、可用的项目提交邮箱。首次接入要求仓库干净；命令运行后会新增 submodule 和生成文件，检查输出并按项目流程提交这些变更。
 
 也可以从已有 Kit checkout 调用同一入口：
 
 ```sh
-node /path/to/vibe-coding-kit/cli.mjs install --project-root /path/to/project --identity-name 'Your Project AI' --identity-email 'ai@example.org'
+node /path/to/vibe-coding-kit/cli.mjs install --project-root /path/to/project --identity-name 'Your Name' --identity-email 'you@example.org'
 ```
 
 如需固定经审阅的 tag 或 commit，可加 `--ref <tag-or-commit>`。默认使用 Kit 的远端默认版本；要让多个消费者得到相同内容，应显式固定并审阅版本。
@@ -33,7 +35,7 @@ node /path/to/vibe-coding-kit/cli.mjs install --project-root /path/to/project --
 若需复现同一套安装入口与 Kit 运行时版本，可分别固定从 GitHub 取得 CLI 的 commit 和写入 submodule 的 commit：
 
 ```sh
-npx --yes --package='github:Dawn-Inator/vibe-coding-kit#<approved-cli-sha>' vibe-coding-kit install --project-root . --identity-name 'Your Project AI' --identity-email 'ai@example.org' --ref '<approved-kit-sha>'
+npx --yes --package='github:Dawn-Inator/vibe-coding-kit#<approved-cli-sha>' vibe-coding-kit install --project-root . --identity-name 'Your Name' --identity-email 'you@example.org' --ref '<approved-kit-sha>'
 ```
 
 把两个 SHA 都替换为已审阅的完整 commit，并使用项目真实身份。若两者来自同一 Kit 版本，可填写相同 SHA。
@@ -119,7 +121,7 @@ node .vibe-coding/kit/cli.mjs help
 可选组件由 [`optional/catalog.json`](optional/catalog.json) 统一登记。当前可选技能源码放在 `optional/skills/`；安装用途类别是 `aliyun`、`lark` 和 `app-store-compliance`，由 catalog 映射到对应组件。完整目录与映射见[可选组件指南](optional/README.md)。新项目默认关闭 skill 类别。交互式首次安装只询问当前可选的类别；非交互安装可重复传入类别覆盖，例如：
 
 ```sh
-npx --yes --package=github:Dawn-Inator/vibe-coding-kit vibe-coding-kit install --project-root . --identity-name 'Your Project AI' --identity-email 'ai@example.org' --optional lark=on --optional aliyun=off
+npx --yes --package=github:Dawn-Inator/vibe-coding-kit vibe-coding-kit install --project-root . --identity-name 'Your Name' --identity-email 'you@example.org' --optional lark=on --optional aliyun=off
 ```
 
 选择组件只接入已随 Kit 提供的技能或插件；它不会隐式登录账号、创建远端仓库、配置云账号或建立业务资源。未选择的类别不会安装或生成对应工具入口。
@@ -163,6 +165,18 @@ export function verifyProjectCandidate(context) {
 ```
 
 将示例脚本和参数改成项目已有的检查入口；避免 shell 字符串拼接，使用可执行文件与参数数组。也可逐步配置 `afterCreate`、`beforeCandidate`、`beforePush`、`afterLand`。hook 返回 `false`、`{ ok: false }`、`{ skip: true }` 或抛错会拒绝该阶段；推送前失败会阻止推送。`afterLand` 在推送成功后执行，若它失败，远端变更已经落地，hook 无法撤销。完整契约见 [adapter schema](schemas/adapter.schema.json)。
+
+## 首次选择交付方式
+
+首次安装或初始化时，可用 `--onboarding rapid|single|dual|standard|custom|skip` 选择交付引导；终端向导会协助选择。AI 在非交互环境也应先与用户讨论尚未决定的分支、测试和机器选择，再执行实际安装；用户已经明确的选择无需重复询问。小团队推荐先选 `rapid` 和默认关闭测试：它使用 `dev` / `main`，启用测试后也只是手动反馈，不签发生产准入。
+
+完成基础安装后，在项目根目录预览设置：
+
+```sh
+node .vibe-coding/kit/cli.mjs delivery setup --project-root . --profile rapid --testing off --check
+```
+
+审阅结果后按需要应用；创建机器、接入事件、签名和部署均由项目另行完成。分支、机器数量、机池、构建和测试强度的决策见[中文引导](tutorial/delivery/onboarding.md)，手动组件安装和冲突恢复见[安装说明](tutorial/delivery/install.md)。
 
 ## 既有项目、检查与日常准备
 
