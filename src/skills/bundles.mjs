@@ -10,17 +10,21 @@ export const BUNDLES = Object.freeze({
     'ui-locale-boundary',
     'client-routing-and-deeplink',
     'client-telemetry-contract',
+    'frontend-layering-boundaries',
   ],
   backend: [
     'api-contract-change',
     'backend-governance-ratchets',
+    'backend-layering',
     'business-boundary-cards',
+    'coding-discipline',
     'cross-service-event-contract',
     'data-architecture-card',
     'data-erasure-boundary',
     'domain-boundary',
     'migration-downpath',
     'provider-gateway',
+    'repository-layout',
   ],
   mobile: [
     'mobile-app-build',
@@ -31,7 +35,7 @@ export const BUNDLES = Object.freeze({
   ],
   testing: ['bugfix-regression-tests', 'test-database-isolation', 'test-gate-router'],
   cloud: ['object-storage-layout', 'static-frontend-delivery', 'incident-evidence-triage'],
-  scale: ['architecture-rot-audit', 'ultra-plan', 'task-progress'],
+  scale: ['architecture-rot-audit', 'ultra-plan', 'normal-plan', 'task-progress', 'manage-knowledge-artifacts'],
 });
 // Explicit dependencies for published cross-skill links; plain mentions are optional reading.
 export const REQUIRED_DEPENDENCIES = Object.freeze({
