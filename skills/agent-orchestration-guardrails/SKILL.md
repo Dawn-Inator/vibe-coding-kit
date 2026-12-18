@@ -14,24 +14,19 @@ description: "Use before delegating work or running heavy commands to choose par
 | Explorer | Haiku | Luna | Hydrogen |
 
 - **Orchestrator**: the developer selects it in the AI tool's UI; an agent can neither choose nor switch
-  it. Keep the developer-selected model and effort. Every other row is a worker the orchestrator dispatches.
-- **Executor**: the module delivery owner; implements, tests, fixes and resubmits one module.
-- **Reviewer**: sits at the orchestrator's tier because it checks an executor's finished candidate on the
-  orchestrator's behalf. Fresh, isolated context, never the implementer; it returns a verdict only.
-- **Explorer**: read-only search and inventory with `write_scope: none`.
-- **Very large projects** (more than about six active module owners): a **sub-planner** (sub-orchestrator)
-  plans and accepts one domain subtree, and a **coordinator** ("switchboard": the cross-module wiring and
-  contract owner) connects the subtrees at the executor tier. See [sub-planners](references/sub-planner.md).
-- Names are model families, not exact IDs: dispatch the newest model of that family the host offers; a
-  cell with two names allows either. Set the worker's model explicitly on every dispatch. The Claude Code
-  kit roles pin this table: `explorer`, `module-owner` (executor and coordinator), `reviewer`, `sub-planner`.
+  it. Keep the developer-selected model and effort. Every other row is a dispatched worker.
+- **Reviewer**: the orchestrator's tier, because it checks an executor's finished candidate on the
+  orchestrator's behalf; isolated context, never the implementer, verdict only.
+- **Very large projects** (over about six active module owners): a **sub-planner** (sub-orchestrator)
+  runs one domain subtree; a **coordinator** ("switchboard": cross-module wiring and contracts) connects
+  them. See [sub-planners](references/sub-planner.md).
+- Names are model families: use the newest the host offers; two names allow either. Claude Code roles pin
+  them: `explorer`, `module-owner` (executor, coordinator), `reviewer`, `sub-planner`.
 
-Read before launching parallel work or letting workers run local commands. This entry holds go/no-go rules
-and red lines; `references/*.md` holds the full text per topic.
-
-No startup routing card or switch wait is required. **A "maximum effort" or "ultra" setting is an effort
-selection only; it never grants delegation authority on its own.** Before every dispatch decision read the
-role table above, Core Rule, Orchestration Mode Selection and Worker Model Selection below.
+Read before launching parallel work or letting workers run local commands; `references/*.md` holds the
+full text per topic. No startup routing card or switch wait is required. **A "maximum effort" or "ultra"
+setting is an effort selection only; it never grants delegation authority on its own.** Before every
+dispatch decision read the sections below.
 
 ## Core Rule
 
@@ -45,8 +40,6 @@ When authorized, identify independent work at intake and after each unblock. Dis
 concurrently when it saves time. Serialize only the dependency, shared write scope or constrained resource.
 Keep a single owner for tightly coupled work. If ready independent work waits, identify the blocking
 dependency or capacity limit and revisit it when capacity changes. Task size alone does not grant delegation authority.
-
-Give every in-flight writer exclusive ownership of its write scope.
 
 For authorized parallel implementation, assign **module delivery owners**, not just exploration, editing,
 or test-running steps. Each owner carries a bounded, independently acceptable function through requirements,
@@ -76,7 +69,15 @@ of silently self-implementing. This mode does not depend on heartbeat tooling be
   cleanup, another worktree's dependency symlinks, or whole-env/secret dumps. See
   [verification lanes](references/worker-selfcheck.md); never bypass an existing project guard.
 - Workers never write into the human primary checkout; facts come from origin refs or their managed worktree.
-- Default to one worker layer. A top orchestrator may explicitly authorize one nested worker layer for a bounded submodule when the runtime supports it and parallelism benefits the task. No deeper nesting or independent windows; see task-packet.
+- Context isolation does not isolate files. Give each writer exclusive ownership of its write scope: an
+  absolute managed worktree, or disjoint file write sets in one managed checkout where
+  only the orchestrator stages, commits and finishes; workers never race on the shared Git index or refs.
+- A worker returns exactly one final structured handoff privately by completing its task. Its packet names
+  no parent thread and asks it to message no other task or shared UI. Liveness signals only prove it is
+  alive; a missing final or a cross-task message is blocked, never a reason for a user-visible handoff.
+- Before taking over a stalled worker, check its process tree, own worktree commits and background work;
+  a completed lifecycle signal is not proof of death. See [ownership](references/ownership-and-recovery.md).
+- Default to one worker layer. A top orchestrator may explicitly authorize one nested worker layer for a bounded submodule when the runtime supports it and parallelism benefits the task. No deeper nesting or independent windows, and reviewers never delegate; see task-packet.
 - Reap all worker-started background processes. Attach process evidence for those runs and any handoff
   requiring `ps` proof.
 - Apply [configured quota policy](references/quota-and-cadence.md) only to verified readings. A stop
@@ -97,21 +98,11 @@ another.
 <!-- BEGIN: agent-only -->
 ### Codex
 
-- `collaboration.spawn_agent` shares the current directory; it does not create an isolated worktree.
-  Give each worker an explicit absolute managed worktree path, or disjoint file write sets in one managed
-  checkout. In a shared managed checkout, only the orchestrator stages, commits and finishes; workers
-  never race on the shared Git index or refs. Conversation/context isolation does not isolate files.
-- Pass explicit `model`, `reasoning_effort`, and `fork_turns: "none"` when overriding model/effort with
-  this tool; a full-history fork inherits the parent and rejects overrides. Other adapters use their own
-  schema. Put no parent thread id or "send message to thread" instruction in a worker packet.
-- A worker returns **exactly one** final structured handoff privately by completing its task; it never
-  messages another task or shared UI. Liveness signals only prove the worker is alive; the worker's private
-  final is the accepted result channel. A missing final, intermediate cross-task update or visible task
-  message is blocked: never fall back to a user-visible handoff.
-- Before taking over a stalled worker, check its process tree, own worktree commits and background work;
-  a completed lifecycle signal alone is not proof of death. See
-  [ownership and recovery](references/ownership-and-recovery.md) for the decision and recovery path.
-- Disjoint areas, waves; limit recovery in `references/dispatch-decision.md`.
+- `collaboration.spawn_agent` shares the current directory; it does not create an isolated worktree, so
+  the file-isolation red line applies to every worker.
+- When overriding model or effort, pass `model`, `reasoning_effort` and `fork_turns: "none"` together; a
+  full-history fork inherits the parent and rejects overrides.
+- Thread-limit recovery: `references/dispatch-decision.md`.
 <!-- END: agent-only -->
 
 Loop: parallel module implementation → owner tests/fixes in authorized lanes → orchestrator independently
@@ -143,7 +134,6 @@ seats and acceptance split when they apply.
 
 Before the first broad wave, dispatch one representative low-risk task as a health check: confirm one
 private structured final, respected write scope and verification grants, usable evidence.
-Nested delegation requires explicit top-level authorization and is limited to two worker layers; reviewers never delegate.
 Above about six active module owners, use [sub-planners](references/sub-planner.md).
 
 ### Task Packet Reference
@@ -155,15 +145,13 @@ verified. Read [task-packet](references/task-packet.md) when preparing a dispatc
 
 ## Worker Model Selection
 
-Resolve roles with the role table at the top, [model selection](references/model-selection.md) and the
-current host catalog. Honor the project's permitted families and pins. Never invent unavailable model IDs.
+Resolve roles with the role table, [model selection](references/model-selection.md) and the host catalog.
+Honor the project's permitted families and pins; never invent unavailable model IDs.
 Use an explicit model, explicit effort and fresh context when authorized and supported.
 Independent pre-review must have a different implementation owner and isolated context.
 Keep read-only exploration separate from execution. Risk increases verification depth.
-
-Adapter notes:
-- Claude Code: the dispatch guard allows Opus or Fable only for the `sub-planner` and `reviewer` roles.
-- Codex: never mix an override with a full-history fork.
+On Claude Code the dispatch guard allows Opus or Fable only for `sub-planner` and `reviewer`;
+on Codex never mix an override with a full-history fork.
 
 ## Worker Prompt Requirements (checklist)
 
@@ -173,7 +161,6 @@ Adapter notes:
 - Temp files in the worker's own scratchpad subdirectory; checkpoint green units on its own branch.
   In a shared managed checkout, return the patch to the orchestrator for serial commits instead.
 - Name the offload directory; commands >~2 min run detached; verify landed hashes by ancestor check.
-- Exactly one private structured final; report blocked rather than message elsewhere.
 - Return delegated-module failures to their owner; explicitly transfer ownership if necessary. In ordinary
   undelegated tasks the main agent may fix directly; threshold B remains dispatch-only. Gate finish on results.
 

@@ -41,22 +41,26 @@ spawn its own unsupervised task window or open a tracking item on its own initia
 write-capable worker could fix it, report it — only a genuinely high-risk refactor needing real-time human
 supervision is worth an unsupervised window, and that call belongs to the orchestrator alone.
 
-### Codex
+### Every platform: files, results and waves
 
-- Use the platform's private-result agent dispatch primitive. On `collaboration.spawn_agent`, cwd is
-  shared: explicitly assign disjoint writable files or pre-created managed worktrees; spawning alone
-  does not isolate the filesystem. Do **not** put a parent thread/session identifier or a "send message to thread"
-  instruction in a worker's task packet.
-- A Codex-style worker returns **exactly one** final structured handoff privately to its orchestrator by
-  completing its assigned task. It must never send a message to any other task or a shared UI/thread.
-  Lifecycle signals (activity/liveness pings, wait-for-completion primitives) only establish that the
-  worker is alive; the worker's private final is the only accepted result channel. A missing final
-  delivery, any intermediate cross-task update, or any visible task message should be treated as blocked —
-  never fall back to a user-visible handoff to route around it.
+- Spawning a worker isolates its conversation, not its files: explicitly assign disjoint writable files
+  or pre-created managed worktrees. Do **not** put a parent thread/session identifier or a "send message
+  to thread" instruction in a worker's task packet.
+- A worker returns **exactly one** final structured handoff privately to its orchestrator by completing
+  its assigned task. It must never send a message to any other task or a shared UI/thread. Lifecycle
+  signals (activity/liveness pings, wait-for-completion primitives) only establish that the worker is
+  alive; the worker's private final is the only accepted result channel. A missing final delivery, any
+  intermediate cross-task update, or any visible task message should be treated as blocked — never fall
+  back to a user-visible handoff to route around it.
 - Give each agent a disjoint responsibility area; collect its private final handoff, then synthesize and
   centrally verify from the orchestrator. When work exceeds current concurrency, dispatch in waves and wait
   only for lifecycle completion before assigning the next wave — never treat a lifecycle/liveness signal
   itself as a result.
+
+### Codex
+
+- Use the platform's private-result agent dispatch primitive. On `collaboration.spawn_agent`, cwd is
+  shared, so the file assignment above is required: spawning alone does not isolate the filesystem.
 
 <!-- BEGIN: agent-only -->
 #### Optional example: recovering from a Codex harness concurrency limit
