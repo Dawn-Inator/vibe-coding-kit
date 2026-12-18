@@ -10,7 +10,8 @@ worktrees, host slots or final-acceptance authority. Honor explicit user staffin
   through resubmission. Do not move all module-internal composition into an integration service desk.
 - **Cross-module wiring**: implement agreed adapters, shared contracts, startup composition or candidate
   integration across owners. Assign exact independent boundaries and one owner for each shared file or
-  generated surface. Wiring is implementation work; choose its model by difficulty, not its role label.
+  generated surface. Wiring is implementation work: its owner is the coordinator in the role table, at
+  the executor tier.
 - **Acceptance capacity**: independent review and verification assistance, plus orchestrator decision time.
   An author cannot independently review its own change, and helpers do not acquire final acceptance authority.
 

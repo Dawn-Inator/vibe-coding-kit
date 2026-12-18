@@ -75,8 +75,9 @@ test('dispatch-only model choice remains in the existing orchestration authority
   assert.match(guardrails, /Every dispatch sets `model` explicitly/);
   assert.match(guardrails, /explicit model, explicit effort/);
   assert.match(guardrails, /never mix an override with a full-history fork/);
-  assert.match(guardrails, /Haiku read-only only; Sonnet for every write-capable task/);
-  assert.match(guardrails, /Luna is for read-only exploration; Terra is the default executor/);
+  assert.match(guardrails, /^\| Executor \| Sonnet \| Terra \|/m);
+  assert.match(guardrails, /^\| Explorer \| Haiku \| Luna \|/m);
+  assert.match(guardrails, /an agent can neither choose nor switch/);
   assert.match(guardrails, /must have a different implementation owner and isolated context/);
 });
 

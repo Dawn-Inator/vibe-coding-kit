@@ -5,7 +5,7 @@
 Whichever platform and model you use as the top-level orchestrator, keep goal interpretation, dependency
 ordering, conflict resolution, architecture forks, integration, and final semantic acceptance **in the
 orchestrator**. Delegate bounded execution to a write-tier worker by default (see the
-[tier map](model-selection.md#tier-map)); **escalate to the judgment tier** when the task must discover or reconcile
+[role table](../SKILL.md)); **escalate to the judgment tier** when the task must discover or reconcile
 an uncertain subsystem boundary or global consistency a narrowly-bounded worker cannot retain, **or when
 the task needs an architectural fix at the submodule level**. If your project documents a durable version
 of this contract and its escalation ladder elsewhere, apply that; this skill states the pattern to apply at
@@ -14,8 +14,8 @@ local implementation choices inside the approved boundary belong to that owner. 
 cross-module decisions, independent acceptance of each candidate and integration.
 
 After an implementation candidate is committed, and before final semantic acceptance of a non-trivial,
-integrated multi-agent candidate, dispatch an **independent pre-review worker** (the pre-review row of the
-[tier map](model-selection.md#tier-map)). Give it `write_scope: none`, bind it to the exact candidate commit, name
+integrated multi-agent candidate, dispatch an **independent pre-review worker** (the Reviewer row of the
+[role table](../SKILL.md)). Give it `write_scope: none`, bind it to the exact candidate commit, name
 its review oracle and negative checks, and keep it separate from every implementation owner. It must not
 edit, commit, merge, finish, push, deploy, invoke release/gate authority, or spawn another agent — it
 returns commit-bound findings and a fix/blocked recommendation in the [review verdict](review-verdict.md)

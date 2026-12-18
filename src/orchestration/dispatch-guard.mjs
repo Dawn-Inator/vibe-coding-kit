@@ -7,14 +7,15 @@
 // Rules (ids are stable; `config.dispatchGuard.disabledRules` switches one off):
 //   explicit-model -- the call carries no `model`, and its `subagent_type` names no role definition
 //                     (project or user `.claude/agents/<type>.md`) that pins a model other than `inherit`.
-//   opus-sub-planner-only -- the effective model (explicit `model`, else the role's pinned model) is an Opus
-//                     model and `subagent_type` is not `sub-planner`.
+//   opus-sub-planner-only -- the effective model (explicit `model`, else the role's pinned model) is an
+//                     orchestrator-tier model (Opus or Fable) and `subagent_type` is neither `sub-planner`
+//                     nor `reviewer`. The id predates the reviewer allowance and is kept for existing configs.
 //   fork-dispatch  -- `subagent_type: "fork"` always runs on the caller's model with its full context, so it
 //                     can neither set a worker model nor provide an isolated reviewer.
 //
 // Cloud sessions: `mcp__claude-code-remote__create_session` (or any tool ending in `__create_session`) is a
-// dispatch too. `explicit-model` requires a non-empty `model`; `opus-sub-planner-only` allows Opus only when
-// `tags` contains `sub-planner`.
+// dispatch too. `explicit-model` requires a non-empty `model`; `opus-sub-planner-only` allows Opus or Fable
+// only when `tags` contains `sub-planner` or `reviewer`.
 //
 // Fails open: an unreadable input, config or role file never blocks a dispatch on a guard bug. Codex
 // dispatches and agents started from workflow scripts do not pass through this hook.
@@ -37,14 +38,16 @@ const REASONS = {
   'fork-dispatch':
     'Dispatch blocked by the vibe-coding-kit dispatch guard (fork-dispatch): a `fork` always runs on the caller\'s model and carries its full context, so it cannot set a worker model or serve as an isolated reviewer. Dispatch a fresh agent with `model` set, or a kit role such as `reviewer`.',
   'opus-sub-planner-only':
-    'Dispatch blocked by the vibe-coding-kit dispatch guard (opus-sub-planner-only): only the `sub-planner` role may use Opus. Use `sonnet` for executors and reviewers (independent, isolated context) and `haiku` for read-only exploration; see agent-orchestration-guardrails, Worker Model Selection.',
+    'Dispatch blocked by the vibe-coding-kit dispatch guard (opus-sub-planner-only): only the `sub-planner` and `reviewer` roles may use Opus or Fable. Use `sonnet` for executors and coordinators and `haiku` for read-only exploration; see the role table in agent-orchestration-guardrails.',
   'cloud-explicit-model':
-    'Cloud session creation blocked by the vibe-coding-kit dispatch guard (explicit-model): creating a cloud/remote session must pass an explicit `model` (default `sonnet`) and must not inherit the coordinator\'s tier; see agent-orchestration-guardrails, Cloud / remote sessions.',
+    'Cloud session creation blocked by the vibe-coding-kit dispatch guard (explicit-model): creating a cloud/remote session must pass an explicit `model` (default `sonnet`) and must not inherit the caller\'s tier; see agent-orchestration-guardrails, Cloud / remote sessions.',
   'cloud-opus-sub-planner-only':
-    'Cloud session creation blocked by the vibe-coding-kit dispatch guard (opus-sub-planner-only): only a session acting as a sub-planner may use Opus, and it must carry the `sub-planner` tag in `tags`. Use `sonnet` for execution sessions; see agent-orchestration-guardrails, Cloud / remote sessions.',
+    'Cloud session creation blocked by the vibe-coding-kit dispatch guard (opus-sub-planner-only): only a session acting as a sub-planner or reviewer may use Opus or Fable, and it must carry the `sub-planner` or `reviewer` tag in `tags`. Use `sonnet` for execution sessions; see the role table in agent-orchestration-guardrails.',
 };
 
-const isOpus = (model) => typeof model === 'string' && model.toLowerCase().includes('opus');
+// Orchestrator-tier models and the dispatched roles allowed to use them (see the skill's role table).
+const ORCHESTRATOR_TIER_ROLES = Object.freeze(['sub-planner', 'reviewer']);
+const isOrchestratorTier = (model) => typeof model === 'string' && /opus|fable/i.test(model);
 
 /** The effective `config.dispatchGuard` settings, each key falling back to its default. Never throws. */
 export function readDispatchGuardSettings(config) {
@@ -107,7 +110,7 @@ export function decideDispatch({ toolName, toolInput }, options = {}) {
         return disabled.has('explicit-model') ? { allow: true } : { allow: false, rule: 'explicit-model', reason: reasonFor('explicit-model', options.hints, 'cloud-explicit-model') };
       }
       const tags = Array.isArray(input.tags) ? input.tags : [];
-      if (!disabled.has('opus-sub-planner-only') && isOpus(model) && !tags.includes('sub-planner')) {
+      if (!disabled.has('opus-sub-planner-only') && isOrchestratorTier(model) && !ORCHESTRATOR_TIER_ROLES.some((role) => tags.includes(role))) {
         return { allow: false, rule: 'opus-sub-planner-only', reason: reasonFor('opus-sub-planner-only', options.hints, 'cloud-opus-sub-planner-only') };
       }
       return { allow: true };
@@ -118,7 +121,7 @@ export function decideDispatch({ toolName, toolInput }, options = {}) {
     }
     const explicit = typeof input.model === 'string' && input.model.trim() ? input.model.trim() : null;
     const pinned = type ? pinnedRoleModel(type, options.agentDirs ?? []) : null;
-    if (!disabled.has('opus-sub-planner-only') && type !== 'sub-planner' && isOpus(explicit ?? pinned)) {
+    if (!disabled.has('opus-sub-planner-only') && !ORCHESTRATOR_TIER_ROLES.includes(type) && isOrchestratorTier(explicit ?? pinned)) {
       return { allow: false, rule: 'opus-sub-planner-only', reason: reasonFor('opus-sub-planner-only', options.hints) };
     }
     if (disabled.has('explicit-model')) return { allow: true };

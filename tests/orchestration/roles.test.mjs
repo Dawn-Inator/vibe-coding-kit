@@ -119,25 +119,29 @@ test('syncProjectSkills keeps role definitions current alongside skill mirrors',
   assert.equal(after.ok, true);
 });
 
+// Claude column of the role table at the top of the orchestration skill entry, keyed by role name.
 function tierMapModels() {
-  const text = readFileSync(join(KIT, 'skills', 'agent-orchestration-guardrails', 'references', 'model-selection.md'), 'utf8');
+  const text = readFileSync(join(KIT, 'skills', 'agent-orchestration-guardrails', 'SKILL.md'), 'utf8');
+  const roles = ['Orchestrator', 'Sub-planner', 'Executor', 'Coordinator', 'Reviewer', 'Explorer'];
   const rows = new Map();
   for (const line of text.split('\n')) {
     const cells = line.split('|').map((c) => c.trim());
-    if (cells.length < 5 || !['Read-only', 'Write', 'Review', 'Planning'].includes(cells[1])) continue;
-    rows.set(cells[1], cells[2].split(/[;\s]/)[0].toLowerCase());
+    const name = (cells[1] ?? '').replace(/\s*\(.*\)$/, '');
+    if (cells.length < 6 || !roles.includes(name)) continue;
+    rows.set(name, cells[2].split(/[\s/;]/)[0].toLowerCase());
   }
   return rows;
 }
 
-test('class guard: shipped roles pin the tier map models and least-privilege tools', () => {
+test('class guard: shipped roles pin the role table models and least-privilege tools', () => {
   const tiers = tierMapModels();
-  assert.deepEqual([...tiers.keys()].sort(), ['Planning', 'Read-only', 'Review', 'Write']);
+  assert.deepEqual([...tiers.keys()].sort(), ['Coordinator', 'Executor', 'Explorer', 'Orchestrator', 'Reviewer', 'Sub-planner']);
+  assert.equal(tiers.get('Coordinator'), tiers.get('Executor'), 'coordinators run at the executor tier');
   const expected = {
-    'explorer.md': { tier: 'Read-only', readOnly: true },
-    'module-owner.md': { tier: 'Write', readOnly: false },
-    'reviewer.md': { tier: 'Review', readOnly: true },
-    'sub-planner.md': { tier: 'Planning', readOnly: true },
+    'explorer.md': { tier: 'Explorer', readOnly: true },
+    'module-owner.md': { tier: 'Executor', readOnly: false },
+    'reviewer.md': { tier: 'Reviewer', readOnly: true },
+    'sub-planner.md': { tier: 'Sub-planner', readOnly: true },
   };
   assert.deepEqual(SHIPPED, Object.keys(expected).sort());
   for (const name of SHIPPED) {

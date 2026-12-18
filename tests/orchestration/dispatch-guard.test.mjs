@@ -73,9 +73,10 @@ test('decision table: explicit model, pinned roles, fork and other tools', () =>
   }
 });
 
-test('opus is allowed only for the sub-planner role', () => {
+test('opus and fable are allowed only for the sub-planner and reviewer roles', () => {
   const { dir } = agentsDir({
     'sub-planner.md': role('sub-planner', 'opus'),
+    'reviewer.md': role('reviewer', 'opus'),
     'opus-worker.md': role('opus-worker', 'opus'),
     'sonnet-worker.md': role('sonnet-worker', 'sonnet'),
   });
@@ -83,6 +84,11 @@ test('opus is allowed only for the sub-planner role', () => {
   const call = (toolInput) => ({ toolName: 'Agent', toolInput: { prompt: 'x', ...toolInput } });
   assert.equal(decideDispatch(call({ subagent_type: 'sub-planner', model: 'opus' }), options).allow, true);
   assert.equal(decideDispatch(call({ subagent_type: 'sub-planner' }), options).allow, true);
+  assert.equal(decideDispatch(call({ subagent_type: 'reviewer' }), options).allow, true);
+  assert.equal(decideDispatch(call({ subagent_type: 'reviewer', model: 'opus' }), options).allow, true);
+  assert.equal(decideDispatch(call({ subagent_type: 'reviewer', model: 'fable' }), options).allow, true);
+  assert.equal(decideDispatch(call({ subagent_type: 'general-purpose', model: 'fable' }), options).rule, 'opus-sub-planner-only');
+  assert.equal(decideDispatch(call({ model: 'claude-fable-5-2' }), options).rule, 'opus-sub-planner-only');
   const denied = decideDispatch(call({ subagent_type: 'general-purpose', model: 'opus' }), options);
   assert.equal(denied.allow, false);
   assert.equal(denied.rule, 'opus-sub-planner-only');
@@ -181,11 +187,13 @@ test('cloud create_session: sonnet is allowed', () => {
   assert.deepEqual(decideDispatch({ toolName: CS, toolInput: { model: 'sonnet' } }), { allow: true });
 });
 
-test('cloud create_session: opus needs the sub-planner tag', () => {
+test('cloud create_session: opus and fable need the sub-planner or reviewer tag', () => {
   const none = decideDispatch({ toolName: CS, toolInput: { model: 'opus' } });
   assert.equal(none.allow, false);
   assert.equal(none.rule, 'opus-sub-planner-only');
   assert.deepEqual(decideDispatch({ toolName: CS, toolInput: { model: 'opus', tags: ['sub-planner'] } }), { allow: true });
+  assert.deepEqual(decideDispatch({ toolName: CS, toolInput: { model: 'opus', tags: ['reviewer'] } }), { allow: true });
+  assert.equal(decideDispatch({ toolName: CS, toolInput: { model: 'fable' } }).rule, 'opus-sub-planner-only');
   const wrong = decideDispatch({ toolName: CS, toolInput: { model: 'claude-opus-5-5', tags: ['x'] } });
   assert.equal(wrong.allow, false);
   assert.equal(wrong.rule, 'opus-sub-planner-only');

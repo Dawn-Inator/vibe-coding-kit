@@ -17,10 +17,10 @@ conflict. Under the `local` mirror policy the generated files are git-ignored li
 | --- | --- | --- | --- |
 | `explorer` | Read-only | Read, Grep, Glob | Cannot edit, run shell commands or dispatch |
 | `module-owner` | Write | Read, Grep, Glob, Edit, Write, Bash | Cannot dispatch, so it cannot add an agent layer |
-| `reviewer` | Review | Read, Grep, Glob | Cannot edit, run shell commands or dispatch; read-only by construction |
-| `sub-planner` | Planning | Read, Grep, Glob | Plans and decides only; never writes code or dispatches |
+| `reviewer` | Orchestrator | Read, Grep, Glob | Cannot edit, run shell commands or dispatch; read-only by construction |
+| `sub-planner` | Orchestrator | Read, Grep, Glob | Plans and decides only; never writes code or dispatches |
 
-Each role pins its model from the [tier map](model-selection.md#tier-map), and its body carries the fixed
+Each role pins its model from the [role table](../SKILL.md), and its body carries the fixed
 worker rules from [worker prompt](worker-prompt.md). Dispatch with `subagent_type` set to the role and a
 packet that follows the [task packet](task-packet.md) contract; do not restate the role's fixed rules.
 

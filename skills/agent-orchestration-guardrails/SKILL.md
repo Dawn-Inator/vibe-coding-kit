@@ -4,13 +4,34 @@ description: "Use before delegating work or running heavy commands to choose par
 ---
 # Agent Orchestration Guardrails
 
+| Role | Claude | GPT | Gemini |
+| --- | --- | --- | --- |
+| Orchestrator | Opus / Fable | Astra / Sol | Carbon / Neon |
+| Sub-planner (very large projects) | Opus | Sol | Neon |
+| Executor | Sonnet | Terra | Hydrogen |
+| Coordinator (very large projects) | Sonnet | Terra | Hydrogen |
+| Reviewer | Opus | Astra / Sol | Carbon / Neon |
+| Explorer | Haiku | Luna | Hydrogen |
+
+- **Orchestrator**: the developer selects it in the AI tool's UI; an agent can neither choose nor switch
+  it. Keep the developer-selected model and effort. Every other row is a worker the orchestrator dispatches.
+- **Executor**: the module delivery owner; implements, tests, fixes and resubmits one module.
+- **Reviewer**: sits at the orchestrator's tier because it checks an executor's finished candidate on the
+  orchestrator's behalf. Fresh, isolated context, never the implementer; it returns a verdict only.
+- **Explorer**: read-only search and inventory with `write_scope: none`.
+- **Very large projects** (more than about six active module owners): a **sub-planner** (sub-orchestrator)
+  plans and accepts one domain subtree, and a **coordinator** ("switchboard": the cross-module wiring and
+  contract owner) connects the subtrees at the executor tier. See [sub-planners](references/sub-planner.md).
+- Names are model families, not exact IDs: dispatch the newest model of that family the host offers; a
+  cell with two names allows either. Set the worker's model explicitly on every dispatch. The Claude Code
+  kit roles pin this table: `explorer`, `module-owner` (executor and coordinator), `reviewer`, `sub-planner`.
+
 Read before launching parallel work or letting workers run local commands. This entry holds go/no-go rules
 and red lines; `references/*.md` holds the full text per topic.
 
-Keep the developer-selected model and effort. No startup routing card or switch wait is required.
-**A "maximum effort" or "ultra"
-setting is an effort selection only; it never grants delegation authority on its own.** Before every
-dispatch decision read Core Rule, Orchestration Mode Selection and Worker Model Selection below.
+No startup routing card or switch wait is required. **A "maximum effort" or "ultra" setting is an effort
+selection only; it never grants delegation authority on its own.** Before every dispatch decision read the
+role table above, Core Rule, Orchestration Mode Selection and Worker Model Selection below.
 
 ## Core Rule
 
@@ -106,7 +127,7 @@ Selection). Owners decide local implementation within approved contracts;
 return cross-module architectural or authority changes to the top orchestrator.
 
 After an implementation candidate is committed, and before final acceptance of a non-trivial integrated
-multi-agent candidate, dispatch an **independent pre-review worker** (model per Worker Model Selection).
+multi-agent candidate, dispatch an **independent pre-review worker** (the Reviewer row of the role table).
 Give it `write_scope: none`, bind it to the exact candidate commit, name its oracle and negative
 checks, and keep it separate from every implementation owner. It must not
 edit, commit, merge, finish, push, deploy, invoke release/gate authority, or spawn another agent — it
@@ -134,17 +155,15 @@ verified. Read [task-packet](references/task-packet.md) when preparing a dispatc
 
 ## Worker Model Selection
 
-Resolve roles using [model selection](references/model-selection.md) and the current host catalog.
-Honor the project's permitted families and pins. Never invent unavailable model IDs.
+Resolve roles with the role table at the top, [model selection](references/model-selection.md) and the
+current host catalog. Honor the project's permitted families and pins. Never invent unavailable model IDs.
 Use an explicit model, explicit effort and fresh context when authorized and supported.
 Independent pre-review must have a different implementation owner and isolated context.
 Keep read-only exploration separate from execution. Risk increases verification depth.
 
-Adapter defaults when configured:
-- Claude role templates use Haiku read-only only; Sonnet for every write-capable task and review.
-  Reserve Opus for sub-planning.
-- In the Luna/Terra profile, Luna is for read-only exploration; Terra is the default executor
-  and review tier. On Codex never mix an override with a full-history fork.
+Adapter notes:
+- Claude Code: the dispatch guard allows Opus or Fable only for the `sub-planner` and `reviewer` roles.
+- Codex: never mix an override with a full-history fork.
 
 ## Worker Prompt Requirements (checklist)
 
