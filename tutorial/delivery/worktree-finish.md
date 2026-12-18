@@ -39,11 +39,30 @@ automatically imported from disk. With this setting alone, afterLand still runs 
 ### Optional delivery queue
 
 Only enable `worktrees.queuedDelivery` together with outside verification, a trusted v2
-adapter and a scheduled worker. Use a single host and a shared per-repository Git state directory
+adapter and either a scheduled worker or `worktrees.awaitDelivery`. Use a single host and a shared per-repository Git state directory
 on local storage. Different clones, hosts and independent pushers do not share this queue.
 Do not use this mode for projects requiring every remote update to be discovered across hosts,
-or when the adapter cannot deliver a historical landed SHA safely. Use protected target branches.
-The queue records one tip per managed push. It does not coalesce revisions.
+or without a safe policy for main advancing during delivery. Use protected target branches.
+The queue records one tip per managed push. Each revision is delivered by default.
+
+With `worktrees.awaitDelivery: true`, finish confirms the push and durable job under the
+shared lock, then releases it. The original process keeps the per-worktree lease, waits
+for earlier deliveries and drains through its own job from the verified checkout. This
+allows another finish to land during delivery. The project must support earlier jobs
+with its current policy. Waiting for another worker is bounded by the configured lock
+budget. Each hook retains its own timeout. Compare the separate `delivery` phase with
+`lockHeldMs`. A failed worker leaves the checkout for inspection. An interrupted
+process needs recovery by the next finish or the explicit worker below.
+
+For projects where only the latest live tip may publish, additionally enable
+`worktrees.allowSuperseded: true`. The adapter may return `{ supersededBy: sha }`
+only after verifying that all previous effects are settled and a later tip is authoritative.
+Kit requires a later ready job for that target, live remote ancestry and a transactional
+recheck. The old job becomes `superseded`, excluded from completed jobs. Finish reports
+`landed_superseded` and cleans its checkout. This is source success only. Verify the
+successor's receipts before release. Uncertain effects require explicit reconciliation.
+Use the same upgraded Kit on all clients. Older readers see these jobs as uncertain.
+Drain and inspect the queue before disabling this mode or rolling back.
 
 The adapter exports schemaVersion 2 with named handlers for all four of these hooks in addition
 to its existing checks. Keep each handler in the project's trusted adapter module.

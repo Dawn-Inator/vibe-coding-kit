@@ -9,9 +9,9 @@ const runName = /^\d{13}-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\.json$/;
 const counters = ['lockHeldMs', 'attempts', 'executed', 'reused', 'invalidated'];
 const phases = new Set([
   'start', 'beforeCandidate', 'commit', 'prepare', 'verificationQueue', 'queue', 'fetch', 'rebase', 'verifyCandidate',
-  'beforePush', 'push', 'retry', 'confirm', 'afterLand', 'cleanup', 'plan', 'record', 'other',
+  'beforePush', 'push', 'retry', 'confirm', 'afterLand', 'delivery', 'cleanup', 'plan', 'record', 'other',
 ]);
-const outcomes = new Set(['failed', 'landed', 'landed_pending', 'landed_failed', 'no_push', 'unknown', 'other']);
+const outcomes = new Set(['failed', 'landed', 'landed_pending', 'landed_superseded', 'landed_failed', 'no_push', 'unknown', 'other']);
 const validNumber = value => Number.isFinite(value) && value >= 0;
 const fingerprint = value => createHash('sha256').update(value ?? '').digest('hex').slice(0, 16);
 

@@ -10,7 +10,7 @@
 
 import { createHash } from 'node:crypto';
 import { confirmDelivery, prepareDelivery, rejectDelivery } from '../delivery/queue.mjs';
-import { runDeliveryWorker } from './delivery-worker.mjs';
+import { awaitOwnDelivery, runDeliveryWorker } from './delivery-worker.mjs';
 import { createFinishMetrics, reportFinishMetrics } from './finish-metrics.mjs';
 import { mkdirSync, existsSync, readFileSync, appendFileSync, statSync } from 'node:fs';
 import { isMainModule } from '../lib/main-module.mjs';
@@ -994,6 +994,8 @@ async function commandFinish(flags, positional, config) {
   const guard = {};
   try {
     metrics.phase('prepare');
+    if (config.awaitDelivery === true && config.queuedDelivery !== true)
+      throw new Error('awaitDelivery requires queuedDelivery');
     if (config.queuedDelivery === true && config.verifyOutsideLock !== true)
       throw new Error('queuedDelivery requires verifyOutsideLock');
     if (config.verifyOutsideLock === true) {
@@ -1140,6 +1142,13 @@ async function finishAttempt(flags, config, repo, baseBranch, stateDir, metrics,
   guard.shared = lock;
   const acquiredAt = performance.now();
   let heartbeat;
+  const releaseLanding = () => {
+    if (guard.shared !== lock) return;
+    heartbeat?.stop();
+    timing.lockHeldMs += performance.now() - acquiredAt;
+    guard.shared = undefined;
+    lock.release();
+  };
   try {
     // The heartbeat is a detached child. On Windows an open process CWD pins
     // its directory against deletion, so start it from the surviving primary
@@ -1290,10 +1299,28 @@ async function finishAttempt(flags, config, repo, baseBranch, stateDir, metrics,
       );
     }
 
+    let delivered;
     if (delivery) {
       metrics.phase('record');
       confirmDelivery(delivery);
       console.log(`[worktree-guard] source landed; delivery tracked separately: ${delivery.id} (worktree delivery)`);
+      if (config.awaitDelivery === true) {
+        checkPrepared(repo, prepared, { full: true });
+        if (lock.holdExpired()) throw new FinishLockHoldTimeoutError(lock.maxHoldMs, 'recording delivery; source landed');
+        // Only the per-checkout lease survives. Never hold the shared push
+        // lock while waiting for an earlier worker or publishing artifacts.
+        releaseLanding();
+        metrics.phase('delivery');
+        try {
+          delivered = await awaitOwnDelivery(repo.topLevel, stateDir, delivery, {
+            allowSuperseded: config.allowSuperseded === true, timeoutMs: lock.maxHoldMs,
+          });
+          if (!['done', 'superseded'].includes(delivered)) throw new Error('missing terminal delivery state');
+          console.log(`[worktree-guard] delivery ${delivery.id}: ${delivered === 'done' ? 'confirmed' : 'superseded, not delivered'}`);
+        } catch (error) {
+          throw new Error(`source landed but delivery ${delivery.id} requires inspection; worktree retained: ${error.message}`, { cause: error });
+        }
+      }
     } else {
       try {
         metrics.phase('afterLand');
@@ -1315,9 +1342,10 @@ async function finishAttempt(flags, config, repo, baseBranch, stateDir, metrics,
 
     if (prepared) {
       checkPrepared(repo, prepared, { full: true });
-      if (lock.holdExpired()) throw new FinishLockHoldTimeoutError(lock.maxHoldMs, 'post-push checks; source landed');
+      if (!delivered && lock.holdExpired()) throw new FinishLockHoldTimeoutError(lock.maxHoldMs, 'post-push checks; source landed');
     }
-    setPhase('cleanup');
+    if (delivered) metrics.phase('cleanup');
+    else setPhase('cleanup');
 
     // These two writes happen with cwd = the PRIMARY worktree (the worker
     // worktree itself is being removed, so they can't run from inside it):
@@ -1335,21 +1363,18 @@ async function finishAttempt(flags, config, repo, baseBranch, stateDir, metrics,
       env: bypassEnv,
       deleteBranch: repo.branchShort,
       beforeRemove: () => {
-        if (prepared && lock.holdExpired()) throw new FinishLockHoldTimeoutError(lock.maxHoldMs, 'cleanup; source landed');
+        if (prepared && !delivered && lock.holdExpired()) throw new FinishLockHoldTimeoutError(lock.maxHoldMs, 'cleanup; source landed');
         writeWorktreeMetadata(repo.topLevel, { lifecycle: 'merged' }, config);
       },
     });
 
-    timing.outcome = delivery ? 'landed_pending' : 'landed';
+    timing.outcome = delivered === 'superseded' ? 'landed_superseded' : delivery && !delivered ? 'landed_pending' : 'landed';
     console.log(`[worktree-guard] finished and pushed to ${remoteName}/${baseBranch}. Remember to run: worktree-guard sync-primary`);
     return 0;
   } finally {
     // Setup itself is protected too: chdir or heartbeat initialization can
     // fail immediately after lock acquisition, before any network phase.
-    heartbeat?.stop();
-    timing.lockHeldMs += performance.now() - acquiredAt;
-    guard.shared = undefined;
-    lock.release(); // also stops the heartbeat and removes the signal handlers
+    releaseLanding();
   }
 }
 
@@ -1659,7 +1684,7 @@ export async function main(argv, deps = {}) {
       const stateDir = config.stateDirAbs ?? resolveStateDirAbs(repo, config);
       if (flags.execute !== undefined && config.queuedDelivery !== true)
         throw new Error('Delivery execution requires queuedDelivery in a trusted checkout');
-      const report = await runDeliveryWorker(repo.topLevel, stateDir, flags);
+      const report = await runDeliveryWorker(repo.topLevel, stateDir, flags, { allowSuperseded: config.allowSuperseded === true });
       console.log(JSON.stringify(report, null, 2));
       return report.blocked ? 1 : 0;
     }

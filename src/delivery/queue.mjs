@@ -43,7 +43,13 @@ function transaction(stateDir, operation) {
         remote TEXT NOT NULL, baseBranch TEXT NOT NULL, head TEXT NOT NULL,
         status TEXT NOT NULL CHECK(status IN ('intent','ready','running','uncertain','done','rejected')),
         attempts INTEGER NOT NULL DEFAULT 0, owner INTEGER, lease TEXT
-      ) STRICT;`);
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS delivery_supersessions (
+        seq INTEGER PRIMARY KEY, successor INTEGER NOT NULL CHECK(successor > seq)
+      ) STRICT;
+      CREATE TRIGGER IF NOT EXISTS protect_superseded_delivery
+      BEFORE UPDATE ON deliveries WHEN EXISTS (SELECT 1 FROM delivery_supersessions WHERE seq=OLD.seq)
+      BEGIN SELECT RAISE(ABORT, 'Superseded delivery is terminal'); END;`);
     const result = operation(db);
     db.exec('COMMIT');
     return result;
@@ -52,10 +58,17 @@ function transaction(stateDir, operation) {
   }
 }
 
-const columns = 'seq,id,remote,baseBranch,head,status,attempts';
+// Keep the original CHECK constraint and store a separate terminal edge.
+// Legacy readers see uncertain. The trigger fences legacy workers from replay.
+const columns = `seq,id,remote,baseBranch,head,status,attempts,
+  (SELECT d.head FROM delivery_supersessions s JOIN deliveries d ON d.seq=s.successor
+   WHERE s.seq=deliveries.seq AND d.remote=deliveries.remote AND d.baseBranch=deliveries.baseBranch) AS supersededBy`;
 function checked(row) {
   if (!row || row.id !== key(row)) throw new Error('Invalid delivery record');
-  return Object.freeze({ ...row });
+  const { supersededBy, ...job } = row;
+  if (supersededBy == null) return Object.freeze(job);
+  if (!['uncertain', 'superseded'].includes(job.status) || !validSha(supersededBy)) throw new Error('Invalid delivery supersession');
+  return Object.freeze({ ...job, status: 'superseded', supersededBy });
 }
 
 export function listDeliveries(stateDir) {
@@ -125,37 +138,66 @@ function claim(stateDir, job, lease) {
   });
 }
 
-function release(stateDir, job, lease, status) {
-  transaction(stateDir, (db) => {
+function release(stateDir, job, lease, status, successor) {
+  return transaction(stateDir, (db) => {
     const result = db.prepare("UPDATE deliveries SET status=?,owner=NULL,lease=NULL WHERE seq=? AND lease=? AND status='running'")
       .run(status, job.seq, lease);
     if (result.changes !== 1) throw new Error('Lost delivery lease');
+    // Fence the generation and admission state after asynchronous Git checks.
+    // On a race, commit uncertain and release ownership without a terminal edge.
+    if (!successor) return false;
+    return db.prepare(`INSERT INTO delivery_supersessions(seq,successor)
+      SELECT ?,seq FROM deliveries WHERE seq=? AND id=? AND head=? AND remote=? AND baseBranch=? AND status='ready'`)
+      .run(job.seq, successor.seq, successor.id, successor.head, job.remote, job.baseBranch).changes === 1;
   });
 }
 
 // Drain a bounded snapshot. A failed or interrupted side effect is never
 // repeated unless project reconciliation explicitly proves retry is safe.
-export async function drainDelivery(stateDir, { remote, baseBranch, observe, reconcile, execute }) {
+export async function drainDelivery(stateDir, {
+  remote, baseBranch, observe, reconcile, execute, throughId, allowSuperseded, isAncestor,
+}) {
   validateTarget(remote, baseBranch);
-  const completed = [];
-  const blocked = (id, reason) => ({ completed, blocked: { id, reason } });
-  const jobs = listDeliveries(stateDir).filter((j) => j.remote === remote && j.baseBranch === baseBranch &&
-    !['done', 'rejected'].includes(j.status));
-  for (const job of jobs) {
+  const report = { completed: [], blocked: null };
+  const blocked = (id, reason) => ({ ...report, blocked: { id, reason } });
+  const jobs = transaction(stateDir, db => db.prepare(
+    `SELECT ${columns},owner FROM deliveries WHERE remote=? AND baseBranch=? ORDER BY seq`
+  ).all(remote, baseBranch).map(({ owner, ...row }) => ({ owner, job: checked(row) })));
+  const bound = throughId === undefined ? jobs.length : jobs.findIndex(({ job }) => job.id === throughId) + 1;
+  if (throughId !== undefined && !bound) throw new Error('Unknown delivery bound for target');
+  for (const { job, owner } of jobs.slice(0, bound)) {
+    if (['done', 'rejected', 'superseded'].includes(job.status)) continue;
+    // Avoid network polling while another worker owns this target. The
+    // transactional claim still rechecks ownership after observation.
+    if (job.status === 'running' && alive(owner)) return blocked(job.id, 'busy-or-changed');
     const observation = await observe(job);
     if (observation !== 'landed') return blocked(job.id, observation === 'absent' ? 'absent' : 'unknown');
     const lease = randomUUID();
     if (!claim(stateDir, job, lease)) return blocked(job.id, 'busy-or-changed');
-    let outcome = 'uncertain';
+    let outcome = 'uncertain', successor, recorded;
     try {
-      let action = job.status === 'running' || job.status === 'uncertain' ? await reconcile(job) : 'retry';
+      const interrupted = job.status === 'running' || job.status === 'uncertain';
+      let action = interrupted ? await reconcile(job) : 'retry';
+      // If a retry itself becomes stale, it cannot vouch for the previous
+      // attempt's external effects. Require a new explicit reconciliation.
+      const recovering = interrupted && action === 'retry';
       if (action === 'retry') action = await execute(job);
-      if (action !== 'done') return blocked(job.id, 'uncertain');
-      outcome = 'done';
+      if (action === 'done') outcome = 'done';
+      else if (!recovering && allowSuperseded === true && typeof isAncestor === 'function' &&
+               action && typeof action === 'object' && Object.keys(action).length === 1 &&
+               Object.hasOwn(action, 'supersededBy') && validSha(action.supersededBy)) {
+        // A successor may have landed during a long build, beyond this drain's bound.
+        const candidate = listDeliveries(stateDir).find(j => j.seq > job.seq && j.status === 'ready' &&
+          j.remote === remote && j.baseBranch === baseBranch && j.head === action.supersededBy);
+        if (candidate && await observe(candidate) === 'landed' && await isAncestor(job, candidate) === true)
+          successor = candidate;
+      }
     } finally {
-      release(stateDir, job, lease, outcome);
+      recorded = release(stateDir, job, lease, outcome, successor);
     }
-    completed.push(job.id);
+    if (recorded) (report.superseded ??= []).push({ id: job.id, supersededBy: successor.head });
+    else if (outcome === 'done') report.completed.push(job.id);
+    else return blocked(job.id, 'uncertain');
   }
-  return { completed, blocked: null };
+  return report;
 }
