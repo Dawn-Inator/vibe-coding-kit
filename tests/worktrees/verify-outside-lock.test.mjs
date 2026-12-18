@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { commit, fixtureEnv, git, makeProject } from '../support/submodule-fixture.mjs';
 import { cleanupTempDirs } from '../support/temp-dirs.mjs';
 
@@ -18,6 +18,32 @@ function fixture(scenario) {
   settings.identity = { name: 'Lifecycle CI Agent', email: 'lifecycle-agent@example.com' };
   settings.adapter = 'adapter.mjs';
   settings.worktrees = { verifyOutsideLock: true, stateDir: join(root, 'state') };
+  const clock = join(root, 'clock.mjs');
+  const serialized = scenario === 'queued' || scenario === 'overrun';
+  if (serialized) {
+    settings.worktrees.serializeVerification = true;
+    // Advance only this CLI's hold clock. Simulate 30 minutes (more than
+    // the 10-minute hold budget, within the 45-minute queue budget).
+    writeFileSync(clock, `
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+const { LOCK, TRACE, SCENARIO } = process.env;
+const state = dirname(LOCK);
+const trigger = SCENARIO === 'queued' ? join(state, 'verification/finish.queue') : TRACE;
+const now = Date.now;
+let offset = 0;
+Date.now = () => {
+  if (!offset && existsSync(trigger)) {
+    const leases = join(state, 'candidates');
+    if (readdirSync(leases).some(key => existsSync(join(leases, key, 'finish.lock')))) {
+      offset = 30 * 60 * 1000;
+      writeFileSync(join(state, 'advanced'), 'yes');
+    }
+  }
+  return now() + offset;
+};
+`);
+  }
   writeFileSync(config, JSON.stringify(settings));
   writeFileSync(join(project, 'adapter.mjs'), `
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
@@ -60,7 +86,14 @@ export function admit() {
     base, tree,
     tip: () => git(remote, ['rev-parse', 'refs/heads/main']).stdout.trim(),
     trace: () => readFileSync(env.TRACE, 'utf8').trim().split('\n').map(line => JSON.parse(line)),
-    finish: (...flags) => run(tree, 'finish', '--no-wait', ...flags),
+    finish: (...flags) => {
+      if (!serialized) return run(tree, 'finish', '--no-wait', ...flags);
+      const result = spawnSync(process.execPath, ['--import', pathToFileURL(clock).href, cli, 'finish'], {
+        cwd: tree, env, encoding: 'utf8', timeout: 600000,
+      });
+      assert.ok(existsSync(join(root, 'state/advanced')), result.stderr || 'clock did not advance');
+      return result;
+    },
   };
 }
 
@@ -102,3 +135,22 @@ for (const scenario of ['reject', 'dirty', 'no-push']) {
     assert.equal(f.trace()[0].locked, false);
   });
 }
+
+test('serialized verification starts a fresh hold budget after waiting in the lane queue', () => {
+  const f = fixture('queued');
+  const result = f.finish();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(f.trace().length, 1);
+  assert.equal(f.tip(), f.trace()[0].candidateSha);
+  assert.ok(!existsSync(f.tree));
+});
+
+test('serialized verification still enforces its execution hold budget before push', () => {
+  const f = fixture('overrun');
+  const result = f.finish();
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /finish lock hold limit/);
+  assert.equal(f.trace().length, 1);
+  assert.equal(f.tip(), f.base);
+  assert.ok(existsSync(f.tree));
+});

@@ -25,7 +25,8 @@ Review hooks that previously relied on serialization or resolved a moving branch
 
 For a single cross-worktree verification lane set `worktrees.serializeVerification` to true.
 This queues expensive verification locally before fetching the base. The verification lane
-is released before joining the landing queue. It can overlap inline delivery of an earlier
+is released before joining the landing queue. Its hold budget starts when the lane is acquired.
+Queue waiting and adapter execution retain their separate limits. It can overlap delivery of an earlier
 revision. Measure its wait separately in verificationQueue. Existing clients must upgrade
 before they can participate in this coordination.
 

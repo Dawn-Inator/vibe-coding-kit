@@ -1065,21 +1065,25 @@ async function finishManaged(flags, config, repo, baseBranch, stateDir, metrics,
         metrics.phase('verificationQueue');
         guard.shared = await enterFinishQueue(join(stateDir, 'verification'), flags, repo, config);
       }
+      // The per-checkout lease protects the candidate even while waiting.
+      // Charge serialized checks to the lane they actually occupy. Otherwise
+      // an earlier worker's runtime can exhaust this worker's hold budget.
+      const verification = guard.shared ?? guard.local;
       try {
         metrics.phase('fetch');
-        await lockedGit(guard.local,
+        await lockedGit(verification,
           ['fetch', remoteName, `+refs/heads/${baseBranch}:refs/remotes/${remoteName}/${baseBranch}`],
           repo.topLevel, { allowFailure: false });
         // The tracking ref can be advanced by a sibling worktree at any time.
         // Freeze it once and use the object id through rebase and verification.
         const baseSha = gitText(['rev-parse', '--verify', `refs/remotes/${remoteRef}^{commit}`], repo.topLevel);
         metrics.phase('rebase');
-        const integration = await integrateOntoRemote(guard.local, repo, config, baseSha, metrics, remoteRef);
+        const integration = await integrateOntoRemote(verification, repo, config, baseSha, metrics, remoteRef);
         prepared = { baseSha, integration, round };
         if (!isAncestor(repo.topLevel, baseSha, integration.snapshot.head)) {
           throw new Error('verified candidate does not contain its base');
         }
-        if (guard.local.holdExpired()) throw new FinishLockHoldTimeoutError(guard.local.maxHoldMs, 'candidate verification');
+        if (verification.holdExpired()) throw new FinishLockHoldTimeoutError(verification.maxHoldMs, 'candidate verification');
         if (!flags.allowMassDeletion && classifyMassDeletion(computeDeletedTrackedFiles(repo.topLevel, baseSha), config).isMassDeletion) {
           throw new Error('mass deletion detected after integration');
         }
