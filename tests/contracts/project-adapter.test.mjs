@@ -287,3 +287,25 @@ test('adapter source never invokes shell commands and config parsing fails close
     await assert.rejects(loadProjectAdapter({ projectRoot: root }), /invalid project config JSON/);
   } finally { await close(root); }
 });
+
+test('v2 delivery requires a complete contract and v1 cannot opt out of inline hooks implicitly', async () => {
+  const hooks = Object.fromEntries(['planDelivery', 'afterLand', 'executeDelivery', 'reconcileDelivery'].map(k => [k, 'run']));
+  const make = (version, handlers) => consumer(
+    'export const adapterContract = ' + JSON.stringify({ schemaVersion: version, hooks: handlers }) +
+    '; export function run({phase}) {return phase === "planDelivery" ? "queue" : "done";}\n');
+  const root = await make(2, hooks);
+  const wrongVersion = await make(1, hooks);
+  try {
+    assert.equal((await loadProjectAdapter({ projectRoot: root })).contract.schemaVersion, 2);
+    assert.equal((await runProjectHook({ projectRoot: root, phase: 'planDelivery' })).result, 'queue');
+    await assert.rejects(loadProjectAdapter({ projectRoot: wrongVersion }), /unknown hook/);
+    await assert.rejects(runProjectHook({ projectRoot: wrongVersion, phase: 'planDelivery' }), /unknown hook/);
+    for (const key of Object.keys(hooks)) {
+      const partial = { ...hooks };
+      delete partial[key];
+      const invalid = await make(2, partial);
+      try { await assert.rejects(loadProjectAdapter({ projectRoot: invalid }), /invalid contract/); }
+      finally { await close(invalid); }
+    }
+  } finally { await Promise.all([close(root), close(wrongVersion)]); }
+});

@@ -8,6 +8,10 @@
 //
 // Node built-ins only, zero third-party dependencies, ESM.
 
+import { createHash } from 'node:crypto';
+import { confirmDelivery, prepareDelivery, rejectDelivery } from '../delivery/queue.mjs';
+import { runDeliveryWorker } from './delivery-worker.mjs';
+import { createFinishMetrics, reportFinishMetrics } from './finish-metrics.mjs';
 import { mkdirSync, existsSync, readFileSync, appendFileSync, statSync } from 'node:fs';
 import { isMainModule } from '../lib/main-module.mjs';
 import { basename, dirname, join, resolve, isAbsolute } from 'node:path';
@@ -107,7 +111,7 @@ function prepareAndCheckKit(projectRoot, { required = false } = {}) {
 }
 
 function candidateSnapshot(projectRoot) {
-  const status = git(['status', '--porcelain=v1', '--untracked-files=all'], projectRoot).stdout;
+  const status = gitText(['status', '--porcelain=v1', '--untracked-files=all'], projectRoot);
   const kit = checkKit({ projectRoot });
   return {
     head: gitText(['rev-parse', 'HEAD'], projectRoot),
@@ -116,12 +120,15 @@ function candidateSnapshot(projectRoot) {
   };
 }
 
-async function runStableLifecycleHook(projectRoot, phase, context, { requireClean = false, signal } = {}) {
+async function runStableLifecycleHook(projectRoot, phase, context, { requireClean = false, signal, expected } = {}) {
   const before = candidateSnapshot(projectRoot);
+  if (expected && JSON.stringify(before) !== JSON.stringify(expected)) {
+    throw new Error(`candidate changed since verification; refusing ${phase}`);
+  }
   if (requireClean && before.status) {
     throw new Error(`refusing ${phase}: candidate worktree is not clean before the adapter hook`);
   }
-  await runProjectHook({
+  const reply = await runProjectHook({
     projectRoot,
     phase,
     context: {
@@ -139,10 +146,14 @@ async function runStableLifecycleHook(projectRoot, phase, context, { requireClea
   if (requireClean && after.status) {
     throw new Error(`project adapter hook ${phase} left the candidate worktree dirty; candidate is invalid`);
   }
+  if (phase === 'planDelivery') {
+    if (!reply.ran || !['queue', 'inline'].includes(reply.result)) throw new Error('Expected explicit v2 delivery plan');
+    return reply.result;
+  }
   return after;
 }
 
-async function runLockBoundLifecycleHook(lock, projectRoot, phase, context, { requireClean = false } = {}) {
+async function runLockBoundLifecycleHook(lock, projectRoot, phase, context, { requireClean = false, expected } = {}) {
   await yieldToEventLoop();
   const remainingMs = lock.remainingHoldMs();
   if (lock.holdExpired() || remainingMs <= 0) {
@@ -154,7 +165,7 @@ async function runLockBoundLifecycleHook(lock, projectRoot, phase, context, { re
     : null;
   try {
     const result = await runStableLifecycleHook(projectRoot, phase, context, {
-      requireClean,
+      requireClean, expected,
       signal: controller.signal,
     });
     if (controller.signal.aborted || lock.holdExpired()) {
@@ -832,12 +843,16 @@ function assertNodeDepsMatchLockfile(cwd, config) {
   if (deps.status === 'failed') throw new Error(deps.message);
 }
 
-async function finalizeIntegration(lock, cwd, config, remoteRef, mode, sources) {
+async function finalizeIntegration(lock, cwd, config, remoteRef, mode, sources, metrics, remoteTrackingRef) {
   // Reconcile a changed gitlink only after Git has produced the integrated parent tree.
   prepareAndCheckKit(cwd);
   assertNodeDepsMatchLockfile(cwd, config);
-  await runLockBoundLifecycleHook(lock, cwd, 'verifyCandidate', { remoteRef, mode, sources }, { requireClean: true });
-  return { mode, sources };
+  metrics.phase('verifyCandidate');
+  const snapshot = await runLockBoundLifecycleHook(lock, cwd, 'verifyCandidate', {
+    remoteRef, mode, sources,
+    ...(remoteTrackingRef ? { remoteTrackingRef, baseSha: remoteRef } : {}),
+  }, { requireClean: true });
+  return { mode, sources, snapshot };
 }
 
 /**
@@ -857,7 +872,7 @@ async function finalizeIntegration(lock, cwd, config, remoteRef, mode, sources) 
  * @returns {Promise<{mode: 'rebase'|'preserve-merges', sources: string[]}>} `sources` are the
  *   merged-in tips (second parents) the push must make ancestors of the target.
  */
-async function integrateOntoRemote(lock, repo, config, remoteRef) {
+async function integrateOntoRemote(lock, repo, config, remoteRef, metrics, remoteTrackingRef) {
   const cwd = repo.topLevel;
 
   if (hasFirstParentMerge(cwd, `${remoteRef}..HEAD`)) {
@@ -879,7 +894,7 @@ async function integrateOntoRemote(lock, repo, config, remoteRef) {
     }
     reauthorUnpushedCommitsToAiIdentity(cwd, remoteRef, config);
     const sources = listFirstParentMerges(cwd, `${remoteRef}..HEAD`).flatMap((merge) => merge.parents.slice(1));
-    return finalizeIntegration(lock, cwd, config, remoteRef, 'preserve-merges', sources);
+    return finalizeIntegration(lock, cwd, config, remoteRef, 'preserve-merges', sources, metrics, remoteTrackingRef);
   }
 
   const rebaseResult = await lockedGit(
@@ -900,7 +915,7 @@ async function integrateOntoRemote(lock, repo, config, remoteRef) {
     );
   }
   reauthorUnpushedCommitsToAiIdentity(cwd, remoteRef, config);
-  return finalizeIntegration(lock, cwd, config, remoteRef, 'rebase', []);
+  return finalizeIntegration(lock, cwd, config, remoteRef, 'rebase', [], metrics, remoteTrackingRef);
 }
 
 // Close only the calling session's untouched managed worktree. Unlike finish,
@@ -973,6 +988,36 @@ async function commandFinish(flags, positional, config) {
     return 1;
   }
 
+  const stateDir = config.stateDirAbs ?? resolveStateDirAbs(repo, config);
+  const metrics = createFinishMetrics(stateDir, { branch: repo.branchShort, baseBranch });
+  const timing = { outcome: 'failed', lockHeldMs: 0, attempts: 0 };
+  const guard = {};
+  try {
+    metrics.phase('prepare');
+    if (config.queuedDelivery === true && config.verifyOutsideLock !== true)
+      throw new Error('queuedDelivery requires verifyOutsideLock');
+    if (config.verifyOutsideLock === true) {
+      if (flags.dryRun) throw new Error('finish does not support --dry-run; use --no-push for local integration');
+      // An exclusive per-worktree lease protects preparation through cleanup.
+      // The lease must survive deletion of this checkout and its Git metadata.
+      const key = createHash('sha256').update(gitText(['rev-parse', '--absolute-git-dir'], repo.topLevel)).digest('hex');
+      guard.local = acquireFinishLock(join(stateDir, 'candidates', key), {
+        worktree: repo.branchShort, config,
+        // During admission the shared lock must finish its own recovery fence
+        // before process exit. A dead local lease is reclaimed on next entry.
+        beforeSignalRelease: ({ signal }) => guard.shared
+          ? guard.shared.exitFromSignal(signal)
+          : settleActiveGitOperations({ reason: 'verification interrupted by signal' }),
+      });
+    }
+    return await finishManaged(flags, config, repo, baseBranch, stateDir, metrics, timing, guard);
+  } finally {
+    guard.local?.release();
+    metrics.end(timing.outcome, { lockHeldMs: Math.round(timing.lockHeldMs), attempts: timing.attempts });
+  }
+}
+
+async function finishManaged(flags, config, repo, baseBranch, stateDir, metrics, timing, guard) {
   let message = typeof flags.message === 'string' ? flags.message : undefined;
   if (!message && typeof flags.messageFile === 'string') {
     message = readFileSync(flags.messageFile, 'utf8');
@@ -1010,8 +1055,73 @@ async function commandFinish(flags, positional, config) {
     return 1;
   }
 
-  const stateDir = config.stateDirAbs ?? resolveStateDirAbs(repo, config);
-  const lock = flags.noWait
+  for (let round = 1; round <= 5; round++) {
+    let prepared;
+    if (guard.local) {
+      // Release this optional verification lane before joining the landing queue.
+      if (config.serializeVerification === true) {
+        metrics.phase('verificationQueue');
+        guard.shared = await enterFinishQueue(join(stateDir, 'verification'), flags, repo, config);
+      }
+      try {
+        metrics.phase('fetch');
+        await lockedGit(guard.local,
+          ['fetch', remoteName, `+refs/heads/${baseBranch}:refs/remotes/${remoteName}/${baseBranch}`],
+          repo.topLevel, { allowFailure: false });
+        // The tracking ref can be advanced by a sibling worktree at any time.
+        // Freeze it once and use the object id through rebase and verification.
+        const baseSha = gitText(['rev-parse', '--verify', `refs/remotes/${remoteRef}^{commit}`], repo.topLevel);
+        metrics.phase('rebase');
+        const integration = await integrateOntoRemote(guard.local, repo, config, baseSha, metrics, remoteRef);
+        prepared = { baseSha, integration, round };
+        if (!isAncestor(repo.topLevel, baseSha, integration.snapshot.head)) {
+          throw new Error('verified candidate does not contain its base');
+        }
+        if (guard.local.holdExpired()) throw new FinishLockHoldTimeoutError(guard.local.maxHoldMs, 'candidate verification');
+        if (!flags.allowMassDeletion && classifyMassDeletion(computeDeletedTrackedFiles(repo.topLevel, baseSha), config).isMassDeletion) {
+          throw new Error('mass deletion detected after integration');
+        }
+      } finally {
+        guard.shared?.release();
+        guard.shared = undefined;
+      }
+    }
+    const result = await finishAttempt(flags, config, repo, baseBranch, stateDir, metrics, timing, remoteName, remoteRef, prepared, guard);
+    if (result !== REPLAN) return result;
+    timing.outcome = 'failed';
+    metrics.phase('retry');
+    checkPrepared(repo, prepared);
+  }
+  throw new Error('remote base kept changing; retained verified worktree after 5 attempts');
+}
+
+const REPLAN = Symbol('replan outside the shared finish lock');
+
+// Each lifecycle hook already performs full Kit provenance checks on both
+// sides. During replanning just check branch, HEAD and the entire worktree.
+function checkPrepared(repo, prepared, { full = false } = {}) {
+  const expected = prepared.integration.snapshot;
+  if (gitText(['symbolic-ref', 'HEAD'], repo.topLevel) !== `refs/heads/${repo.branchShort}`
+      || (full
+        ? JSON.stringify(candidateSnapshot(repo.topLevel)) !== JSON.stringify(expected)
+        : gitText(['rev-parse', 'HEAD'], repo.topLevel) !== expected.head
+          || gitText(['status', '--porcelain=v1', '--untracked-files=all'], repo.topLevel))) {
+    throw new Error('candidate changed since verification; refusing stale acceptance or cleanup');
+  }
+}
+
+async function advertisedTip(lock, cwd, remoteName, baseBranch) {
+  const ref = `refs/heads/${baseBranch}`;
+  const result = await lockedGit(lock, ['ls-remote', '--exit-code', '--refs', remoteName, ref], cwd, { allowFailure: false });
+  const [sha, name, ...extra] = result.stdout.trim().split('\t');
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha) || name !== ref || extra.length) {
+    throw new Error('unexpected remote branch advertisement');
+  }
+  return sha;
+}
+
+async function enterFinishQueue(stateDir, flags, repo, config) {
+  return flags.noWait
     ? acquireFinishLock(stateDir, {
       dryRun: flags.dryRun, worktree: repo.branchShort, config,
       beforeSignalRelease: () => settleActiveGitOperations({ reason: 'finish interrupted by signal' }),
@@ -1022,6 +1132,13 @@ async function commandFinish(flags, positional, config) {
       config,
       beforeSignalRelease: () => settleActiveGitOperations({ reason: 'finish interrupted by signal' }),
     });
+}
+
+async function finishAttempt(flags, config, repo, baseBranch, stateDir, metrics, timing, remoteName, remoteRef, prepared, guard) {
+  metrics.phase('queue');
+  const lock = await enterFinishQueue(stateDir, flags, repo, config);
+  guard.shared = lock;
+  const acquiredAt = performance.now();
   let heartbeat;
   try {
     // The heartbeat is a detached child. On Windows an open process CWD pins
@@ -1037,23 +1154,33 @@ async function commandFinish(flags, positional, config) {
     // Stopped by release(), including when a signal releases the lock.
     lock.addCleanup(() => heartbeat?.stop());
     const setPhase = (phase) => {
+      metrics.phase(phase);
       lock.setPhase(phase);
       heartbeat.setPhase(phase);
     };
 
-    // Every fetch / rebase / push below runs under the hold budget.
-    setPhase('fetch');
-    await lockedGit(
-      lock,
-      ['fetch', remoteName, `+refs/heads/${baseBranch}:refs/remotes/${remoteName}/${baseBranch}`],
-      repo.topLevel,
-      { allowFailure: false },
-    );
+    let integration;
+    if (prepared) {
+      setPhase('fetch');
+      if (await advertisedTip(lock, repo.topLevel, remoteName, baseBranch) !== prepared.baseSha) return REPLAN;
+      checkPrepared(repo, prepared, { full: Boolean(flags.noPush) });
+      integration = prepared.integration;
+    } else {
+      // Every fetch / rebase / push below runs under the hold budget.
+      setPhase('fetch');
+      await lockedGit(
+        lock,
+        ['fetch', remoteName, `+refs/heads/${baseBranch}:refs/remotes/${remoteName}/${baseBranch}`],
+        repo.topLevel,
+        { allowFailure: false },
+      );
 
-    setPhase('rebase');
-    let integration = await integrateOntoRemote(lock, repo, config, remoteRef);
+      setPhase('rebase');
+      integration = await integrateOntoRemote(lock, repo, config, remoteRef, metrics);
+    }
 
     if (flags.noPush) {
+      timing.outcome = 'no_push';
       console.log(integration.mode === 'preserve-merges'
         ? '[worktree-guard] merged onto latest (merge-preserving); skipping push and worktree cleanup (--no-push).'
         : '[worktree-guard] rebased onto latest; skipping push and worktree cleanup (--no-push).');
@@ -1061,28 +1188,60 @@ async function commandFinish(flags, positional, config) {
     }
 
     setPhase('push');
+    let delivery;
     let pushed = false;
     let lastError;
     for (let attempt = 1; attempt <= 5; attempt += 1) {
+      timing.attempts++;
+      metrics.phase('beforePush');
       await runLockBoundLifecycleHook(lock, repo.topLevel, 'beforePush', {
         remote: remoteName,
         baseBranch,
         remoteRef,
-        attempt,
+        attempt: prepared?.round ?? attempt,
+        ...(prepared ? { baseSha: prepared.baseSha } : {}),
         integrationMode: integration.mode,
         mergedSources: integration.sources,
-      }, { requireClean: true });
+      }, { requireClean: true, expected: prepared?.integration.snapshot });
+      let plan = 'inline';
+      if (config.queuedDelivery === true) {
+        metrics.phase('plan');
+        plan = await runLockBoundLifecycleHook(lock, repo.topLevel, 'planDelivery', {
+          remote: remoteName, baseBranch, remoteRef, baseSha: prepared.baseSha,
+        }, { requireClean: true, expected: prepared?.integration.snapshot });
+      }
+      if (prepared) {
+        if (await advertisedTip(lock, repo.topLevel, remoteName, baseBranch) !== prepared.baseSha) return REPLAN;
+        checkPrepared(repo, prepared, { full: true });
+        if (lock.holdExpired()) throw new FinishLockHoldTimeoutError(lock.maxHoldMs, 'pre-push checks');
+      }
+      if (plan === 'queue') {
+        metrics.phase('record');
+        delivery = prepareDelivery(stateDir, { remote: remoteName, baseBranch, head: integration.snapshot.head });
+      }
+      metrics.phase('push');
+      timing.outcome = 'unknown';
       const res = await lockedGit(
         lock,
-        ['push', remoteName, `HEAD:refs/heads/${baseBranch}`],
+        ['push', remoteName, `${prepared ? integration.snapshot.head : 'HEAD'}:refs/heads/${baseBranch}`],
         repo.topLevel,
-        { env: gitIdentityEnv(config) },
+        { env: gitIdentityEnv(config), ...(prepared ? { retry: false } : {}) },
       );
       if (res.status === 0) { pushed = true; break; }
       lastError = res.stderr;
+      if (prepared) {
+        // Never retry ambiguous delivery or policy failures automatically.
+        if (/^ +! \[rejected\].*\((?:non-fast-forward|fetch first)\)$/im.test(lastError)) {
+          if (delivery) rejectDelivery(delivery);
+          if (await advertisedTip(lock, repo.topLevel, remoteName, baseBranch) !== prepared.baseSha) return REPLAN;
+        }
+        throw new Error(`push failed; inspect remote before retry: ${lastError}`);
+      }
       if (!/non-fast-forward|fetch first|stale info|rejected/i.test(res.stderr) || attempt === 5) break;
 
+      metrics.phase('retry');
       await sleepAsync(5000 + Math.random() * 15000);
+      setPhase('fetch');
       await lockedGit(
         lock,
         ['fetch', remoteName, `+refs/heads/${baseBranch}:refs/remotes/${remoteName}/${baseBranch}`],
@@ -1090,7 +1249,8 @@ async function commandFinish(flags, positional, config) {
         { allowFailure: false },
       );
       try {
-        integration = await integrateOntoRemote(lock, repo, config, remoteRef);
+        setPhase('rebase');
+        integration = await integrateOntoRemote(lock, repo, config, remoteRef, metrics);
       } catch (error) {
         if (error instanceof FinishLockHoldTimeoutError) throw error;
         lastError = `could not integrate the moved ${remoteRef} during retry: ${error.message}`;
@@ -1099,8 +1259,16 @@ async function commandFinish(flags, positional, config) {
     }
     if (!pushed) throw new Error(`push failed after retries: ${lastError}`);
 
+    timing.outcome = 'landed_failed';
+    metrics.phase('confirm');
     // A merge-preserving finish exists to create an ancestry link, so read it
     // back from the remote instead of trusting that the push did what we meant.
+    if (prepared) {
+      if (await advertisedTip(lock, repo.topLevel, remoteName, baseBranch) !== integration.snapshot.head) {
+        throw new Error('push succeeded but remote tip no longer matches the verified candidate; worktree retained');
+      }
+      checkPrepared(repo, prepared);
+    }
     if (integration.sources.length > 0) {
       await lockedGit(
         lock,
@@ -1122,22 +1290,33 @@ async function commandFinish(flags, positional, config) {
       );
     }
 
-    try {
-      await runLockBoundLifecycleHook(lock, repo.topLevel, 'afterLand', {
-        remote: remoteName,
-        baseBranch,
-        remoteRef,
-        head: gitText(['rev-parse', 'HEAD'], repo.topLevel),
-      }, { requireClean: true });
-    } catch (error) {
-      if (error instanceof FinishLockHoldTimeoutError) {
-        error.pushLanded = true;
-        error.message = `push DID land on ${remoteRef}; worktree and branch are preserved for inspection. ${error.message}`;
-        throw error;
+    if (delivery) {
+      metrics.phase('record');
+      confirmDelivery(delivery);
+      console.log(`[worktree-guard] source landed; delivery tracked separately: ${delivery.id} (worktree delivery)`);
+    } else {
+      try {
+        metrics.phase('afterLand');
+        await runLockBoundLifecycleHook(lock, repo.topLevel, 'afterLand', {
+          remote: remoteName,
+          baseBranch,
+          remoteRef,
+          head: gitText(['rev-parse', 'HEAD'], repo.topLevel),
+        }, { requireClean: true, expected: prepared?.integration.snapshot });
+      } catch (error) {
+        if (error instanceof FinishLockHoldTimeoutError) {
+          error.pushLanded = true;
+          error.message = `push DID land on ${remoteRef}; worktree and branch are preserved for inspection. ${error.message}`;
+          throw error;
+        }
+        throw new Error(`push DID land on ${remoteRef}, but afterLand hook failed; worktree and branch are preserved for inspection: ${error.message}`);
       }
-      throw new Error(`push DID land on ${remoteRef}, but afterLand hook failed; worktree and branch are preserved for inspection: ${error.message}`);
     }
 
+    if (prepared) {
+      checkPrepared(repo, prepared, { full: true });
+      if (lock.holdExpired()) throw new FinishLockHoldTimeoutError(lock.maxHoldMs, 'post-push checks; source landed');
+    }
     setPhase('cleanup');
 
     // These two writes happen with cwd = the PRIMARY worktree (the worker
@@ -1155,15 +1334,21 @@ async function commandFinish(flags, positional, config) {
       force: true,
       env: bypassEnv,
       deleteBranch: repo.branchShort,
-      beforeRemove: () => writeWorktreeMetadata(repo.topLevel, { lifecycle: 'merged' }, config),
+      beforeRemove: () => {
+        if (prepared && lock.holdExpired()) throw new FinishLockHoldTimeoutError(lock.maxHoldMs, 'cleanup; source landed');
+        writeWorktreeMetadata(repo.topLevel, { lifecycle: 'merged' }, config);
+      },
     });
 
+    timing.outcome = delivery ? 'landed_pending' : 'landed';
     console.log(`[worktree-guard] finished and pushed to ${remoteName}/${baseBranch}. Remember to run: worktree-guard sync-primary`);
     return 0;
   } finally {
     // Setup itself is protected too: chdir or heartbeat initialization can
     // fail immediately after lock acquisition, before any network phase.
     heartbeat?.stop();
+    timing.lockHeldMs += performance.now() - acquiredAt;
+    guard.shared = undefined;
     lock.release(); // also stops the heartbeat and removes the signal handlers
   }
 }
@@ -1429,6 +1614,8 @@ function commandPrimaryAudit(flags, config) {
 const COMMAND_DESCRIPTIONS = [
   ['status', 'Show the primary worktree and all managed worktrees (--stale, --stale-minutes <N>, --json).'],
   ['create | begin', 'Create a new managed worktree and branch (--offline, --with-deps[=<client>|all]).'],
+  ['delivery', 'List local delivery jobs; drain with --execute yes --remote origin --base main.'],
+  ['metrics', 'Report local finish timings and outcomes as JSON (--since 7d).'],
   ['finish | end', 'Commit, rebase, push, and clean up a managed worktree.'],
   ['close', 'Remove the current untouched managed worktree without pushing.'],
   ['sync-primary', 'Fast-forward the primary worktree to its upstream.'],
@@ -1467,6 +1654,20 @@ export async function main(argv, deps = {}) {
   }
   try {
     const config = loadConfig(flags.config);
+    if (command === 'delivery') {
+      const repo = discoverRepo(process.cwd());
+      const stateDir = config.stateDirAbs ?? resolveStateDirAbs(repo, config);
+      if (flags.execute !== undefined && config.queuedDelivery !== true)
+        throw new Error('Delivery execution requires queuedDelivery in a trusted checkout');
+      const report = await runDeliveryWorker(repo.topLevel, stateDir, flags);
+      console.log(JSON.stringify(report, null, 2));
+      return report.blocked ? 1 : 0;
+    }
+    if (command === 'metrics') {
+      const stateDir = config.stateDirAbs ?? resolveStateDirAbs(discoverRepo(process.cwd()), config);
+      console.log(JSON.stringify(reportFinishMetrics(stateDir, flags), null, 2));
+      return 0;
+    }
     if (command === 'status') return commandStatus(flags, config);
     if (command === 'create' || command === 'begin') return await commandCreate(flags, positional, config);
     if (command === 'finish' || command === 'end') return await commandFinish(flags, positional, config);

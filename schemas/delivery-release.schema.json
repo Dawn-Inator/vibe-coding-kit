@@ -10,6 +10,14 @@
     "adapters"
   ],
   "additionalProperties": false,
+  "if": { "properties": { "adapters": { "not": { "required": ["verifyDelivery"] } } } },
+  "then": {
+    "properties": {
+      "environments": {
+        "additionalProperties": { "properties": { "requireDelivery": { "const": false } } }
+      }
+    }
+  },
   "properties": {
     "version": {
       "const": 1
@@ -88,6 +96,10 @@
         "properties": {
           "requireArtifact": {
             "type": "boolean"
+          },
+          "requireDelivery": {
+            "type": "boolean",
+            "description": "Require exact remote and downstream receipt confirmation before admission."
           }
         }
       }
@@ -106,6 +118,10 @@
         },
         "verifyInputs": {
           "$ref": "#/$defs/command"
+        },
+        "verifyDelivery": {
+          "$ref": "#/$defs/command",
+          "description": "Trusted project command. Verify remote and receipts, echo project, revision, environment and artifactSha256, return confirmed:true and stable SHA-256 proofDigest."
         }
       },
       "additionalProperties": false

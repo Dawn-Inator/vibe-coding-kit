@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { createAdaptiveLimit } from '../parallel/adaptive.mjs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
@@ -402,7 +403,7 @@ function usage(state, host) {
     occupants: active.map((x) => `${x.request.project}/${x.request.module}/${x.request.task}`),
   };
 }
-function available(state, host, req) {
+function available(state, host, req, adaptive) {
   const u = usage(state, host);
   if (
     req.exclusiveResource &&
@@ -415,6 +416,7 @@ function available(state, host, req) {
     (!host.exclusive || physical.length === 0) &&
     !physical.some((x) => x.host.exclusive) &&
     physical.length < host.physicalSlots &&
+    (!adaptive || physical.length < adaptive(host, physical.length, state.queue.length)) &&
     KEYS.every(
       (k) =>
         u.resources[k] + req.resources[k] <= host.resources[k] &&
@@ -446,10 +448,23 @@ function drain(state) {
       if (!state.queue.length) break;
       const keys = [...new Set(state.queue.map((x) => x.key))];
       const ordered = keys.sort((a, b) => (state.lastServed.get(a) ?? 0) - (state.lastServed.get(b) ?? 0));
+      // Bound backfill when a wide adaptive request keeps losing to one-slot
+      // jobs. Drain one eligible local host, leaving other hosts independent.
+      const reserved = new Map();
+      for (const item of state.queue) {
+        if (!item.adaptive || item.bypassed < 4) continue;
+        const host = item.hosts.find((h) => h.environment === 'local' && matches(h, item.request));
+        if (host && !reserved.has(host.physicalHost)) reserved.set(host.physicalHost, item);
+      }
       let selected;
       for (const key of ordered) {
         for (const item of state.queue.filter((x) => x.key === key)) {
-          const host = item.hosts.find((h) => matches(h, item.request) && available(state, h, item.request));
+          const host = item.hosts.find(
+            (h) =>
+              (!reserved.has(h.physicalHost) || reserved.get(h.physicalHost) === item) &&
+              matches(h, item.request) &&
+              available(state, h, item.request, item.adaptive),
+          );
           if (host) {
             selected = { item, host };
             break;
@@ -459,6 +474,11 @@ function drain(state) {
       }
       if (!selected) break;
       const { item, host } = selected;
+      for (const queued of state.queue) {
+        if (queued === item) break;
+        if (queued.adaptive && queued.hosts.some((h) => h.physicalHost === host.physicalHost))
+          queued.bypassed++;
+      }
       state.queue.splice(state.queue.indexOf(item), 1);
       item.request.signal?.removeEventListener('abort', item.abort);
       clearTimeout(item.expiryTimer);
@@ -480,7 +500,8 @@ function drain(state) {
     state.draining = false;
   }
 }
-export function createPool(root, { pool, assignedHost } = {}) {
+export function createPool(root, { pool, assignedHost, adaptive = false } = {}) {
+  const limiter = adaptive === false ? null : createAdaptiveLimit(adaptive === true ? {} : adaptive);
   if (
     assignedHost !== undefined &&
     (!assignedHost || typeof assignedHost !== 'object' || Array.isArray(assignedHost))
@@ -513,6 +534,8 @@ export function createPool(root, { pool, assignedHost } = {}) {
             );
           const item = {
             request: req,
+            adaptive: limiter,
+            bypassed: 0,
             execute: async (host) => {
               const directory = process.env.KIT_HOST_LOCK_DIRECTORY;
               if (!directory) {
@@ -591,7 +614,7 @@ export function createPool(root, { pool, assignedHost } = {}) {
             item.expiryTimer = setTimeout(() => drain(state), delay);
             item.expiryTimer.unref();
           }
-          if (!hosts.some((h) => available(state, h, req))) {
+          if (!hosts.some((h) => available(state, h, req, limiter))) {
             const busy = hosts
               .map((h) => `${h.id}: ${usage(state, h).occupants.join(', ') || 'resource capacity'}`)
               .join('; ');

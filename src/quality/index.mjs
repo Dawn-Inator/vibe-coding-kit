@@ -736,7 +736,7 @@ export async function runQuality(root, options = {}) {
   )
     throw new Error('Invalid assigned host');
   const runId = `r-${randomUUID()}`;
-  const pool = createPool(root, { pool: options.pool, assignedHost: options.assignedHost });
+  const pool = createPool(root, { pool: options.pool, assignedHost: options.assignedHost, adaptive: options.adaptive });
   await atomic(
     root,
     `.kit-delivery/runs/${runId}/run.json`,
@@ -905,6 +905,7 @@ export async function run(root, action, options = {}) {
       'pool',
       'changedFrom',
       'onlyChanged',
+      'adaptive',
     ]);
     for (const key of Object.keys(options))
       if (!allowed.has(key)) throw new Error(`Unsupported quality option: ${key}`);
@@ -913,6 +914,11 @@ export async function run(root, action, options = {}) {
       ![true, false, 'yes', 'no', 'true', 'false'].includes(options.onlyChanged)
     )
       throw new Error('onlyChanged must be yes or no');
+    if (options.adaptive !== undefined) {
+      if (!['run', 'retry'].includes(action) || ![true, false, 'yes', 'no'].includes(options.adaptive))
+        throw new Error('adaptive must be yes or no on run or retry');
+      options = { ...options, adaptive: [true, 'yes'].includes(options.adaptive) };
+    }
     if (action === 'plan') {
       const cfg = await config(root);
       const modules = options.module

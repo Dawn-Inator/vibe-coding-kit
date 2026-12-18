@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { commit, fixtureEnv, git, makeProject } from '../support/submodule-fixture.mjs';
+import { cleanupTempDirs } from '../support/temp-dirs.mjs';
+
+after(cleanupTempDirs);
+
+const cli = fileURLToPath(new URL('../../src/worktrees/cli.mjs', import.meta.url));
+
+function fixture(scenario) {
+  const { root, project } = makeProject();
+  const config = join(project, '.vibe-coding/project.config.json');
+  const settings = JSON.parse(readFileSync(config, 'utf8'));
+  settings.identity = { name: 'Lifecycle CI Agent', email: 'lifecycle-agent@example.com' };
+  settings.adapter = 'adapter.mjs';
+  settings.worktrees = { verifyOutsideLock: true, stateDir: join(root, 'state') };
+  writeFileSync(config, JSON.stringify(settings));
+  writeFileSync(join(project, 'adapter.mjs'), `
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+export const adapterContract = { schemaVersion: 1, hooks: { verifyCandidate: 'verify', beforePush: 'admit' } };
+const { TRACE, LOCK, SCENARIO, MAIN } = process.env;
+export function verify({remoteRef, baseSha, candidateSha, remoteTrackingRef}) {
+  const first = !existsSync(TRACE);
+  appendFileSync(TRACE, JSON.stringify({remoteRef, baseSha, candidateSha, remoteTrackingRef, locked: existsSync(LOCK)}) + '\\n');
+  if (SCENARIO === 'always' || (SCENARIO === 'once' && first)) {
+    const git = (...args) => execFileSync('git', args, {cwd: MAIN});
+    const next = git('-c','user.name=Sibling','-c','user.email=sibling@example.org',
+      'commit-tree', baseSha + '^{tree}', '-p', baseSha, '-m', 'sibling').toString().trim();
+    git('update-ref', 'refs/heads/main', next, baseSha);
+  }
+  if (SCENARIO === 'reject') return false;
+}
+export function admit() {
+  if (!existsSync(LOCK)) throw new Error('admission missing lock');
+  if (SCENARIO === 'dirty') writeFileSync('unexpected', 'stop');
+}
+`);
+  const base = commit(project, 'configure outside verification');
+  const remote = join(root, 'origin.git');
+  git(root, ['init', '--bare', '--initial-branch=main', remote]);
+  git(project, ['remote', 'add', 'origin', remote]);
+  git(project, ['push', '-u', 'origin', 'main']);
+  const env = {
+    ...fixtureEnv, WTG_WORKTREE_TOOL: 'claude', WTG_CONFIG_PATH: '',
+    GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'protocol.file.allow', GIT_CONFIG_VALUE_0: 'always',
+    TRACE: join(root, 'trace'), LOCK: join(root, 'state/finish.lock'), SCENARIO: scenario, MAIN: remote,
+  };
+  const run = (cwd, ...args) => spawnSync(process.execPath, [cli, ...args], { cwd, env, encoding: 'utf8', timeout: 600000 });
+  const create = run(project, 'create', '--name', 'outside', '--worktree-root', join(root, 'tasks'));
+  assert.equal(create.status, 0, create.stderr);
+  const tree = git(project, ['worktree', 'list', '--porcelain']).stdout.split('\n').filter(l => l.startsWith('worktree '))[1].slice(9);
+  writeFileSync(join(tree, 'change'), 'work\n');
+  return {
+    base, tree,
+    tip: () => git(remote, ['rev-parse', 'refs/heads/main']).stdout.trim(),
+    trace: () => readFileSync(env.TRACE, 'utf8').trim().split('\n').map(line => JSON.parse(line)),
+    finish: (...flags) => run(tree, 'finish', '--no-wait', ...flags),
+  };
+}
+
+test('remote movement forces fresh out-of-lock verification on the new immutable base', () => {
+  const f = fixture('once');
+  const result = f.finish();
+  assert.equal(result.status, 0, result.stderr);
+  const rows = f.trace();
+  assert.equal(rows.length, 2);
+  for (const row of rows) {
+    assert.equal(row.locked, false);
+    assert.equal(row.remoteRef, row.baseSha);
+    assert.equal(row.remoteTrackingRef, 'origin/main');
+  }
+  assert.equal(rows[0].baseSha, f.base);
+  assert.notEqual(rows[1].baseSha, f.base);
+  assert.notEqual(rows[0].candidateSha, rows[1].candidateSha);
+  assert.equal(f.tip(), rows[1].candidateSha);
+  assert.ok(!existsSync(f.tree));
+});
+
+test('perpetually moving base refuses after five validations and keeps local work', () => {
+  const f = fixture('always');
+  const result = f.finish();
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /after 5 attempts/);
+  assert.equal(f.trace().length, 5);
+  assert.ok(!f.trace().some(row => row.candidateSha === f.tip()));
+  assert.ok(existsSync(f.tree));
+});
+
+for (const scenario of ['reject', 'dirty', 'no-push']) {
+  test(`outside verification retains candidate and remote on ${scenario}`, () => {
+    const f = fixture(scenario);
+    const result = f.finish(...(scenario === 'no-push' ? ['--no-push'] : []));
+    assert.equal(result.status, scenario === 'no-push' ? 0 : 1, result.stderr);
+    assert.equal(f.tip(), f.base);
+    assert.ok(existsSync(f.tree));
+    assert.equal(f.trace()[0].locked, false);
+  });
+}

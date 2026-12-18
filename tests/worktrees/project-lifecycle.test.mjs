@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after } from 'node:test';
 
+import { listDeliveries } from '../../src/delivery/queue.mjs';
+import { reportFinishMetrics } from '../../src/worktrees/finish-metrics.mjs';
 import { main } from '../../src/worktrees/cli.mjs';
 import { isPathWithin, samePathIdentity } from '../../src/lib/path-identity.mjs';
 import { cleanupTempDirs } from '../support/temp-dirs.mjs';
@@ -15,7 +17,7 @@ after(() => {
   roots.forEach((root) => rmSync(root, { recursive: true, force: true }));
 });
 
-async function configureCli(fn, { maxHoldMs } = {}) {
+async function configureCli(fn, { maxHoldMs, queuedDelivery = false } = {}) {
   const original = {
     cwd: process.cwd(),
     configPath: process.env.WTG_CONFIG_PATH,
@@ -33,6 +35,7 @@ async function configureCli(fn, { maxHoldMs } = {}) {
   const configPath = join(configDir, 'config.json');
   writeFileSync(configPath, JSON.stringify({
     identity: { name: 'Lifecycle CI Agent', email: 'lifecycle-agent@example.com' },
+    ...(queuedDelivery ? { verifyOutsideLock: true, queuedDelivery: true, serializeVerification: true } : {}),
     ...(maxHoldMs ? { queue: { maxHoldMs } } : {}),
   }));
   process.env.WTG_CONFIG_PATH = configPath;
@@ -68,16 +71,21 @@ async function withCwd(cwd, fn) {
   finally { process.chdir(original); }
 }
 
-function installLifecycleAdapter(project, root, hookPhases = ['afterCreate', 'beforeCandidate', 'verifyCandidate', 'beforePush', 'afterLand']) {
+function installLifecycleAdapter(project, root, hookPhases = ['afterCreate', 'beforeCandidate', 'verifyCandidate', 'beforePush', 'afterLand'], version = 1) {
   const adapterPath = join(project, 'engineering/automation/vibe-coding/project-adapter.mjs');
   mkdirSync(join(project, 'engineering/automation/vibe-coding'), { recursive: true });
   const hooks = Object.fromEntries(hookPhases.map((phase) => [phase, 'record']));
   writeFileSync(adapterPath, `
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-export const adapterContract = { schemaVersion: 1, hooks: ${JSON.stringify(hooks)} };
+export const adapterContract = { schemaVersion: ${version}, hooks: ${JSON.stringify(hooks)} };
 export async function record(context) {
   appendFileSync(process.env.LIFECYCLE_TEST_LOG, JSON.stringify({ phase: context.phase, pid: process.pid, candidateSha: context.candidateSha, pin: context.pin }) + '\\n');
+  if (context.phase === 'planDelivery') return 'queue';
+  if (context.phase === 'executeDelivery') {
+    if (!context.id || !context.head || context.baseBranch !== 'main') throw new Error('missing delivery identity');
+    return 'done';
+  }
   if (process.env.LIFECYCLE_FAIL_PHASE === context.phase) throw new Error('fixture hook rejected');
   if (process.env.LIFECYCLE_MUTATE_PHASE === context.phase) writeFileSync(join(context.projectRoot, 'README.md'), 'adapter mutation\\n');
   if (process.env.LIFECYCLE_HANG_PHASE === context.phase) await new Promise(() => {});
@@ -96,12 +104,12 @@ export async function record(context) {
   return { remote, baseSha: git(remote, ['rev-parse', 'refs/heads/main']).stdout.trim() };
 }
 
-function makeLifecycleRepo({ hookPhases } = {}) {
+function makeLifecycleRepo({ hookPhases, version } = {}) {
   const fixture = makeProject();
   roots.push(fixture.root);
   const log = join(fixture.root, 'lifecycle.jsonl');
   writeFileSync(log, '');
-  const { remote, baseSha } = installLifecycleAdapter(fixture.project, fixture.root, hookPhases);
+  const { remote, baseSha } = installLifecycleAdapter(fixture.project, fixture.root, hookPhases, version);
   return { ...fixture, remote, baseSha, log, worktreeRoot: join(fixture.root, 'worktrees') };
 }
 
@@ -263,4 +271,37 @@ test('an afterLand hold timeout preserves timeout type and reports that push alr
   await waitForPidExit(hangingHook.pid);
   assert.notEqual(git(fixture.remote, ['rev-parse', 'refs/heads/main']).stdout.trim(), fixture.baseSha);
   assertWorktreeAndBranchRetained(fixture, worktreePath);
+});
+
+test('queued finish records the exact remote SHA and a worker completes once after checkout removal', async () => {
+  const fixture = makeLifecycleRepo({ version: 2, hookPhases: [
+    'verifyCandidate', 'beforePush', 'afterLand', 'planDelivery', 'executeDelivery', 'reconcileDelivery',
+  ] });
+  await configureCli(async () => {
+    process.env.LIFECYCLE_TEST_LOG = fixture.log;
+    const path = await createWorktree(fixture);
+    writeFileSync(join(path, 'README.md'), 'queue lifecycle task\n');
+    assert.equal(await withCwd(path, () => main(['finish', '--no-wait'])), 0);
+    assert.ok(!git(fixture.project, ['worktree', 'list', '--porcelain']).stdout.includes(path));
+    const state = join(fixture.project, '.git/worktree-guard-state');
+    const jobs = listDeliveries(state);
+    assert.equal(jobs.length, 1);
+    assert.equal(jobs[0].status, 'ready');
+    assert.equal(jobs[0].head, git(fixture.remote, ['rev-parse', 'main']).stdout.trim());
+    const metrics = reportFinishMetrics(state);
+    assert.equal(metrics.outcomes.landed_pending, 1);
+    assert.equal(metrics.phases.verifyCandidate.count, 1);
+    assert.equal(metrics.phases.verificationQueue.count, 1);
+    assert.ok(metrics.counters.lockHeldMs.total > 0);
+    await withCwd(fixture.project, async () => {
+      assert.equal(await main(['metrics', '--since', '7d']), 0);
+      assert.equal(await main(['delivery']), 0);
+      for (let i = 0; i < 2; i++) {
+        assert.equal(await main(['delivery', '--execute', 'yes', '--remote', 'origin', '--base', 'main']), 0);
+      }
+    });
+    assert.equal(listDeliveries(state)[0].status, 'done');
+    assert.deepEqual(readFileSync(fixture.log, 'utf8').trim().split('\n').map(line => JSON.parse(line).phase),
+      ['verifyCandidate', 'beforePush', 'planDelivery', 'executeDelivery']);
+  }, { queuedDelivery: true });
 });

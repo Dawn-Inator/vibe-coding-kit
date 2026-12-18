@@ -5,8 +5,11 @@
   "description": "Consumer lifecycle hooks are named module exports; the kit invokes them without shell evaluation.",
   "type": "object",
   "required": ["schemaVersion", "hooks"],
+  "if": { "properties": { "schemaVersion": { "const": 2 } } },
+  "then": { "properties": { "hooks": { "required": ["afterLand", "planDelivery", "executeDelivery", "reconcileDelivery"] } } },
+  "else": { "properties": { "hooks": { "properties": { "planDelivery": false, "executeDelivery": false, "reconcileDelivery": false } } } },
   "properties": {
-    "schemaVersion": { "const": 1 },
+    "schemaVersion": { "enum": [1, 2] },
     "hooks": {
       "type": "object",
       "properties": {
@@ -14,6 +17,9 @@
         "beforeCandidate": { "type": "string", "minLength": 1 },
         "verifyCandidate": { "type": "string", "minLength": 1 },
         "beforePush": { "type": "string", "minLength": 1 },
+        "planDelivery": { "type": "string", "minLength": 1 },
+        "executeDelivery": { "type": "string", "minLength": 1 },
+        "reconcileDelivery": { "type": "string", "minLength": 1 },
         "afterLand": { "type": "string", "minLength": 1 }
       },
       "additionalProperties": false

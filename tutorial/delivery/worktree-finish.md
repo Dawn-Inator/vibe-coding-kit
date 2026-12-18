@@ -1,0 +1,115 @@
+# Concurrent worktree delivery
+
+## Rollout
+
+Use Node 26. Keep the existing adapter and collect a baseline in the consumer.
+
+```sh
+node .vibe-coding/kit/cli.mjs worktree metrics --since 7d
+```
+
+The shared Git state directory retains up to 500 local finish records. Branch labels are hashed.
+Duration and phase summaries are in milliseconds. Repeated phase visits are summed per run.
+Incomplete and unreadable records are counted separately. Lock time covers work inside the shared
+finish lock, including inline delivery and cleanup. A timing record never grants acceptance.
+Compare equivalent changes and compare the time to a confirmed downstream revision separately.
+
+### Verify outside the shared lock
+
+In the consumer's existing project configuration set `worktrees.verifyOutsideLock` to true.
+Ensure all active clients support the mode and that concurrent checks have isolated outputs,
+databases, credentials and ports. The project must bound expensive concurrent jobs. Keep all
+mandatory candidate checks. The adapter must accept an immutable Git object id as
+`verifyCandidate.context.remoteRef` and `baseSha`. Use `remoteTrackingRef` for display.
+Review hooks that previously relied on serialization or resolved a moving branch themselves.
+
+For a single cross-worktree verification lane set `worktrees.serializeVerification` to true.
+This queues expensive verification locally before fetching the base. The verification lane
+is released before joining the landing queue. It can overlap inline delivery of an earlier
+revision. Measure its wait separately in verificationQueue. Existing clients must upgrade
+before they can participate in this coordination.
+
+A per-worktree lease protects preparation. Finish integrates and validates a candidate, then
+acquires the shared lock to check the target, run final admission and push the verified SHA.
+If the target moved, it leaves the shared lock and starts a new round, up to five rounds.
+A conflicting rebase, changed candidate or ambiguous push requires inspection. Never force push.
+The current implementation re-runs the full project verifier on replan. No test result is
+automatically imported from disk. With this setting alone, afterLand still runs under the shared lock.
+
+### Optional delivery queue
+
+Only enable `worktrees.queuedDelivery` together with outside verification, a trusted v2
+adapter and a scheduled worker. Use a single host and a shared per-repository Git state directory
+on local storage. Different clones, hosts and independent pushers do not share this queue.
+Do not use this mode for projects requiring every remote update to be discovered across hosts,
+or when the adapter cannot deliver a historical landed SHA safely. Use protected target branches.
+The queue records one tip per managed push. It does not coalesce revisions.
+
+The adapter exports schemaVersion 2 with named handlers for all four of these hooks in addition
+to its existing checks. Keep each handler in the project's trusted adapter module.
+
+| Hook | Required behavior |
+| --- | --- |
+| planDelivery | Pure, fast decision before push. Return the string queue or inline. Missing or invalid responses block push. |
+| afterLand | Synchronous fallback for inline plans and configurations with queueing off. |
+| executeDelivery | Check the configured canonical destination and read the exact landed head from Git. Persist idempotent per-target receipts and return done only after remote confirmation. |
+| reconcileDelivery | Read actual external state after a failure or interruption. Return done if confirmed, retry if repeating the effect is safe, or unknown to block. |
+
+From a trusted maintained checkout with the same common Git directory run these commands.
+
+```sh
+node .vibe-coding/kit/cli.mjs worktree delivery
+node .vibe-coding/kit/cli.mjs worktree delivery --execute yes --remote origin --base main
+```
+
+The first command lists jobs. The second drains a bounded snapshot and exits nonzero on a
+blocked job. Arrange recurring invocation in the project's existing trusted executor. No daemon
+is installed. Use a stable worker checkout with reviewed policy. It receives id, head, remote,
+baseBranch and remoteRef. Never use working directory contents as an implicit source snapshot.
+Version project policies so workers can safely handle outstanding revisions.
+
+SQLite records an intent before pushing. Push confirmation makes it ready. An interrupted intent
+requires fresh remote ancestry proof. Absent or unknown revisions block the queue. Investigate
+the actual destination and remote history before resolving an intent. Only after definitive
+rejection may a trusted operator use rejectDelivery with the matching generation token in
+src/delivery/queue.mjs. Never clear an uncertain external effect by deleting the database.
+A dead worker or failed publication requires project reconciliation. The job id is stable
+across retries. Module success, source landing and release approval remain separate.
+
+For rollback, pause producers, reconcile and drain outstanding work, then disable queueing
+before removing v2 handlers. Disable outside verification separately to restore the original
+verification path. Retain the database and receipts through recovery.
+
+## Project-owned test planning
+
+Use `src/quality/impact.mjs` in a trusted project verifier. Declare literal file or directory roots,
+module dependencies, task ownership and the existing parallel task DAG. Compute changed paths
+from two full revisions with gitChangedPaths. planImpact selects downstream consumers and required
+prerequisites. Supply shared policy paths as globalInputs. Unknown paths, empty diffs and
+unassigned tasks cause full selection. Invalid graphs stop execution. Review mappings against
+the previous verifier before relying on them.
+
+runImpactPlan accepts a private createEvidenceSession, candidateSha, contextFor and optional
+limit, signal and onResult. Its executor returns a matching task id and status. Reuse lasts
+only for the lifetime of that coordinator process. Explicit deterministic and isolated flags,
+complete policy, environment, input and dependency SHA-256 digests, and reusable prerequisites
+are required. The project computes these digests from immutable inputs including the actual
+tools and test definitions. Omit them if completeness cannot be established. Keep final
+candidate and release decisions bound to the actual revision. Never accept candidate-authored
+JSON as trusted proof.
+
+For local resource-aware admission opt into `delivery quality run --adaptive yes` or
+`delivery quality retry --adaptive yes` with the usual revision and module options.
+Local load and free memory can reduce new admissions. Existing hard limits, isolation and
+cross-process leases still apply. The feedback loop is per process and cannot infer remote load.
+
+## Release policy
+
+To require confirmed delivery in a release environment, set that environment's
+`requireDelivery` to true in `.vibe-coding/delivery/release.json` and configure an
+`adapters.verifyDelivery` command. The project must verify the actual destination and
+every required service receipt. The local queue's done flag alone cannot prove delivery.
+The command receives project, revision, environment and artifactSha256 (possibly null)
+as JSON on stdin. Echo all four fields, confirmed set to true and a stable proofDigest
+of the verified evidence (64 lowercase SHA-256 hex characters). Changing the proof
+invalidates the candidate. Preserve the proof across retries of the same validation.

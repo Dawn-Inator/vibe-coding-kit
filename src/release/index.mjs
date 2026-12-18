@@ -94,9 +94,13 @@ export async function config(root) {
   for (const [name, policy] of Object.entries(c.environments)) {
     id(name, 'environment');
     if (!policy || typeof policy.requireArtifact !== 'boolean') throw new Error('Invalid environment policy');
+    if (Object.hasOwn(policy, 'requireDelivery') && typeof policy.requireDelivery !== 'boolean')
+      throw new Error('Invalid requireDelivery policy');
+    if (policy.requireDelivery && !commandValid(c.adapters.verifyDelivery))
+      throw new Error('Delivery policy requires a verifyDelivery adapter');
   }
   for (const [name, cmd] of Object.entries(c.adapters))
-    if (!['deploy', 'readback', 'rollback', 'verifyInputs'].includes(name) || !commandValid(cmd))
+    if (!['deploy', 'readback', 'rollback', 'verifyInputs', 'verifyDelivery'].includes(name) || !commandValid(cmd))
       throw new Error('Invalid adapter');
   return c;
 }
@@ -258,6 +262,26 @@ function validateShardEvidence(task, result) {
   )
     throw new Error(`Incomplete shard evidence: ${task.id}`);
 }
+// The trusted verifier must inspect the actual remote and exact downstream
+// receipts. Queue completion or a locally cached successful job is insufficient.
+async function deliveryProof(root, c, { revision, environment, artifact }) {
+  const binding = { project: c.project, revision, environment, artifactSha256: artifact?.sha256 ?? null };
+  const result = await adapter(c, 'verifyDelivery', root, binding);
+  if (result?.confirmed !== true || typeof result.proofDigest !== 'string' ||
+      !shaPattern.test(result.proofDigest) || /^0+$/.test(result.proofDigest) ||
+      Object.entries(binding).some(([key, value]) => result[key] !== value))
+    throw new Error('Delivery not confirmed or proof binding mismatch');
+  return result.proofDigest;
+}
+
+async function assertCurrentDelivery(root, c, candidate) {
+  if (!c.environments[candidate.environment].requireDelivery) return;
+  const latest = await config(root);
+  if (candidate.configDigest !== hash(JSON.stringify(latest)) ||
+      candidate.deliveryProofDigest !== await deliveryProof(root, latest, candidate))
+    throw new Error('Delivery proof or policy changed');
+}
+
 async function snapshot(root, c, options) {
   const revision = options.revision;
   if (typeof revision !== 'string' || !revision || revision.length > 200 || /[\x00-\x1f]/.test(revision))
@@ -375,6 +399,9 @@ async function snapshot(root, c, options) {
     revision,
     environment,
     artifact: built,
+    ...(policy.requireDelivery ? {
+      deliveryProofDigest: await deliveryProof(root, c, { revision, environment, artifact: built }),
+    } : {}),
     receipts,
     integrations,
     configDigest: hash(JSON.stringify(c)),
@@ -633,6 +660,7 @@ export async function run(root, action, options = {}) {
         const response = await adapter(c, 'deploy', root, { candidate: current, approval: 'yes' });
         const readback = await adapter(c, 'readback', root, { candidate: current, response });
         verifyReadback(readback, current);
+        await assertCurrentDelivery(root, c, current);
         const record = {
           version: 1,
           type: 'deployment',
@@ -691,6 +719,7 @@ export async function run(root, action, options = {}) {
         throw new Error('Rollback artifact missing');
       if (options.environment !== target.candidate.environment)
         throw new Error('Explicit environment must match target');
+      await assertCurrentDelivery(root, c, target.candidate);
       if (options.check) return { ok: true, preview: true, target: target.candidate };
       if (options.approve !== 'yes') throw new Error('Rollback requires --approve yes');
       if (!c.adapters.rollback || !c.adapters.readback)
@@ -699,6 +728,7 @@ export async function run(root, action, options = {}) {
         const response = await adapter(c, 'rollback', root, { candidate: target.candidate, approval: 'yes' });
         const readback = await adapter(c, 'readback', root, { candidate: target.candidate, response });
         verifyReadback(readback, target.candidate);
+        await assertCurrentDelivery(root, c, target.candidate);
         const record = {
           version: 1,
           type: 'rollback',

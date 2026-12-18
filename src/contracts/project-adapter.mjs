@@ -12,6 +12,8 @@ const PHASES = Object.freeze([
   'beforePush',
   'afterLand',
 ]);
+const DELIVERY_PHASES = Object.freeze(['planDelivery', 'executeDelivery', 'reconcileDelivery']);
+const V2_PHASES = Object.freeze([...PHASES, ...DELIVERY_PHASES]);
 let importSequence = 0;
 const MAX_CONTEXT_BYTES = 256 * 1024;
 const MAX_PROTOCOL_BYTES = 1024 * 1024;
@@ -77,7 +79,10 @@ import { writeSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 const [adapterPath, phase, contextText] = process.argv.slice(1);
 const respond = (message) => writeSync(3, JSON.stringify(message));
-const phases = ['afterCreate', 'beforeCandidate', 'verifyCandidate', 'beforePush', 'afterLand'];
+const PHASES = ${JSON.stringify(PHASES)};
+const DELIVERY_PHASES = ${JSON.stringify(DELIVERY_PHASES)};
+const V2_PHASES = ${JSON.stringify(V2_PHASES)};
+${validateContract.toString()}
 const cleanupOrphanedHook = () => {
   if (process.platform === 'win32') {
     spawnSync('taskkill.exe', ['/PID', String(process.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: 5000 });
@@ -96,14 +101,8 @@ process.once('disconnect', () => { if (!closingNormally) cleanupOrphanedHook(); 
 try {
   const context = JSON.parse(contextText);
   const adapter = await import(pathToFileURL(adapterPath).href);
-  const contract = adapter.adapterContract;
-  if (!contract || typeof contract !== 'object' || Array.isArray(contract) || contract.schemaVersion !== 1 ||
-      !contract.hooks || typeof contract.hooks !== 'object' || Array.isArray(contract.hooks) ||
-      Object.keys(contract).some((key) => !['schemaVersion', 'hooks'].includes(key)))
-    throw new Error('project adapter has an invalid contract in the fresh module graph');
+  const contract = validateContract(adapter.adapterContract, adapterPath);
   for (const [hookPhase, name] of Object.entries(contract.hooks)) {
-    if (!phases.includes(hookPhase) || typeof name !== 'string' || !name.trim())
-      throw new Error('project adapter has an invalid hook declaration in the fresh module graph');
     if (typeof adapter[name] !== 'function')
       throw new Error('project adapter hook handler is missing in the fresh module graph');
   }
@@ -133,16 +132,19 @@ function isWithin(root, target) {
 function validateContract(value, modulePath) {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error(`project adapter ${modulePath} must export adapterContract`);
-  if (value.schemaVersion !== 1 || !value.hooks || typeof value.hooks !== 'object' || Array.isArray(value.hooks))
+  if (![1, 2].includes(value.schemaVersion) || !value.hooks || typeof value.hooks !== 'object' || Array.isArray(value.hooks))
     throw new Error(`project adapter ${modulePath} has an invalid contract`);
+  const phases = value.schemaVersion === 2 ? V2_PHASES : PHASES;
+  if (value.schemaVersion === 2 && ['afterLand', ...DELIVERY_PHASES].some(key => !Object.hasOwn(value.hooks, key)))
+    throw new Error(`project adapter ${modulePath} has an invalid contract: v2 requires delivery hooks and afterLand fallback`);
   for (const key of Object.keys(value))
     if (!['schemaVersion', 'hooks'].includes(key)) throw new Error(`project adapter contract has unknown field: ${key}`);
   for (const [phase, handlerName] of Object.entries(value.hooks)) {
-    if (!PHASES.includes(phase)) throw new Error(`project adapter contract has unknown hook: ${phase}`);
+    if (!phases.includes(phase)) throw new Error(`project adapter contract has unknown hook: ${phase}`);
     if (typeof handlerName !== 'string' || !handlerName.trim())
       throw new Error(`project adapter hook ${phase} must name an exported handler`);
   }
-  return Object.freeze({ schemaVersion: 1, hooks: Object.freeze({ ...value.hooks }) });
+  return Object.freeze({ schemaVersion: value.schemaVersion, hooks: Object.freeze({ ...value.hooks }) });
 }
 
 async function resolveConfiguredAdapter({ projectRoot }) {
@@ -219,7 +221,7 @@ export async function loadProjectAdapter({ projectRoot }) {
  * Unsuccessful and skipped results fail closed.
  */
 export async function runProjectHook({ projectRoot, phase, context = {}, signal }) {
-  if (!PHASES.includes(phase)) throw new Error(`unknown project adapter phase: ${phase}`);
+  if (!V2_PHASES.includes(phase)) throw new Error(`unknown project adapter phase: ${phase}`);
   const adapter = await resolveConfiguredAdapter({ projectRoot });
   if (!adapter.applicable) return Object.freeze({ applicable: false, phase, ok: true });
   if (!context || typeof context !== 'object' || Array.isArray(context))

@@ -425,3 +425,63 @@ console.log(JSON.stringify({passed:process.argv.length-2,failed:0,skipped:0}));
   assert.equal(result.ok, false);
   assert.match(result.error, /shard evidence/);
 });
+
+test('delivery policy requires confirmed exact proof, rejects drift before and after deployment', async (t) => {
+  const root = await fixture(t);
+  const configPath = path.join(root, '.vibe-coding/delivery/release.json');
+  const cfg = JSON.parse(await readFile(configPath, 'utf8'));
+  cfg.environments.dev.requireDelivery = true;
+  await writeFile(configPath, JSON.stringify(cfg));
+  assert.match((await run(root, 'check')).error, /verifyDelivery/);
+
+  for (const action of ['verifyDelivery', 'deploy', 'readback', 'rollback'])
+    cfg.adapters[action] = ['node', 'delivery.mjs', action];
+  await writeFile(configPath, JSON.stringify(cfg));
+  await writeFile(path.join(root, 'delivery.mjs'), `
+import { readFileSync, writeFileSync } from 'node:fs';
+const payload = JSON.parse(readFileSync(0, 'utf8'));
+const state = '.kit-delivery/proof.json';
+const proof = JSON.parse(readFileSync(state));
+const action = process.argv[2];
+if (action === 'verifyDelivery') {
+  if (proof.next) writeFileSync(state, JSON.stringify(proof.next));
+  console.log(JSON.stringify({...payload, ...proof}));
+} else {
+  const { revision, environment } = payload.candidate;
+  if (action === 'deploy' && proof.mutate) writeFileSync(state, '{}');
+  console.log(JSON.stringify({ revision, environment, artifactSha256: null }));
+}
+`);
+  const quality = await runQuality(root, { revision: 'demo-1', pool: 'local' });
+  assert.equal(quality.ok, true);
+  const opts = { revision: 'demo-1', runId: quality.runId };
+  const proof = { confirmed: true, proofDigest: 'a'.repeat(64) };
+  const changed = { ...proof, proofDigest: 'b'.repeat(64) };
+  const put = (patch) => writeFile(path.join(root, '.kit-delivery/proof.json'), JSON.stringify({ ...proof, ...patch }));
+  for (const invalid of [
+    { confirmed: false }, { proofDigest: 'invalid' }, { project: 'other' }, { environment: 'stg' },
+    { revision: 'other' }, { artifactSha256: 'a'.repeat(64) },
+  ]) {
+    await put(invalid);
+    assert.match((await run(root, 'deploy', { ...opts, check: true })).error, /Delivery not confirmed/);
+  }
+  await put({ next: changed });
+  assert.match((await run(root, 'check', opts)).error, /Candidate changed/);
+  await put({});
+  const candidate = await run(root, 'check', opts);
+  assert.equal(candidate.ok, true, candidate.error);
+  assert.equal(candidate.candidate.deliveryProofDigest, proof.proofDigest);
+  const deploy = { ...opts, candidate: candidate.evidencePath, approve: 'yes' };
+  await put(changed);
+  assert.match((await run(root, 'deploy', deploy)).error, /stale/);
+  await put({});
+  const deployed = await run(root, 'deploy', deploy);
+  assert.equal(deployed.ok, true, deployed.error);
+  await put(changed);
+  const rollback = { deployment: deployed.evidencePath, environment: 'dev', check: true };
+  assert.match((await run(root, 'rollback', rollback)).error, /Delivery proof/);
+  await put({ mutate: true });
+  assert.match((await run(root, 'deploy', deploy)).error, /reconcile/);
+  await put({});
+  assert.match((await run(root, 'deploy', deploy)).error, /Unreconciled/);
+});
