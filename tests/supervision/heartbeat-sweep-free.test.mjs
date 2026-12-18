@@ -396,3 +396,50 @@ test('unlanded output/branch without a tagged proof is a base-on-branch FREE can
   assert.match(formatFree(result), /\[base-on-branch\].*begin on claude\/carrier0, land after it/);
   assert.deepEqual(result.blocked.map((b) => [b.id, b.cls]), [['I3', 'proof'], ['I4', 'proof'], ['I5', 'proof'], ['I6', 'proof']]);
 });
+
+test('cursor/* and antigravity/* branches participate in write-set checks, base-on-branch classification, and in-flight evidence', () => {
+  const root = mkdtempSync(join(tmpdir(), 'hb-free-cur-agy-'));
+  dirs.push(root);
+  const repo = join(root, 'repo');
+  mkdirSync(repo);
+  git(repo, ['init', '--quiet', '--initial-branch=develop']);
+  git(repo, ['config', 'commit.gpgsign', 'false']);
+  commitAt(repo, { 'seed.txt': 'seed\n' }, 'base', '2026-10-01T00:00:00Z');
+  git(repo, ['update-ref', 'refs/remotes/origin/develop', 'HEAD']);
+
+  for (const [branch, file] of [
+    ['cursor/curunit', 'apps/cursor/a.ts'],
+    ['antigravity/agyunit', 'apps/agy/b.ts'],
+  ]) {
+    const wt = join(root, branch.replace('/', '-'));
+    git(repo, ['worktree', 'add', '-b', branch, wt, 'develop']);
+    commitAt(wt, { [file]: `work on ${branch}\n` }, `work ${branch}`, '2026-10-16T11:00:00Z');
+  }
+
+  const result = run(
+    [
+      row('I1', 'blocked ← write set apps/cursor/a.ts held by cursor/curunit'),
+      row('I2', 'blocked ← write set apps/agy/b.ts'),
+      row('I3', 'blocked ← write set apps/other/c.ts'),
+      row('I4', 'blocked ← cursor/curunit unlanded output', 'CURNEXT follow-up'),
+      row('I5', 'blocked ← antigravity/agyunit unlanded branch', 'AGYNEXT follow-up'),
+      row('I6', 'dispatched CURUNIT'),
+      row('I7', 'dispatched AGYUNIT'),
+      row('I8', 'dispatched CURTASK'),
+      row('I9', 'dispatched AGYTASK'),
+    ],
+    { repo },
+    { psLines: ['cursor-agent --print CURTASK', 'agy run AGYTASK'] },
+  );
+
+  assert.deepEqual(result.blocked.map((b) => [b.id, b.cls]), [['I1', 'overlap'], ['I2', 'overlap']]);
+  assert.deepEqual(result.free.map((f) => [f.id, f.kind]), [
+    ['I3', 'write-set-disjoint'],
+    ['I4', 'base-on-branch'],
+    ['I5', 'base-on-branch'],
+  ]);
+  assert.equal(result.free[1].firstStep, 'begin on cursor/curunit, land after it: CURNEXT follow-up');
+  assert.equal(result.free[2].firstStep, 'begin on antigravity/agyunit, land after it: AGYNEXT follow-up');
+  assert.equal(result.inFlight, 4);
+  assert.deepEqual(result.unverified, []);
+});

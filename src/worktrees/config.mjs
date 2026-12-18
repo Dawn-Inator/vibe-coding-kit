@@ -47,6 +47,16 @@ export const DEFAULT_CONFIG = {
       home: '.codex',
       detectEnv: ['CODEX_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_TASK_ID', 'CODEX_SANDBOX'],
     },
+    cursor: {
+      prefix: 'cursor/',
+      home: '.cursor',
+      detectEnv: ['CURSOR_AGENT', 'CURSOR_SESSION_ID'],
+    },
+    antigravity: {
+      prefix: 'antigravity/',
+      home: '.gemini/antigravity',
+      detectEnv: ['ANTIGRAVITY_AGENT', 'ANTIGRAVITY_CONVERSATION_ID', 'ANTIGRAVITY_TRAJECTORY_ID'],
+    },
   },
   defaultTool: 'claude',
 
@@ -55,7 +65,7 @@ export const DEFAULT_CONFIG = {
   // -- hooks.mjs renders the bash `case` arm directly from these arrays so
   // the two can never drift (both import from this same config object, never
   // duplicate the list).
-  aiCliExecutableNames: ['claude', 'claude-code', 'codex', 'codex-cli'],
+  aiCliExecutableNames: ['claude', 'claude-code', 'codex', 'codex-cli', 'cursor-agent', 'agy', 'antigravity-cli'],
   scriptRuntimeExecutableNames: ['node', 'nodejs', 'bun', 'deno'],
 
   // Git-config namespace for per-worktree managed metadata
@@ -321,6 +331,22 @@ export function loadConfig(overridePath, env = process.env) {
   }
 
   return merged;
+}
+
+/**
+ * Unique branch-prefix namespaces (trailing slashes stripped) across the
+ * configured tools, e.g. `['claude', 'codex', 'cursor', 'antigravity']`.
+ *
+ * @param {Partial<typeof DEFAULT_CONFIG>} [config]
+ * @returns {string[]}
+ */
+export function toolBranchNamespaces(config = DEFAULT_CONFIG) {
+  const tools = config?.tools && typeof config.tools === 'object' ? config.tools : DEFAULT_CONFIG.tools;
+  return [...new Set(
+    Object.values(tools)
+      .map((tool) => String(tool?.prefix ?? '').replace(/\/+$/, ''))
+      .filter(Boolean),
+  )];
 }
 
 /**

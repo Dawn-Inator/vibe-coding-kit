@@ -90,7 +90,7 @@ Flags:
 
 Rules:
 
-- Never push the temporary managed branch (`claude/*`, `codex/*`, or your project's
+- Never push the temporary managed branch (`claude/*`, `codex/*`, `cursor/*`, `antigravity/*`, or your project's
   equivalent) directly — it is deleted on finish. Only the target base branch is pushed.
 - Commit deliberately while you work: review the diff, write a meaningful message. The
   finish auto-commit is only a fallback for leftover dirty changes.

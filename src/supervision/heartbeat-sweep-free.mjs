@@ -16,7 +16,7 @@
 //   owner        Owner / OTP / stg / prod / approval gate
 //   write-set    reason says "write set": no file paths -> FREE (needs file evidence); with paths ->
 //                `git diff --name-only <base>...<branch>` of every in-flight branch named in the reason
-//                (else every local claude/* branch with a live worktree); no overlap -> FREE,
+//                (else every local managed branch, e.g. claude/*/codex/*/cursor/*/antigravity/*, with a live worktree); no overlap -> FREE,
 //                overlap -> still blocked and the overlapping files are listed
 //   landing      landing-stage or load resource (preflight slot, finish lock, landing in flight, queue,
 //                host load / CPU) -> FREE: start the work now, only the final landing waits
@@ -26,7 +26,7 @@
 //
 // "In flight" is computed from evidence, never from the mere word `dispatched` (2026-10-16, I510: 55 dispatched
 // rows were never closed and inflated the count). A dispatched unit is in flight when a live worktree:end/agent
-// process names it, or a claude/* / codex/* branch for it has commits in the last 24 h that have not landed. A
+// process names it, or a managed branch (`claude/*`, `codex/*`, `cursor/*`, `antigravity/*`) for it has commits in the last 24 h that have not landed. A
 // unit whose branches have all landed (ancestor of the base, or every commit patch-id-equivalent upstream) is
 // reported as `stale-dispatched` and not counted; a unit with no evidence at all is `unverified`, not counted.
 //
@@ -40,16 +40,36 @@ import { execFile, spawnSync } from 'node:child_process';
 import { basename, dirname, resolve } from 'node:path';
 
 import { sanitizedGitEnv } from '../git-environment.mjs';
+import { DEFAULT_CONFIG, toolBranchNamespaces } from '../worktrees/config.mjs';
 import { findBlockedProofTag, waitsOnUnlandedBranch } from './heartbeat-blocked-reason.mjs';
 
 const GIT_TIMEOUT_MS = 10_000;
 const FILE_EXT = 'mjs|cjs|js|jsx|ts|tsx|py|json|md|ya?ml|sql|sh|toml|css|html|plist|txt';
 const STOP_UNITS = new Set(['OTP', 'CPU', 'SHA', 'UTC', 'ISO', 'API', 'CLI', 'DNS', 'RAM', 'STG', 'PROD', 'HEAD', 'TODO', 'ECS', 'NAT', 'PID']);
 
+const MANAGED_BRANCH_NAMESPACES = toolBranchNamespaces();
+const MANAGED_BRANCH_PREFIX_SOURCE = MANAGED_BRANCH_NAMESPACES
+  .map((ns) => ns.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  .join('|');
+const MANAGED_REF_PATTERNS = [
+  ...MANAGED_BRANCH_NAMESPACES.map((ns) => `refs/heads/${ns}`),
+  ...MANAGED_BRANCH_NAMESPACES.map((ns) => `refs/remotes/origin/${ns}`),
+];
 const OWNER_RE = /\b(owner|otp|stg|staging|prod|production|approval|authori[sz]\w*)\b|紫色|绿色|授权/i;
 const LANDING_RE = /\b(preflight|finish)[- ]?(slots?|locks?|queue|windows?)\b|\bslots?\b|finish\.lock|\blandings?\b|\blands?\b|\bunlanded\b|\bqueue[ds]?\b|\bhost[- ]load\b|\bunder load\b|\bload (avg|average|\d)|\bCPU\b|worktree:end/i;
 const WRITE_SET_RE = /write[- ]?set/i;
-const BRANCH_RE = /\b(?:claude|codex)\/[A-Za-z0-9._-]+/g;
+const BRANCH_RE = new RegExp(`\\b(?:${MANAGED_BRANCH_PREFIX_SOURCE})/[A-Za-z0-9._-]+`, 'g');
+const BRANCH_PREFIX_START_RE = new RegExp(`^(?:${MANAGED_BRANCH_PREFIX_SOURCE})/`);
+const LIVE_WORKTREE_BRANCH_RE = new RegExp(`^branch refs/heads/((?:${MANAGED_BRANCH_PREFIX_SOURCE})/.+)$`);
+const WORKER_PROC_RE = new RegExp(
+  `worktree[:-]end|\\b(?:${[...new Set([
+    ...MANAGED_BRANCH_NAMESPACES,
+    ...(DEFAULT_CONFIG.aiCliExecutableNames ?? []),
+    'subagent',
+    'agent',
+  ])].map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\b`,
+  'i',
+);
 const STATUS_HEAD_RE = /^blocked\s*(?:←|<-|:|—|-)?\s*/i;
 const TIMESTAMP_RE = /\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?Z?/g;
 
@@ -113,7 +133,7 @@ export function createGitIndex(repoDir) {
   };
   const branches = () => {
     if (branchList === null) {
-      const out = q(['for-each-ref', '--format=%(refname)%09%(objectname)%09%(committerdate:unix)', 'refs/heads/claude', 'refs/heads/codex', 'refs/remotes/origin/claude', 'refs/remotes/origin/codex']);
+      const out = q(['for-each-ref', '--format=%(refname)%09%(objectname)%09%(committerdate:unix)', ...MANAGED_REF_PATTERNS]);
       branchList = lines(out ?? '').map((line) => {
         const [ref, sha, ts] = line.split('\t');
         const remote = ref.startsWith('refs/remotes/origin/');
@@ -217,7 +237,7 @@ function pathTokens(text, topLevel = new Set()) {
   const out = [];
   for (const raw of text.match(/[\w.@*~-]+(?:\/[\w.@*~-]*)+\/?|[\w.-]+\.(?:mjs|cjs|js|jsx|ts|tsx|py|json|md|ya?ml|sql|sh|toml|css|html|plist)\b/g) ?? []) {
     const token = raw.replace(/[.,;:]+$/, '');
-    if (/^(?:claude|codex)\//.test(token) || /^\d/.test(token) || token.startsWith('~')) continue;
+    if (BRANCH_PREFIX_START_RE.test(token) || /^\d/.test(token) || token.startsWith('~')) continue;
     const hasExt = new RegExp(`\\.(?:${FILE_EXT})$`).test(token);
     const first = token.split('/')[0];
     if (hasExt || token.endsWith('/') || topLevel.has(first)) out.push(token);
@@ -237,7 +257,7 @@ function pathMatches(token, file) {
 function liveWorktreeBranches(q) {
   const out = [];
   for (const line of lines(q(['worktree', 'list', '--porcelain']) ?? '')) {
-    const m = /^branch refs\/heads\/((?:claude|codex)\/.+)$/.exec(line);
+    const m = LIVE_WORKTREE_BRANCH_RE.exec(line);
     if (m) out.push(m[1]);
   }
   return out;
@@ -341,7 +361,7 @@ export function computeFree(rows, ctx) {
   const procs = [];
   for (const line of psLines ?? defaultPs()) {
     if (!line || /\bgrep\b|heartbeat[-:]sweep/.test(line)) continue;
-    if (/worktree[:-]end|\bclaude\b|\bcodex\b|\bsubagent\b|\bagent\b/i.test(line)) procs.push(line);
+    if (WORKER_PROC_RE.test(line)) procs.push(line);
   }
   const unitRows = dispatchedUnitRows(rows); // unit -> rows that dispatched it
   const verdict = new Map(); // unit -> {state: 'live'|'recent'|'landed'|'none', why}

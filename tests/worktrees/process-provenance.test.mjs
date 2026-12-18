@@ -19,6 +19,12 @@ const config = DEFAULT_CONFIG;
 
 test('matchesAiParentProcess: exact executable name match', () => {
   assert.equal(matchesAiParentProcess('claude', config), true);
+  assert.equal(matchesAiParentProcess('cursor-agent --print', config), true);
+  assert.equal(matchesAiParentProcess('agy', config), true);
+  assert.equal(matchesAiParentProcess('antigravity-cli --headless', config), true);
+  assert.equal(matchesAiParentProcess('node /home/user/.gemini/antigravity-cli/cli.js', config), true);
+  assert.equal(matchesAiParentProcess('/Applications/Cursor.app/Contents/MacOS/Cursor', config), false);
+  assert.equal(matchesAiParentProcess('/Applications/Antigravity.app/Contents/MacOS/Antigravity', config), false);
 });
 
 test('matchesAiParentProcess: path-prefixed exact basename match', () => {
@@ -175,6 +181,12 @@ test('aiParentEnvMarkers: the union of every tool detectEnv list (one list, not 
 test('findAiParentEnvMarker / isAiParentedEnvironment: set and non-empty counts, unset or empty does not', () => {
   assert.equal(findAiParentEnvMarker({ CLAUDECODE: '1' }, config), 'CLAUDECODE');
   assert.equal(isAiParentedEnvironment({ CODEX_SANDBOX: 'seatbelt' }, config), true);
+  assert.equal(findAiParentEnvMarker({ CURSOR_AGENT: '1' }, config), 'CURSOR_AGENT');
+  assert.equal(findAiParentEnvMarker({ CURSOR_SESSION_ID: 's1' }, config), 'CURSOR_SESSION_ID');
+  assert.equal(findAiParentEnvMarker({ ANTIGRAVITY_AGENT: '1' }, config), 'ANTIGRAVITY_AGENT');
+  assert.equal(findAiParentEnvMarker({ ANTIGRAVITY_CONVERSATION_ID: 'c1' }, config), 'ANTIGRAVITY_CONVERSATION_ID');
+  assert.equal(findAiParentEnvMarker({ ANTIGRAVITY_TRAJECTORY_ID: 't1' }, config), 'ANTIGRAVITY_TRAJECTORY_ID');
+  assert.equal(isAiParentedEnvironment({ CURSOR_TRACE_ID: 'trace-1', CURSOR_CLI: '1', ANTIGRAVITY_APP_DATA_DIR: '/tmp/agy' }, config), false);
   assert.equal(isAiParentedEnvironment({ CLAUDECODE: '' }, config), false);
   assert.equal(isAiParentedEnvironment({ PATH: '/bin', HOME: '/home/x' }, config), false);
   assert.equal(isAiParentedEnvironment(undefined, config), false);

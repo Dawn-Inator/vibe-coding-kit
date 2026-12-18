@@ -20,7 +20,12 @@
 //                                   branch/output (2026-10-17): FREE by default, the first
 //                                   step bases on that branch; needs a tagged proof to stay blocked
 
+import { toolBranchNamespaces } from '../worktrees/config.mjs';
+
 const BLOCKED_STALE_HOURS = 24;
+const MANAGED_BRANCH_PREFIX_SOURCE = toolBranchNamespaces()
+  .map((ns) => ns.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  .join('|');
 
 const LANDING_STAGE_PATTERNS = [
   ['preflight slot', /preflight[- ]slots?/i],
@@ -193,7 +198,10 @@ export function findStaleBlockedRows({ rows, blockedReason, isDone, wakeSpan = (
 
 // --- write-set reasons must name files ------------------------------------------------------
 
-const BRANCH_REF_RE = /\b(?:claude|codex|origin|refs|gate|release|hotfix)\/\S+/gi;
+const BRANCH_REF_RE = new RegExp(
+  `\\b(?:${[...(MANAGED_BRANCH_PREFIX_SOURCE ? [MANAGED_BRANCH_PREFIX_SOURCE] : []), 'origin', 'refs', 'gate', 'release', 'hotfix'].join('|')})/\\S+`,
+  'gi',
+);
 const PATH_TOKEN_RE =
   /[A-Za-z0-9_.-]+\/[A-Za-z0-9_.*-]+|[A-Za-z0-9_-]+\.(?:mjs|cjs|js|ts|tsx|jsx|py|md|json|ya?ml|sh|toml|sql|css|html)\b/;
 
@@ -254,7 +262,9 @@ const UNLANDED_RE = new RegExp(
     String.raw`unlanded|not[- ]yet[- ]landed`,
     String.raw`(?:cannot|can'?t)\s+base\b|must\s+build\s+on`,
     String.raw`(?:until|after|awaiting|waiting\s+(?:for|on))\s+[^;|]{0,60}?\blands?\b`,
-    String.raw`\b(?:claude|codex)/[\w.-]+[^|;]{0,40}\b(?:output|branch|landing)\b`,
+    ...(MANAGED_BRANCH_PREFIX_SOURCE
+      ? [`\\b(?:${MANAGED_BRANCH_PREFIX_SOURCE})/[\\w.-]+[^|;]{0,40}\\b(?:output|branch|landing)\\b`]
+      : []),
   ].join('|'),
   'i',
 );

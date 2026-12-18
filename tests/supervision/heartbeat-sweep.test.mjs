@@ -116,11 +116,17 @@ test('createWorktree fixture pins the requested tool prefix', async () => {
   const fx = makeRepo();
   const claudePath = await createWorktree(fx, 'fixture-claude');
   const codexPath = await createWorktree(fx, 'fixture-codex', 'codex');
+  const cursorPath = await createWorktree(fx, 'fixture-cursor', 'cursor');
+  const antigravityPath = await createWorktree(fx, 'fixture-antigravity', 'antigravity');
   const branches = discoverRepo(fx.primary).worktrees.map((worktree) => worktree.branch);
   assert.ok(branches.includes('claude/fixture-claude'));
   assert.ok(branches.includes('codex/fixture-codex'));
+  assert.ok(branches.includes('cursor/fixture-cursor'));
+  assert.ok(branches.includes('antigravity/fixture-antigravity'));
   assert.ok(existsSync(claudePath));
   assert.ok(existsSync(codexPath));
+  assert.ok(existsSync(cursorPath));
+  assert.ok(existsSync(antigravityPath));
 });
 
 function setTreeTimes(path, ms) {

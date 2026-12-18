@@ -151,13 +151,19 @@ describe('discoverRepo', () => {
 
 describe('detectWorktreeTool / toolConfig', () => {
   test('explicit override env wins', () => {
-    const tool = detectWorktreeTool({ [config.envVars.workerTool]: 'codex' }, config);
-    assert.equal(tool, 'codex');
+    for (const toolId of ['codex', 'cursor', 'antigravity']) {
+      const tool = detectWorktreeTool({ [config.envVars.workerTool]: toolId }, config);
+      assert.equal(tool, toolId);
+    }
   });
 
   test('detectEnv signal is used when no override is set', () => {
-    const tool = detectWorktreeTool({ CODEX_SESSION_ID: 'abc' }, config);
-    assert.equal(tool, 'codex');
+    assert.equal(detectWorktreeTool({ CODEX_SESSION_ID: 'abc' }, config), 'codex');
+    assert.equal(detectWorktreeTool({ CURSOR_AGENT: '1' }, config), 'cursor');
+    assert.equal(detectWorktreeTool({ CURSOR_SESSION_ID: 's1' }, config), 'cursor');
+    assert.equal(detectWorktreeTool({ ANTIGRAVITY_AGENT: '1' }, config), 'antigravity');
+    assert.equal(detectWorktreeTool({ ANTIGRAVITY_CONVERSATION_ID: 'c1' }, config), 'antigravity');
+    assert.equal(detectWorktreeTool({ ANTIGRAVITY_TRAJECTORY_ID: 't1' }, config), 'antigravity');
   });
 
   test('falls back to defaultTool when nothing matches', () => {
@@ -171,6 +177,8 @@ describe('detectWorktreeTool / toolConfig', () => {
 
   test('toolConfig returns the tool entry for a known id', () => {
     assert.equal(toolConfig('claude', config).prefix, 'claude/');
+    assert.equal(toolConfig('cursor', config).prefix, 'cursor/');
+    assert.equal(toolConfig('antigravity', config).prefix, 'antigravity/');
   });
 });
 
@@ -220,6 +228,20 @@ describe('allocateWorktreeBranchName', () => {
 
     const second = allocateWorktreeBranchName(repo, 'fix bug', 'claude', config);
     assert.equal(second, 'claude/fix-bug-2');
+  });
+
+  test('allocates cursor/ and antigravity/ prefixes with collision suffixes', () => {
+    const primary = initRepo();
+    let repo = discoverRepo(primary);
+
+    for (const tool of ['cursor', 'antigravity']) {
+      const first = allocateWorktreeBranchName(repo, 'fix bug', tool, config);
+      assert.equal(first, `${tool}/fix-bug`);
+      run(['branch', first], primary);
+      repo = discoverRepo(primary);
+      const second = allocateWorktreeBranchName(repo, 'fix bug', tool, config);
+      assert.equal(second, `${tool}/fix-bug-2`);
+    }
   });
 });
 
@@ -775,6 +797,9 @@ describe('assessHeadLanded: ancestry first, patch-id content equivalence second'
 describe('config sanity', () => {
   test('DEFAULT_CONFIG has the shape worktree-core.mjs expects', () => {
     assert.ok(DEFAULT_CONFIG.tools.claude);
+    assert.ok(DEFAULT_CONFIG.tools.codex);
+    assert.ok(DEFAULT_CONFIG.tools.cursor);
+    assert.ok(DEFAULT_CONFIG.tools.antigravity);
     assert.ok(DEFAULT_CONFIG.massDeletion.threshold > 0);
   });
 });

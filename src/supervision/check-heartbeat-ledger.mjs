@@ -53,6 +53,7 @@ import {
 import { gradeSources, parseIsoMs } from './heartbeat-ledger-sources.mjs';
 import { checkSplittable } from './heartbeat-ledger-splittable.mjs';
 import { checkTrackingRows, isConcreteCoordinationField, isTrackingItemState } from './heartbeat-ledger-tracking.mjs';
+import { toolBranchNamespaces } from '../worktrees/config.mjs';
 import { exitDrained } from '../lib/exit-drained.mjs';
 import { isMainModule } from '../lib/main-module.mjs';
 
@@ -379,8 +380,18 @@ export function ownerOf(row) {
   if (column && column !== '-') return column;
   return String(row.evidence ?? '').match(/\bowner\s*:\s*([^;|]+)/i)?.[1].trim() ?? '';
 }
+const MANAGED_BRANCH_PREFIX_SOURCE = toolBranchNamespaces()
+  .map((ns) => ns.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  .join('|');
+const WORKTREE_OR_SESSION_REF_RE = new RegExp(
+  '(?:^|[\\s(@=:`])[A-Za-z0-9._/-]*worktrees/[A-Za-z0-9._/-]+'
+  + (MANAGED_BRANCH_PREFIX_SOURCE ? `|\\b(?:${MANAGED_BRANCH_PREFIX_SOURCE})/[A-Za-z0-9._-]+` : '')
+  + '|\\b(?:session|agent)\\s*[:=]\\s*[A-Za-z0-9][A-Za-z0-9._-]*',
+  'i',
+);
+
 export function hasWorktreeOrSessionRef(text) {
-  return /(?:^|[\s(@=:`])[A-Za-z0-9._/-]*worktrees\/[A-Za-z0-9._/-]+|\b(?:claude|codex)\/[A-Za-z0-9._-]+|\b(?:session|agent)\s*[:=]\s*[A-Za-z0-9][A-Za-z0-9._-]*/i.test(String(text ?? ''));
+  return WORKTREE_OR_SESSION_REF_RE.test(String(text ?? ''));
 }
 export function ownerFindings(tables, classify = classifyItemState) {
   const findings = [];

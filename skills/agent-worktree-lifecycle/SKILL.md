@@ -14,7 +14,7 @@ rules. Detail and optional integration recipes are in `references/` (index at th
 
 - Before any implementation that edits code, docs, tests, config or generated repo artifacts.
 - When the user asks to continue a task, create a worktree, finish / submit / merge, clean up a managed
-  worktree, or inspect leftover managed worktree state (`claude/*`, `codex/*`, or your project's prefixes).
+  worktree, or inspect leftover managed worktree state (`claude/*`, `codex/*`, `cursor/*`, `antigravity/*`, or your project's prefixes).
 - Skip for read-only analysis, status queries, and explicit instructions not to create a worktree, commit or merge.
 
 ## Red lines

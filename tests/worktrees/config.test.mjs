@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { DEFAULT_CONFIG, loadConfig, syncPrimarySettings } from '../../src/worktrees/config.mjs';
+import { DEFAULT_CONFIG, loadConfig, syncPrimarySettings, toolBranchNamespaces } from '../../src/worktrees/config.mjs';
 
 test('loadConfig: no args returns DEFAULT_CONFIG content (not necessarily same reference)', () => {
   const result = loadConfig();
@@ -102,6 +102,37 @@ test('DEFAULT_CONFIG.tools: detectEnv lists are non-empty arrays (they double as
   for (const [id, tool] of Object.entries(DEFAULT_CONFIG.tools)) {
     assert.ok(Array.isArray(tool.detectEnv) && tool.detectEnv.length > 0, id);
   }
+});
+
+test('DEFAULT_CONFIG.tools and toolBranchNamespaces cover claude, codex, cursor and antigravity safely', () => {
+  assert.deepEqual(Object.keys(DEFAULT_CONFIG.tools), ['claude', 'codex', 'cursor', 'antigravity']);
+  assert.equal(DEFAULT_CONFIG.tools.claude.prefix, 'claude/');
+  assert.equal(DEFAULT_CONFIG.tools.claude.home, '.claude');
+  assert.equal(DEFAULT_CONFIG.tools.codex.prefix, 'codex/');
+  assert.equal(DEFAULT_CONFIG.tools.codex.home, '.codex');
+  assert.equal(DEFAULT_CONFIG.tools.cursor.prefix, 'cursor/');
+  assert.equal(DEFAULT_CONFIG.tools.cursor.home, '.cursor');
+  assert.equal(DEFAULT_CONFIG.tools.antigravity.prefix, 'antigravity/');
+  assert.equal(DEFAULT_CONFIG.tools.antigravity.home, '.gemini/antigravity');
+
+  assert.deepEqual(toolBranchNamespaces(), ['claude', 'codex', 'cursor', 'antigravity']);
+  assert.deepEqual(toolBranchNamespaces({
+    tools: {
+      alpha: { prefix: 'alpha/' },
+      dup: { prefix: 'alpha/' },
+      beta: { prefix: 'beta' },
+    },
+  }), ['alpha', 'beta']);
+
+  for (const exe of ['cursor-agent', 'agy', 'antigravity-cli']) {
+    assert.ok(DEFAULT_CONFIG.aiCliExecutableNames.includes(exe), exe);
+  }
+  assert.equal(DEFAULT_CONFIG.aiCliExecutableNames.includes('cursor'), false);
+  assert.equal(DEFAULT_CONFIG.aiCliExecutableNames.includes('antigravity'), false);
+
+  assert.equal(DEFAULT_CONFIG.tools.cursor.detectEnv.includes('CURSOR_TRACE_ID'), false);
+  assert.equal(DEFAULT_CONFIG.tools.cursor.detectEnv.includes('CURSOR_CLI'), false);
+  assert.equal(DEFAULT_CONFIG.tools.antigravity.detectEnv.includes('ANTIGRAVITY_APP_DATA_DIR'), false);
 });
 
 test('DEFAULT_CONFIG.syncPrimary: idle self-authorization is on by default with a 10 minute window', () => {

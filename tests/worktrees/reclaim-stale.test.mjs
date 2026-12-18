@@ -129,9 +129,9 @@ async function createWorktree(fx, name, worktreeTool = 'claude') {
   return entry.path;
 }
 
-test('createWorktree fixture is deterministic and covers both supported agent prefixes', async () => {
+test('createWorktree fixture is deterministic and covers all supported agent prefixes', async () => {
   const fx = makeFixtureRepo();
-  for (const tool of ['claude', 'codex']) {
+  for (const tool of ['claude', 'codex', 'cursor', 'antigravity']) {
     const path = await createWorktree(fx, `${tool}-prefix`, tool);
     const entry = discoverRepo(fx.primaryDir).worktrees.find((w) => samePathIdentity(w.path, path));
     assert.equal(entry.branch, `${tool}/${tool}-prefix`);
@@ -395,7 +395,7 @@ test('structural refusals: current worktree, outside the managed root, unmanaged
   assert.match(text, /reclaim-blocked:\S*foreign\S* \([^)]*does not use a managed prefix/);
   assert.ok(!text.includes('reclaim-blocked:' + fx.primaryDir), 'the primary is never even listed');
 
-  // Without --worktree-root the managed roots are only ~/.claude|.codex/worktrees.
+  // Without --worktree-root the managed roots are ~/.claude|.codex|.cursor|.gemini/antigravity/worktrees.
   const outside = await withCwd(fx.primaryDir, () => capture(() => main(['cleanup', '--reclaim-stale', '--stale-days', '14'])));
   assert.match(outside.logs.join('\n'), /not under a managed worktree root/);
 });

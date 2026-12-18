@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { readSkillText } from '../support/skill-text.mjs';
 import { cleanupTempDirs, mkdtempTracked } from '../support/temp-dirs.mjs';
-import { CATEGORIES, checkItems, checkLedger, countWakeSections, findDuplicateItemIds, findStrayItemRows, ownerFindings, parseItemTables, parseItems } from '../../src/supervision/check-heartbeat-ledger.mjs';
+import { CATEGORIES, checkItems, checkLedger, countWakeSections, findDuplicateItemIds, findStrayItemRows, hasWorktreeOrSessionRef, ownerFindings, parseItemTables, parseItems } from '../../src/supervision/check-heartbeat-ledger.mjs';
 import { checkSplittable, openRows, parseRowVerdicts } from '../../src/supervision/heartbeat-ledger-splittable.mjs';
 
 // These unit tests exercise the historical parser API directly. Current --latest certification,
@@ -423,10 +423,14 @@ test('registry: v2 bare dispatched uses its concrete owner column while legacy u
     '',
   ].join('\n');
 
-  for (const owner of ['codex/worker-1', '/root/worker', '6d31c46a-2045-4211-9c48-47cb8d709f81']) {
+  for (const owner of ['codex/worker-1', 'cursor/worker-1', 'antigravity/worker-1', '/root/worker', '6d31c46a-2045-4211-9c48-47cb8d709f81']) {
     assert.deepEqual(checkItems(structured(owner)), [], owner);
     assert.deepEqual(ownerFindings(parseItemTables(structured(owner))), [], owner);
   }
+  assert.equal(hasWorktreeOrSessionRef('cursor/worker-1'), true);
+  assert.equal(hasWorktreeOrSessionRef('antigravity/worker-1'), true);
+  assert.deepEqual(ownerFindings(parseItemTables(items('| I1 | report:w1 | work | dispatched worker-1 | branch cursor/worker-1 |'))), []);
+  assert.deepEqual(ownerFindings(parseItemTables(items('| I1 | report:w1 | work | dispatched worker-1 | branch antigravity/worker-1 |'))), []);
   assert.deepEqual(rules(checkItems(structured(''))), ['item-status']);
   assert.deepEqual(rules(checkItems(structured('unknown'))), ['item-status']);
   assert.deepEqual(rules(checkItems(structured('-'))), ['item-status']);
@@ -553,7 +557,9 @@ test('blocked on landing-stage resources alone is red; with a genuine first-step
 });
 
 test('a write-set reason must name files, not a branch', () => {
-  assert.deepEqual(rules(checkLedger(wake('2026-01-01T10:00Z', { rows: { 3: 'blocked <- write set of claude/big held by w1' } }))), ['write-set-no-paths']);
+  for (const branch of ['claude/big', 'cursor/big', 'antigravity/big']) {
+    assert.deepEqual(rules(checkLedger(wake('2026-01-01T10:00Z', { rows: { 3: `blocked <- write set of ${branch} held by w1` } }))), ['write-set-no-paths'], branch);
+  }
   assert.deepEqual(rules(checkItems(itemsTable([['I1', 'report:a', 'x', 'blocked <- whole-branch write set', '-']]), { now: NOW })), ['write-set-no-paths']);
 });
 
@@ -629,7 +635,14 @@ test('an orchestrator dispatch freeze needs an expiry or recheck condition and m
 
 // --- Owner 2026-10-17: the default answer to "can it be split?" is yes ------------------------------------------
 
-const UNLANDED_ROWS = ['claude/rotbatch unlanded output', 'claude/carrier0 unlanded output', 'claude/rotbatch + claude/astindex unlanded output (rot gate on gate/staging only meaningful after cure lands)', 'claude/preflightspeed unlanded output (SELECTGAP2 relaunch, I594)'];
+const UNLANDED_ROWS = [
+  'claude/rotbatch unlanded output',
+  'claude/carrier0 unlanded output',
+  'cursor/carrier0 unlanded output',
+  'antigravity/carrier0 unlanded output',
+  'claude/rotbatch + claude/astindex unlanded output (rot gate on gate/staging only meaningful after cure lands)',
+  'claude/preflightspeed unlanded output (SELECTGAP2 relaunch, I594)',
+];
 
 test('blocked on another unit\'s unlanded branch/output is red without a tagged proof (the 2026-10-17 rows)', () => {
   for (const reason of UNLANDED_ROWS) {
@@ -648,7 +661,7 @@ test('a tagged proof keeps an unlanded-branch block green; a malformed tag does 
     'claude/x unlanded output; same-file conflict: engineering/testing/rot-gate/run.mjs',
   ];
   for (const reason of ok) assert.deepEqual(rules(checkLedger(wake(WAKE_A, { rows: { 7: `blocked ← ${reason}` } }))), [], reason);
-  const bad = ['claude/x unlanded output; needs-landed: output', 'claude/x unlanded output; same-file conflict: claude/y', 'claude/x unlanded output; branch-unstable: soon'];
+  const bad = ['claude/x unlanded output; needs-landed: output', 'claude/x unlanded output; same-file conflict: claude/y', 'cursor/x unlanded output; same-file conflict: cursor/y', 'antigravity/x unlanded output; same-file conflict: antigravity/y', 'claude/x unlanded output; branch-unstable: soon'];
   for (const reason of bad) assert.deepEqual(rules(checkLedger(wake(WAKE_A, { rows: { 7: `blocked ← ${reason}` } }))), ['blocked-on-unlanded-branch-defaults-free'], reason);
 });
 

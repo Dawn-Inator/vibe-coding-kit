@@ -37,6 +37,7 @@ import {
   installStashGuardHook,
   stashGuardStatus,
   computeStamp,
+  primaryLockHookScript,
   installPrimaryLockHook,
   refreshPrimaryLockHookIfStale,
   primaryLockHookIsInstalled,
@@ -605,4 +606,17 @@ test('computeStamp is deterministic for identical input and changes when the inp
   assert.equal(stampA, stampB);
   assert.notEqual(stampA, stampC);
   assert.match(stampA, /^[0-9a-f]{12}-[0-9a-f]{12}$/);
+});
+
+test('primaryLockHookScript renders managed branch prefixes and AI CLI patterns including cursor and antigravity', () => {
+  const config = cloneConfig();
+  const dir = tempDir('wtg-primary-script-');
+  try {
+    initRepo(dir);
+    const script = primaryLockHookScript(dir, config);
+    assert.ok(script.includes('refs/heads/claude/*|refs/heads/codex/*|refs/heads/cursor/*|refs/heads/antigravity/*'));
+    assert.ok(script.includes('cursor-agent|agy|antigravity-cli'));
+  } finally {
+    cleanup(dir);
+  }
 });
