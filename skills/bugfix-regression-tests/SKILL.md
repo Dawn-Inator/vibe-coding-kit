@@ -17,9 +17,9 @@ tracker-specific access and writeback rules. If enabled, use the dedicated `feis
 Feishu bug records. The two coverage layers below apply regardless of the intake channel.
 
 A smoke test, screenshot or successful deployment alone cannot replace automated coverage.
-Distinguish writing tests from permission to run them. Use the project's authorized commands and
-[test routing](../test-gate-router/SKILL.md) for execution. If execution is restricted, record pending
-verification and the reason. Never mark an unrun regression as passed or claim closure.
+Run the new or changed regression tests as a light local self-check, following
+[test routing](../test-gate-router/SKILL.md) for anything heavier. If the developer or project restricts
+execution, record pending verification and the reason. Never mark an unrun regression as passed or claim closure.
 
 ## Checklist
 
@@ -50,8 +50,8 @@ browser automation across every supported device. Device smoke, screenshots, and
 are extra evidence when the situation calls for them; they are not automated regression and do not count
 toward either layer above.
 
-When authorized to execute tests, run only the new or changed tests for this fix, not
-a full suite, unless your project's test-routing convention says otherwise for this class of change.
+Run the new or changed tests for this fix, not a full suite, unless your project's test-routing
+convention says otherwise for this class of change.
 
 ## External bug-tracker writeback
 

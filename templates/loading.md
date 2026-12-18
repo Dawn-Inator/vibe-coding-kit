@@ -12,8 +12,4 @@ Use `node engineering/automation/vibe-coding/bootstrap.mjs skills check` to vali
 
 For frontend or backend work, use the relevant frontend or backend skill bundle when available. Those skills guide reuse-first searches and ownership boundaries.
 
-When the skill is available, load `glisse` automatically when the user mentions 液态玻璃 or Liquid Glass, names `glisse`, or the target project uses `glisse`. Generic Apple, iOS or macOS styling alone does not trigger it.
-
-For new or changed tests, fixtures, suite registrations and architecture guards, load `test-gate-router` and its test authoring reference when available. Keep module acceptance independent of runner layout and release scenarios. Respect project execution permissions.
-
-For first-time Kit or delivery onboarding, read `.vibe-coding/kit/tutorial/delivery/onboarding.md`. Before an actual non-interactive install, ask the developer only for the undecided branch and testing choices in small groups; respect choices already provided. Do not infer authorization to run tests, provision machines, sign, or deploy from generated configuration.
+For first-time Kit or delivery onboarding, read `.vibe-coding/kit/tutorial/delivery/onboarding.md`. Before an actual non-interactive install, ask the developer only for the undecided branch and testing choices in small groups; respect choices already provided. Do not infer authorization for remote or gated test runs, provisioning machines, signing or deploying from generated configuration.
