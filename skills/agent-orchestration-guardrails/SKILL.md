@@ -46,9 +46,9 @@ or test-running steps. Each owner carries a bounded, independently acceptable fu
 implementation, tests, fixes and resubmission. This applies from the first dispatch, not after two hours.
 Explorers and reviewers support delivery; their reports do not replace an implementation owner.
 Read [module delivery](references/module-delivery.md) before decomposing or dispatching implementation.
-At intake, before each wave and when queues change, read [capacity balance](references/capacity-balance.md).
-Adjust cross-module wiring, execution and acceptance effort from observed bottlenecks, not fixed agent counts;
-preserve module ownership, independent review and all host/authorization limits.
+With more than about six active module owners, or when a wiring, check or acceptance queue visibly backs
+up, read [capacity balance](references/capacity-balance.md). Adjust effort from observed bottlenecks, not
+fixed agent counts; preserve module ownership, independent review and all host/authorization limits.
 
 **Threshold B:** when a single-agent autonomous session has run or is expected to run over two hours
 (including overnight or unattended work), or has compacted its context at least once while implementation
@@ -135,13 +135,7 @@ seats and acceptance split when they apply.
 Before the first broad wave, dispatch one representative low-risk task as a health check: confirm one
 private structured final, respected write scope and verification grants, usable evidence.
 Above about six active module owners, use [sub-planners](references/sub-planner.md).
-
-### Task Packet Reference
-
-Name the target, writable files and absolute worktree, basis/oracle, candidate SHA, exact verification,
-private final channel, requested/actual model and effort, attempt/escalation, and durable progress.
-Missing runtime identity is "unknown", never inferred. Evidence is bound to a SHA; published is not
-verified. Read [task-packet](references/task-packet.md) when preparing a dispatch.
+Read [task-packet](references/task-packet.md) when preparing a dispatch.
 
 ## Worker Model Selection
 
@@ -170,6 +164,7 @@ Read `references/<name>.md` only when the scenario applies: `heavy-processes` (l
 `quota-and-cadence` · `dispatch-decision` (modes, Codex limit recovery, spawned windows) ·
 `coordinated-worker-protocol` · `task-packet` · `model-selection` · `worker-prompt` · `context-offloading`
 · `ownership-and-recovery` · `worker-selfcheck` · `orchestrator-duties` · `module-delivery` ·
+`integration-lead` (one candidate built by several owners) ·
 `review-verdict` (what reaches the orchestrator) · `rule-assumptions` (why each red line exists, when to
 revisit it after a model generation change) · `runtime-enforcement` (roles, dispatch guard, handoff
 validation) · `sub-planner` (large fan-outs).

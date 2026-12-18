@@ -55,7 +55,7 @@ Do not count repeated reports on one dependency as independent queues or infer l
 If evidence is missing, record unknown rather than a made-up trend. Check whether the last adjustment
 cleared its targeted dependency or reduced its queue and whether arrivals/host availability changed.
 For a candidate spanning owners, check its named integration lead and the early assembly evidence in the
-[candidate integration contract](../../agent-orchestration-guardrails/references/module-delivery.md#candidate-integration-lead).
+[candidate integration contract](../../agent-orchestration-guardrails/references/integration-lead.md).
 Return omissions to the responsible owner and check the repair, rather than adding more execution agents
 merely because a candidate has not landed.
 

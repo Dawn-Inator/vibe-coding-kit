@@ -39,23 +39,11 @@ node .vibe-coding/kit/cli.mjs worktree status
 node .vibe-coding/kit/cli.mjs worktree cleanup
 ```
 
-When a `package.json` exists, the initializer adds `worktree:begin`, `worktree:end`, `worktree:status`,
-`worktree:cleanup`, and `worktree:sync-primary` package-script aliases. It does not create aliases for the
-other commands; use the direct Node invocation above or add project-owned wrappers. Review the project
-configuration and adapter before enabling worktree operations.
+Package-script aliases are listed in `references/command-reference.md`.
 
-## Project adapter hooks
+## Command notes
 
-The configured project adapter is a project-owned module with named lifecycle hooks; the generated empty
-hook map is a valid no-op. Projects may opt into `afterCreate`, `beforeCandidate`, `verifyCandidate`,
-`beforePush`, and `afterLand`. A thrown error, `false`, `{ ok: false }`, or `{ skip: true }` rejects that
-hook. Failures before a push stop it; `verifyCandidate` and `beforePush` also reject changes to candidate
-`HEAD`, working-tree status, or kit pin. `afterCreate` failure leaves the new worktree for inspection.
-`afterLand` runs after a successful push, so its failure cannot undo the remote change; the local worktree
-and branch are kept for inspection. Enable only the checks your project defines in its adapter module.
-During `finish`, `verifyCandidate`, `beforePush`, and `afterLand` share the finish lock's remaining hold-time
-budget. A slow hook can fail when that budget expires; an `afterLand` timeout occurs after the push lands,
-so the local worktree and branch remain for inspection.
+Project adapter hooks can reject a lifecycle step; when one does, read `references/adapter-hooks.md`.
 
 - `begin` (alias of `create`) makes a branch and worktree under the configured managed root and records guard
   metadata. Pass `--base <branch>` to choose a base explicitly. `--offline` skips the pre-branch fetch.
@@ -81,6 +69,7 @@ cherry-pick recoverable commits. Follow [recovery-notes](references/recovery-not
 | --- | --- |
 | Why worktrees at all | `references/why-worktrees.md` |
 | Which direct CLI command does what | `references/command-reference.md` |
+| A project adapter hook rejected or timed out | `references/adapter-hooks.md` |
 | `begin` flags, stale base, `--worker`, `--install`, `--with-deps` | `references/begin-flags.md`, `references/dependency-stamp.md` |
 | Personal mirror branches | `references/personal-mirror-branches.md` |
 | stash blocked by hook, primary lock, write guard | `references/safety-mechanisms.md` |

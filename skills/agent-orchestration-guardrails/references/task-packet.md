@@ -1,9 +1,5 @@
 # Task Packet Reference
 
-Moved verbatim from SKILL.md (slimming); the SKILL.md entry keeps the digest and pinned rules.
-
-### Task Packet Reference
-
 A task packet is the minimum contract the orchestrator builds *before* dispatching a worker; the worker's
 final handoff reports back using the same fields. The packet can live in the dispatch prompt itself, a
 scheduler entry, or a handoff message — the fields below must never be left to be inferred from
@@ -31,8 +27,8 @@ checkpoints the disjoint patches serially. The packet explicitly names that exce
 otherwise each write-capable worker has its own branch/worktree as the table requires.
 
 This "Progress durability" field is what makes a worker's real progress recoverable from `git log` if the
-orchestrating session itself dies or restarts mid-flight — see "Orchestrator Process-Exit Recovery For
-In-Flight Workers" below for the full recovery procedure. On a new/restarted session, before re-dispatching
+orchestrating session itself dies or restarts mid-flight — see the process-exit recovery section of
+[ownership and recovery](ownership-and-recovery.md) for the full procedure. On a new/restarted session, before re-dispatching
 anything, run your worktree tool's status command and inspect each managed worktree's `git log` — continue
 from committed work instead of re-dispatching from zero.
 
