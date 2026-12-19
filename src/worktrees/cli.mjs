@@ -8,11 +8,12 @@
 //
 // Node built-ins only, zero third-party dependencies, ESM.
 
+import { acquireResources } from '../quality/resource-pool.mjs';
 import { createHash } from 'node:crypto';
 import { confirmDelivery, prepareDelivery, rejectDelivery } from '../delivery/queue.mjs';
 import { awaitOwnDelivery, runDeliveryWorker } from './delivery-worker.mjs';
 import { createFinishMetrics, reportFinishMetrics } from './finish-metrics.mjs';
-import { mkdirSync, existsSync, readFileSync, appendFileSync, statSync } from 'node:fs';
+import { mkdirSync, existsSync, readFileSync, appendFileSync, statSync, realpathSync, lstatSync } from 'node:fs';
 import { isMainModule } from '../lib/main-module.mjs';
 import { basename, dirname, join, resolve, isAbsolute } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -45,6 +46,7 @@ import {
 } from './hooks.mjs';
 import {
   acquireFinishLock,
+  createHoldBudget,
   acquireFinishLockQueued,
   startFinishLockHeartbeat,
   FinishLockHoldTimeoutError,
@@ -995,6 +997,10 @@ async function commandFinish(flags, positional, config) {
   const guard = {};
   try {
     metrics.phase('prepare');
+    if (config.verificationSlots !== undefined &&
+        (!Number.isSafeInteger(config.verificationSlots) || config.verificationSlots < 1 ||
+         config.verifyOutsideLock !== true || config.serializeVerification === true))
+      throw new Error('verificationSlots requires a positive integer, verifyOutsideLock and no serializeVerification');
     if (config.awaitDelivery === true && config.queuedDelivery !== true)
       throw new Error('awaitDelivery requires queuedDelivery');
     if (config.queuedDelivery === true && config.verifyOutsideLock !== true)
@@ -1062,15 +1068,31 @@ async function finishManaged(flags, config, repo, baseBranch, stateDir, metrics,
     let prepared;
     if (guard.local) {
       // Release this optional verification lane before joining the landing queue.
-      if (config.serializeVerification === true) {
+      let slot;
+      if (config.verificationSlots !== undefined) {
+        metrics.phase('verificationQueue');
+        if (!lstatSync(stateDir).isDirectory()) throw new Error('Unsafe verification state directory');
+        const start = performance.now();
+        try {
+          slot = await acquireResources(realpathSync(stateDir), { candidate: config.verificationSlots },
+            { candidate: 1 }, { timeoutMs: flags.noWait ? 0 : flags.waitTimeoutMin
+              ? Number(flags.waitTimeoutMin) * 60000 : config.queue?.defaultMaxWaitMs ?? 45 * 60000 });
+        } finally {
+          metrics.candidateWait(performance.now() - start);
+        }
+      } else if (config.serializeVerification === true) {
         metrics.phase('verificationQueue');
         guard.shared = await enterFinishQueue(join(stateDir, 'verification'), flags, repo, config);
       }
       // The per-checkout lease protects the candidate even while waiting.
       // Charge serialized checks to the lane they actually occupy. Otherwise
       // an earlier worker's runtime can exhaust this worker's hold budget.
-      const verification = guard.shared ?? guard.local;
       try {
+        const budget = slot && createHoldBudget(guard.local.maxHoldMs);
+        const verification = budget ? {
+          maxHoldMs: budget.maxHoldMs, remainingHoldMs: budget.remainingMs, holdExpired: budget.expired,
+          exitFromSignal: guard.local.exitFromSignal,
+        } : guard.shared ?? guard.local;
         metrics.phase('fetch');
         await lockedGit(verification,
           ['fetch', remoteName, `+refs/heads/${baseBranch}:refs/remotes/${remoteName}/${baseBranch}`],
@@ -1089,6 +1111,7 @@ async function finishManaged(flags, config, repo, baseBranch, stateDir, metrics,
           throw new Error('mass deletion detected after integration');
         }
       } finally {
+        slot?.release();
         guard.shared?.release();
         guard.shared = undefined;
       }

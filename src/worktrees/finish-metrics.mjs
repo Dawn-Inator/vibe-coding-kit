@@ -6,13 +6,18 @@ import { performance } from 'node:perf_hooks';
 
 const retainedRuns = 500;
 const runName = /^\d{13}-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\.json$/;
-const counters = ['lockHeldMs', 'attempts', 'executed', 'reused', 'invalidated'];
+const checkCounts = ['executed', 'reused', 'invalidated'];
+const resourceCounters = ['resourceWaitMs', 'resourceMaxWaitMs', 'resourceRequests', 'resourceRunMs'];
+const baseCounters = ['lockHeldMs', 'attempts', ...checkCounts];
+const counters = [...baseCounters, ...resourceCounters, 'candidateWaitMs'];
 const phases = new Set([
   'start', 'beforeCandidate', 'commit', 'prepare', 'verificationQueue', 'queue', 'fetch', 'rebase', 'verifyCandidate',
   'beforePush', 'push', 'retry', 'confirm', 'afterLand', 'delivery', 'cleanup', 'plan', 'record', 'other',
 ]);
 const outcomes = new Set(['failed', 'landed', 'landed_pending', 'landed_superseded', 'landed_failed', 'no_push', 'unknown', 'other']);
 const validNumber = value => Number.isFinite(value) && value >= 0;
+const validCounter = (key, value) => validNumber(value) && (baseCounters.includes(key) ||
+  (key === 'candidateWaitMs' ? value <= Number.MAX_SAFE_INTEGER : Number.isSafeInteger(value)));
 const fingerprint = value => createHash('sha256').update(value ?? '').digest('hex').slice(0, 16);
 
 function directory(stateDir, create) {
@@ -72,11 +77,24 @@ export function createFinishMetrics(stateDir, { branch, baseBranch } = {}) {
     checkpoint('start');
     prune(dir);
     return {
+      candidateWait(ms) {
+        if (record.outcome !== 'running' || !validNumber(ms)) return;
+        const total = (record.candidateWaitMs ?? 0) + ms;
+        if (validCounter('candidateWaitMs', total)) record.candidateWaitMs = total;
+      },
       verification(stats) {
-        const keys = ['executed', 'reused', 'invalidated'];
-        if (record.outcome !== 'running' || !keys.every(key => Number.isSafeInteger(stats?.[key]) &&
+        if (record.outcome !== 'running' || !checkCounts.every(key => Number.isSafeInteger(stats?.[key]) &&
             stats[key] >= 0 && Number.isSafeInteger((record[key] ?? 0) + stats[key]))) return;
-        for (const key of keys) record[key] = (record[key] ?? 0) + stats[key];
+        for (const key of checkCounts) record[key] = (record[key] ?? 0) + stats[key];
+        // Resource timings are optional. Never lose the check counts from a
+        // legacy adapter or allow an invalid timing to poison the whole run.
+        for (const key of resourceCounters) {
+          const value = stats[key];
+          if (!validCounter(key, value)) continue;
+          const previous = record[key] ?? 0;
+          const next = key === 'resourceMaxWaitMs' ? Math.max(previous, value) : previous + value;
+          if (validCounter(key, next)) record[key] = next;
+        }
       },
       phase(name) {
         if (record.outcome === 'running') checkpoint(phases.has(name) ? name : 'other');
@@ -84,12 +102,12 @@ export function createFinishMetrics(stateDir, { branch, baseBranch } = {}) {
       end(outcome, extra = {}) {
         if (record.outcome !== 'running') return;
         record.outcome = outcomes.has(outcome) ? outcome : 'other';
-        for (const key of counters) if (validNumber(extra?.[key])) record[key] = extra[key];
+        for (const key of counters) if (validCounter(key, extra?.[key])) record[key] = extra[key];
         checkpoint(null);
       },
     };
   } catch {
-    return { phase() {}, end() {} };
+    return { candidateWait() {}, verification() {}, phase() {}, end() {} };
   }
 }
 
@@ -125,7 +143,7 @@ export function reportFinishMetrics(stateDir, flags = {}) {
         if (row.version !== 1 || !validNumber(row.startedAt) || !validNumber(row.durationMs)
           || !row.phaseMs || typeof row.phaseMs !== 'object' || Array.isArray(row.phaseMs)
           || Object.entries(row.phaseMs).some(([key, ms]) => !phases.has(key) || !validNumber(ms))
-          || counters.some(key => Object.hasOwn(row, key) && !validNumber(row[key]))) {
+          || baseCounters.some(key => Object.hasOwn(row, key) && !validNumber(row[key]))) {
           throw new Error('Invalid metrics record');
         }
         if (row.startedAt < since) continue;
@@ -145,7 +163,7 @@ export function reportFinishMetrics(stateDir, flags = {}) {
     if (values.length) report.phases[name] = summarize(values);
   }
   for (const key of counters) {
-    const values = rows.map(row => row[key]).filter(validNumber);
+    const values = rows.map(row => row[key]).filter(value => validCounter(key, value));
     if (values.length) report.counters[key] = summarize(values);
   }
   return report;

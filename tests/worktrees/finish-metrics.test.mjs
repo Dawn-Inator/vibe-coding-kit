@@ -73,6 +73,8 @@ test('unwritable and redirected metrics never abort work or modify an external d
   symlinkSync(external, folder, 'junction');
   started.phase('queue');
   const other = createFinishMetrics(dir);
+  other.candidateWait(2);
+  other.verification({ executed: 4, reused: 1, invalidated: 0, resourceWaitMs: 10 });
   other.phase('fetch');
   other.end('failed');
   assert.equal(reportFinishMetrics(dir).errors, 1);
@@ -108,4 +110,65 @@ test('verification counts successful retries and ignores incomplete or invalid d
   metrics.end('failed');
   const { counters } = reportFinishMetrics(dir);
   assert.deepEqual([counters.executed.total, counters.reused.total, counters.invalidated.total], [6, 2, 1]);
+});
+
+test('resource sums and peak waits are per finish before percentile aggregation', t => {
+  const dir = fixture(t);
+  const counts = { executed: 3, reused: 1, invalidated: 0 };
+  const first = createFinishMetrics(dir);
+  first.candidateWait(1.5);
+  first.verification({ ...counts, resourceWaitMs: 8, resourceMaxWaitMs: 7,
+    resourceRequests: 3, resourceRunMs: 50, resourceName: 'private-name' });
+  first.candidateWait(3.5);
+  first.verification({ ...counts, resourceWaitMs: 5, resourceMaxWaitMs: 3,
+    resourceRequests: 2, resourceRunMs: 75 });
+  first.end('landed');
+  first.candidateWait(99);
+  const second = createFinishMetrics(dir);
+  second.candidateWait(0);
+  second.verification({ ...counts, resourceWaitMs: 1, resourceMaxWaitMs: 1,
+    resourceRequests: 1, resourceRunMs: 10 });
+  second.end('no_push');
+  const legacy = createFinishMetrics(dir);
+  legacy.verification(counts);
+  legacy.end('landed');
+  const { counters } = reportFinishMetrics(dir);
+  assert.equal(counters.executed.total, 12);
+  assert.deepEqual(counters.resourceWaitMs, { count: 2, total: 14, p50: 1, p95: 13 });
+  assert.deepEqual(counters.resourceMaxWaitMs, { count: 2, total: 8, p50: 1, p95: 7 });
+  assert.deepEqual(counters.resourceRequests, { count: 2, total: 6, p50: 1, p95: 5 });
+  assert.deepEqual(counters.resourceRunMs, { count: 2, total: 135, p50: 10, p95: 125 });
+  assert.deepEqual(counters.candidateWaitMs, { count: 2, total: 5, p50: 0, p95: 5 });
+  const folder = join(dir, 'finish-metrics');
+  for (const name of readdirSync(folder)) assert.doesNotMatch(readFileSync(join(folder, name), 'utf8'), /private-name/);
+});
+
+test('invalid optional telemetry preserves legacy counters and never leaks arbitrary data', t => {
+  const dir = fixture(t);
+  const run = createFinishMetrics(dir);
+  const counts = { executed: 4, reused: 2, invalidated: 1 };
+  run.candidateWait(NaN);
+  run.candidateWait(-1);
+  run.candidateWait(Infinity);
+  run.verification({ ...counts, resourceWaitMs: 'private-value', resourceMaxWaitMs: -1,
+    resourceRequests: 1.2, resourceRunMs: NaN });
+  run.verification({ ...counts, resourceWaitMs: 1, resourceRequests: 2 });
+  run.verification({ ...counts, resourceWaitMs: Number.MAX_SAFE_INTEGER, resourceRequests: Infinity });
+  run.end('failed');
+  const folder = join(dir, 'finish-metrics');
+  const path = join(folder, readdirSync(folder)[0]);
+  const raw = readFileSync(path, 'utf8');
+  assert.doesNotMatch(raw, /private-value/);
+  writeFileSync(path, JSON.stringify({ ...JSON.parse(raw), resourceMaxWaitMs: {}, resourceRunMs: -1 }));
+  const { counters, completed, errors } = reportFinishMetrics(dir);
+  assert.equal(completed, 1);
+  assert.equal(errors, 0);
+  assert.equal(counters.executed.total, 12);
+  assert.equal(counters.reused.total, 6);
+  assert.equal(counters.invalidated.total, 3);
+  assert.equal(counters.resourceMaxWaitMs, undefined);
+  assert.equal(counters.resourceRunMs, undefined);
+  assert.equal(counters.resourceWaitMs.total, 1);
+  assert.equal(counters.resourceRequests.total, 2);
+  assert.equal(counters.candidateWaitMs, undefined);
 });

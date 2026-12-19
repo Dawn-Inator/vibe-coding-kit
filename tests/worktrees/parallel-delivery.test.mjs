@@ -15,7 +15,7 @@ after(cleanupTempDirs);
 const cli = fileURLToPath(new URL('../../src/worktrees/cli.mjs', import.meta.url));
 const exec = promisify(execFile);
 
-function fixture() {
+function fixture(pooled = false) {
   const { root, project } = makeProject();
   const stateDir = join(root, 'state');
   const config = join(project, '.vibe-coding/project.config.json');
@@ -24,14 +24,31 @@ function fixture() {
   settings.contracts = { hookTimeoutMs: 360000 };
   settings.adapter = 'adapter.mjs';
   settings.worktrees = { stateDir, verifyOutsideLock: true, queuedDelivery: true, awaitDelivery: true };
+  if (pooled) settings.worktrees.verificationSlots = 2;
   writeFileSync(config, JSON.stringify(settings));
   writeFileSync(join(project, 'adapter.mjs'), `
 import { existsSync, writeFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'node:path';
 export const adapterContract = { schemaVersion: 2, hooks: {
+  ${pooled ? "verifyCandidate: 'verify'," : ''}
   planDelivery: 'plan', executeDelivery: 'deliver', reconcileDelivery: 'unexpected', afterLand: 'unexpected'
 } };
+export async function verify({ baseSha, candidateSha }) {
+  const { BARRIER, ROLE } = process.env;
+  const marker = join(BARRIER, ROLE + '-checked');
+  const first = !existsSync(marker);
+  writeFileSync(marker, JSON.stringify({ baseSha, candidateSha }) + '\\n', { flag: 'a' });
+  if (ROLE === 'follower' && first) {
+    const deadline = Date.now() + 180000;
+    while (!existsSync(join(BARRIER, 'resume'))) {
+      if (Date.now() >= deadline) throw new Error('verification barrier expired');
+      await sleep(50);
+    }
+  }
+  return { verification: { executed: 1, reused: 0, invalidated: 0,
+    resourceWaitMs: 2, resourceMaxWaitMs: 2, resourceRequests: 1, resourceRunMs: 10 } };
+}
 export function plan() { return 'queue'; }
 export function unexpected() { throw new Error('unexpected hook'); }
 export async function deliver({ head }) {
@@ -135,4 +152,35 @@ test('failed automatic delivery preserves the landed worktree and uncertain job'
   assert.equal(f.jobs()[0].head, f.tip());
   assert.deepEqual(reportFinishMetrics(f.stateDir).outcomes, { landed_failed: 1 });
   assert.equal(git(task.tree, ['rev-parse', 'HEAD']).stdout.trim(), f.tip());
+});
+
+test('two pooled finishes overlap, then reverify the stale checkout before serialized landing', async () => {
+  const f = fixture(true);
+  const follower = await f.create('follower');
+  const leader = await f.create('leader');
+  const base = f.tip();
+  const pending = follower.finish();
+  const marker = join(f.root, 'follower-checked');
+  let next;
+  try {
+    await waitWhileFinishing(pending, () => existsSync(marker));
+    assert.equal(existsSync(join(f.stateDir, 'finish.lock')), false);
+    await leader.finish();
+    next = f.tip();
+    assert.notEqual(next, base);
+  } finally {
+    writeFileSync(join(f.root, 'resume'), '');
+    await Promise.allSettled([pending]);
+  }
+  await pending;
+  const attempts = readFileSync(marker, 'utf8').trim().split('\n').map(row => JSON.parse(row));
+  assert.deepEqual(attempts.map(row => row.baseSha), [base, next]);
+  assert.notEqual(attempts[0].candidateSha, attempts[1].candidateSha);
+  assert.equal(f.tip(), attempts[1].candidateSha);
+  assert.deepEqual(f.jobs().map(job => job.status), ['done', 'done']);
+  const metrics = reportFinishMetrics(f.stateDir);
+  assert.equal(metrics.counters.candidateWaitMs.count, 2);
+  assert.equal(metrics.counters.resourceRequests.total, 3);
+  assert.equal(metrics.counters.resourceWaitMs.total, 6);
+  assert.equal(metrics.counters.resourceMaxWaitMs.total, 4);
 });

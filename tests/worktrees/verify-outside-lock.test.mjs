@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { commit, fixtureEnv, git, makeProject } from '../support/submodule-fixture.mjs';
+import { acquireResourcesSync } from '../../src/quality/resource-pool.mjs';
+import { reportFinishMetrics } from '../../src/worktrees/finish-metrics.mjs';
 import { cleanupTempDirs } from '../support/temp-dirs.mjs';
 
 after(cleanupTempDirs);
@@ -18,6 +20,7 @@ function fixture(scenario) {
   settings.identity = { name: 'Lifecycle CI Agent', email: 'lifecycle-agent@example.com' };
   settings.adapter = 'adapter.mjs';
   settings.worktrees = { verifyOutsideLock: true, stateDir: join(root, 'state') };
+  if (scenario === 'pooled') settings.worktrees.verificationSlots = 2;
   const clock = join(root, 'clock.mjs');
   const serialized = scenario === 'queued' || scenario === 'overrun';
   if (serialized) {
@@ -83,7 +86,7 @@ export function admit() {
   const tree = git(project, ['worktree', 'list', '--porcelain']).stdout.split('\n').filter(l => l.startsWith('worktree '))[1].slice(9);
   writeFileSync(join(tree, 'change'), 'work\n');
   return {
-    base, tree,
+    base, tree, state: settings.worktrees.stateDir,
     tip: () => git(remote, ['rev-parse', 'refs/heads/main']).stdout.trim(),
     trace: () => readFileSync(env.TRACE, 'utf8').trim().split('\n').map(line => JSON.parse(line)),
     finish: (...flags) => {
@@ -153,4 +156,31 @@ test('serialized verification still enforces its execution hold budget before pu
   assert.equal(f.trace().length, 1);
   assert.equal(f.tip(), f.base);
   assert.ok(existsSync(f.tree));
+});
+
+
+test('bounded verification rejects excess admission, retains work and frees its slot before landing', () => {
+  const f = fixture('pooled');
+  mkdirSync(f.state, { recursive: true, mode: 0o700 });
+  const state = realpathSync(f.state);
+  const take = () => acquireResourcesSync(state, { candidate: 2 }, { candidate: 1 }, { timeoutMs: 0 });
+  const first = take(), second = take();
+  try {
+    const blocked = f.finish();
+    assert.equal(blocked.status, 1);
+    assert.match(blocked.stderr, /Resource queue timeout/);
+    assert.equal(f.tip(), f.base);
+    assert.ok(existsSync(f.tree));
+    second.release();
+    const result = f.finish();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(f.trace().length, 1);
+    assert.equal(f.trace()[0].locked, false);
+    assert.equal(f.tip(), f.trace()[0].candidateSha);
+    assert.equal(reportFinishMetrics(state).counters.candidateWaitMs.count, 2);
+    take().release();
+  } finally {
+    second.release();
+    first.release();
+  }
 });

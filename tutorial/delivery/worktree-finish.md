@@ -189,3 +189,41 @@ back to execution. External packages rely on verified dependencies and a
 trusted installation. Reject ignored, generated or external inputs that the
 project cannot account for. Keep executable tests and artifact creation
 outside this scope.
+
+## Sharing verification capacity across worktrees
+
+Use `worktrees.verifyOutsideLock: true` with a positive integer
+`worktrees.verificationSlots`. Remove `serializeVerification` when enabling
+slots. Existing serial and unbounded configurations retain their behavior.
+Use one slot to serialize upgraded clients. Drain older clients before
+switching schedulers, since a client using the legacy verification lock
+cannot see the resource database.
+
+A slot covers fetch, integration and candidate checks. Waiting uses the queue
+timeout or `--no-wait`. Execution gets a fresh hold budget on admission.
+Release precedes the push queue. A moving remote requires a new slot and a
+fresh verification on the new base. The checkout lease, serialized push and
+delivery reconciliation remain in effect.
+
+For synchronous adapter checks, create a runner from the checkout root and
+a project-owned capacity map. Run each check with one atomic demand, such as
+`runner.runSync({ worker: 1, race: 1 }, () => spawnSync(...))`. Keep the
+command timeout, signal and exit checks. Never return a child handle or
+detach work. Aggregate `runner.stats()` across suite reports using
+`combineResourceStats` and include the fields in the verification result.
+For asynchronous workers acquire with `acquireResources` and release in
+`finally` after the children exit. Avoid nested acquisitions.
+
+Only one trusted local account and PID namespace sharing the Git common
+directory are supported. SQLite transactions span admission or release only.
+A waiting job may be passed up to eight times on overlapping capacity when
+a different resource blocks it. Live owners never expire. After a crash
+check for orphaned children before restarting workers. Unknown PID status
+retains capacity. Do not delete the database to unblock a queue.
+
+Compare `candidateWaitMs` (slot admission), `resourceWaitMs` (summed command
+queue time), `resourceMaxWaitMs` (longest command wait), `resourceRequests`
+and `resourceRunMs` (summed holding time). Concurrent intervals overlap.
+For throughput divide completed tasks by wall time from the first submission
+through the last completion. Keep failures and retries visible and compare
+the same workload with the same warm-up and resource limits.
