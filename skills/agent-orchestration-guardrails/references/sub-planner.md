@@ -34,16 +34,17 @@ Code ([runtime enforcement](runtime-enforcement.md)) and a packet with `role: "s
 
 ## Sizing
 
-Count concurrently active module owners. Explorers and reviewers are support and do not count. Two limits
-apply together: each sub-planner directs three to six active owners, and the top orchestrator's direct
-reports (sub-planners plus owners it directs itself) stay at six or fewer.
+Count concurrently active module owners. Explorers and reviewers are support and do not count. There is
+no upper limit on active owners: scale by adding sub-planners. Each sub-planner directs three to six active
+owners. The top orchestrator's direct reports (sub-planners plus owners it directs itself) stay at about
+six up to 24 owners and grow with the number of sub-planners beyond that.
 
 | Active module owners | Sub-planners | The top orchestrator directs |
 | --- | --- | --- |
 | 1 to 6 | None | Every module directly |
 | 7 to 12 | 2 to 3 | The sub-planners, a cross-domain contract owner and a cross-module wiring owner |
 | 13 to 24 | 3 to 4 | The same |
-| 25 or more | Do not add more | Split the work into separate batches or runs instead |
+| 25 or more | One for every three to six owners, following natural domains | The same; keep subtree summaries short and escalate only flagged risks |
 
 Within a range, the number of natural domains decides. A domain with fewer than three modules joins an
 adjacent subtree or stays with the top orchestrator. Never split a domain to reach a count. Host

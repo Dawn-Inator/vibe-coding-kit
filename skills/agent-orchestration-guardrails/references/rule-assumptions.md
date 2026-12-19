@@ -32,7 +32,7 @@ relaxed in a trial on real work; revisit them only from incident and audit evide
 | Health-check task before a broad wave | A flawed packet or prompt fails identically across a whole wave | Wave batching (tutorial 03, dispatch patterns) | Role definitions and packet validation run cleanly across several waves | Yes |
 | Independent pre-review and verdict intake | Authors grade their own work generously; diffs crowd the orchestrator's context | Design rule, introduced 2026-11-22; no recorded incident yet | Measured acceptance quality and orchestrator context use | Yes, outside the risk classes |
 | Threshold B dispatch-only mode | A long-running implementing orchestrator loses decomposition and acceptance quality as its context fills | Design rule; no recorded incident yet | A model generation changes; compare a trial with and without | Yes |
-| Sub-planner sizing (3 to 6 owners each, at most 6 direct reports) | One planner's attention and context hold only a handful of concurrently active owners | Design rule in trial status, introduced 2026-11-22 | After the first sub-planner trial, then each model generation | Yes |
+| Sub-planner sizing (3 to 6 owners each, about 6 direct reports up to 24 owners, no cap on total owners) | One planner's attention and context hold only a handful of concurrently active owners | Design rule in trial status, introduced 2026-11-22 | After the first sub-planner trial, then each model generation | Yes |
 
 When adding a red line, add its row here in the same change. A rule nobody can state an assumption for is a
 candidate for removal, not for another paragraph of emphasis.
