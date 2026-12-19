@@ -52,7 +52,7 @@ Kit 作为名为 `vibe-coding-kit` 的 submodule 注册在 `.vibe-coding/kit`。
 .vibe-coding/
 ├── kit/                         # Kit submodule：src/、skills/、tutorial/、templates/ 等公开内容
 ├── project.config.json          # 项目自有配置
-├── loading.md                   # 项目自有加载规则
+├── loading.md                   # 加载规则：Kit 受管区块（由 skills sync 同步）+ extra 区块（项目自定义规则）
 ├── skills/<name>/               # 项目自有 skill 源文件（默认快照）
 ├── memory/                      # 项目自有，已有内容保留，按需创建
 └── history/                     # 项目自有，已有内容保留，按需创建
@@ -117,6 +117,17 @@ node .vibe-coding/kit/cli.mjs help
 公开 skill 支持 `adopt`、`extend`、`replace:<原因>`、`exclude:<原因>`；`local` 用于项目专属 skill。`extend` 会创建项目自有的 `EXTENSION.md` 起始文件；`replace` 要求已有项目自有的 `SKILL.md` 并提供原因。将选定且未显式指定其他方式的公开 skill 复制为本地快照，并配置为 `replace`；显式 `adopt` 和 `extend` 则继续使用 Kit 中的共享源文件。安装后可在项目自己的 `.vibe-coding/project.config.json` 调整选择。
 
 项目拥有默认快照；修改 `.vibe-coding/skills/` 后运行 `node .vibe-coding/kit/cli.mjs skills sync --project-root .` 更新镜像。Kit 升级不会覆盖或自动更新本地快照；需要时应手动审阅并合并上游修改。skill 不会替项目定义门禁或发布策略。
+
+### loading.md 的两个区块
+
+`.vibe-coding/loading.md` 分为两块，都由标记行界定：
+
+- **Kit 受管区块**（`<!-- BEGIN: kit-managed loading ... -->` 到 `<!-- END: kit-managed loading -->`）：Kit 的共享规则。每次 `skills sync` 都会用固定版本 Kit 中 `templates/loading.md` 的同名区块替换它；不要在这里写项目规则，改了也会在下次同步时被还原。
+- **extra 区块**（`<!-- BEGIN: extra ... -->` 到 `<!-- END: extra -->`）：项目自定义规则。`skills sync` 原样保留其内容。项目规则与 Kit 规则不一致时，以项目规则为准。
+
+两个区块之外不能有正文；出现区块外的文字、重复或不成对的标记时，`skills sync` 会在改动任何文件前报错，`skills check` 报告 `loading-layout`。Kit 受管区块落后于固定版本时，`skills check` 报告 `stale: .vibe-coding/loading.md`。生成的 `AGENTS.md`、`CLAUDE.md` 会去掉标记行。
+
+还没有区块标记的旧 loading.md，会在下一次 `skills sync` 时整份放进 extra 区块，并在上方插入 Kit 受管区块。之后请审阅 extra 区块，删掉与 Kit 区块重复或已过时的规则。
 
 ## 选择可选组件
 
@@ -228,7 +239,7 @@ node .vibe-coding/kit/cli.mjs check --project-root .
    ```
 
    这些命令要求项目配置、submodule 注册和 bootstrap 已按上文完成。skills composer 要求所有公开 skill 都有决策；不要把未决项默认为采纳。
-5. **迁移规则并接通项目已有门禁。** 保留原有 canonical loading，将原来根指令中的有效规则合并进项目自有 `.vibe-coding/loading.md`，检查合并结果后，再运行 skill sync/check：
+5. **迁移规则并接通项目已有门禁。** 保留原有 canonical loading，将原来根指令中的有效规则合并进项目自有 `.vibe-coding/loading.md` 的 extra 区块，检查合并结果后，再运行 skill sync/check：
 
    ```sh
    node .vibe-coding/kit/cli.mjs skills sync --project-root .
@@ -272,13 +283,13 @@ node .vibe-coding/kit/cli.mjs skills check --project-root .
 
 再运行项目自己的相关检查，审查 gitlink 与配置 diff，并提交正常升级变更。
 
-升级不会覆盖项目模板、配置、adapter、loading、skills 扩展、memory 或 history。新版本的 skill 若需要项目作出新的采纳决定，应先更新项目配置再生成投影；不要仅因模板变化就覆盖项目文件。若需要回退，正常提交上一版 gitlink 并重新 `prepare`、`check`；不要用 reset 或强制改写历史。其他消费者仍固定在各自审阅过的版本。
+升级不会覆盖项目模板、配置、adapter、loading 的 extra 区块、skills 扩展、memory 或 history；`skills sync` 会把 loading 的 Kit 受管区块刷新为新固定版本的内容。新版本的 skill 若需要项目作出新的采纳决定，应先更新项目配置再生成投影；不要仅因模板变化就覆盖项目文件。若需要回退，正常提交上一版 gitlink 并重新 `prepare`、`check`；不要用 reset 或强制改写历史。其他消费者仍固定在各自审阅过的版本。
 
 <a id="compatibility-and-project-policy"></a>
 
 ## 项目所有权与兼容范围
 
-Kit checkout 中的 `src/`、`skills/`、`tutorial/`、`schemas/` 是 Kit 提供的可复用内容。消费项目自己维护 `.vibe-coding/project.config.json`、`.vibe-coding/loading.md`、本地 skills 与扩展、adapter、bootstrap、memory、history 和项目文档。skill 镜像、根指令文件等是生成投影，应修改其源文件后再用项目工具重生。
+Kit checkout 中的 `src/`、`skills/`、`tutorial/`、`schemas/` 是 Kit 提供的可复用内容。消费项目自己维护 `.vibe-coding/project.config.json`、`.vibe-coding/loading.md` 的 extra 区块、本地 skills 与扩展、adapter、bootstrap、memory、history 和项目文档。skill 镜像、根指令文件等是生成投影，应修改其源文件后再用项目工具重生。
 
 基础脚手架模板用于首次生成；后续 `prepare`、skill 同步和 Kit 子模块升级不会自动覆盖项目文件。Delivery 显式升级可提出受管理模板更新和冲突；初始化后生成的配置与 adapter 由项目维护。
 

@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { check, sync } from './sync-skills.mjs';
@@ -30,7 +30,12 @@ export function syncProjectSkills({ projectRoot, kitRoot, checkOnly = false }) {
     const sourceSkillsDir = join(scratch, 'skills');
     mkdirSync(sourceSkillsDir, { recursive: true });
     materializeSkills(sourceSkillsDir, composition.skills);
-    const result = checkOnly ? check({ root, sourceSkillsDir }) : sync({ root, sourceSkillsDir });
+    // The pinned Kit's loading template keeps the kit-managed block of `.vibe-coding/loading.md` current.
+    // A Kit checkout without it (a partial copy) leaves the loading source as written.
+    const template = join(kit, 'templates', 'loading.md');
+    const kitLoadingTemplate = existsSync(template) ? template : null;
+    const options = { root, sourceSkillsDir, kitLoadingTemplate };
+    const result = checkOnly ? check(options) : sync(options);
     // Claude role definitions ride on the same sync so `skills sync`/`skills check` keep them current.
     const roles = syncRoleDefinitions({ projectRoot: root, kitRoot: kit, projectConfig, checkOnly });
     if (!checkOnly) return { ...result, roles };

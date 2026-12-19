@@ -23,6 +23,11 @@ import { inspectOptionalComponent, installOptionalComponent } from './src/option
 const REPO_ROOT = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_URL = 'https://github.com/Dawn-Inator/vibe-coding-kit.git';
 const KIT_PATH = '.vibe-coding/kit';
+const LOADING_SYNC_MESSAGES = {
+  migrated: 'Added the kit-managed block to .vibe-coding/loading.md; its previous text is now the extra block. Review the extra block and remove rules that the Kit block now covers.',
+  'kit-updated': 'Refreshed the kit-managed block of .vibe-coding/loading.md from the pinned Kit; the extra block is unchanged.',
+  normalized: 'Normalized the block layout of .vibe-coding/loading.md; no rules changed.',
+};
 const MIRROR_IGNORE_BEGIN = '# BEGIN vibe-coding-kit local skill mirrors';
 const MIRROR_IGNORE_END = '# END vibe-coding-kit local skill mirrors';
 const MIRROR_IGNORE_BLOCK = `${MIRROR_IGNORE_BEGIN}\n/.agents/skills/\n/.claude/skills/\n/.claude/agents/explorer.md\n/.claude/agents/module-owner.md\n/.claude/agents/reviewer.md\n/.claude/agents/sub-planner.md\n${MIRROR_IGNORE_END}\n`;
@@ -1019,6 +1024,7 @@ async function main() {
         process.exitCode = 1;
       } else {
         console.log(action === 'check' ? 'Skill projections are current.' : `Synchronized ${result.written} skill projection file(s).`);
+        if (action === 'sync' && result.loading) console.log(LOADING_SYNC_MESSAGES[result.loading]);
         const roles = result.roles;
         if (action === 'sync' && roles) {
           if (roles.written || roles.removed) console.log(`Updated ${roles.written} and removed ${roles.removed} Claude role definition(s) in .claude/agents.`);

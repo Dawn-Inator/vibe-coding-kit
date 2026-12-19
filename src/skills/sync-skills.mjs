@@ -4,6 +4,9 @@
 //   - .agents/skills/**  and  AGENTS.md   (Codex-style / generic agent tooling)
 //   - .claude/skills/**  and  CLAUDE.md   (Claude Code)
 //
+// Given the pinned Kit's loading template (project sync does this), the kit-managed block of
+// loading.md is refreshed from it first and the project's extra block is kept; see loading-blocks.mjs.
+//
 // Usage:
 //   node sync-skills.mjs sync  [--root <path>]
 //   node sync-skills.mjs check [--root <path>]
@@ -37,6 +40,7 @@ import {
   validateSkillPacks,
 } from './skill-packs.mjs';
 import { isMainModule } from '../lib/main-module.mjs';
+import { composeLoading, kitRulesFromTemplate, LoadingLayoutError, stripLoadingMarkers } from './loading-blocks.mjs';
 
 // ---------------------------------------------------------------------------
 // Pure helpers
@@ -180,11 +184,15 @@ export function addGeneratedNotice(text, sourceRel) {
 // Config
 // ---------------------------------------------------------------------------
 
-export function buildConfig(root, { sourceSkillsDir = join(root, '.vibe-coding', 'skills') } = {}) {
+// `kitLoadingTemplate`: path of the pinned Kit's `templates/loading.md`. When given, the kit-managed block
+// of `.vibe-coding/loading.md` is kept equal to the template's (see loading-blocks.mjs); without it the
+// loading source is projected as written.
+export function buildConfig(root, { sourceSkillsDir = join(root, '.vibe-coding', 'skills'), kitLoadingTemplate = null } = {}) {
   const REPO_ROOT = root;
   const SOURCE_ROOT = join(REPO_ROOT, '.vibe-coding');
   const SOURCE_SKILLS_DIR = sourceSkillsDir;
   const SOURCE_LOADING = join(SOURCE_ROOT, 'loading.md');
+  const KIT_LOADING_TEMPLATE = kitLoadingTemplate;
 
   const OUTPUTS = [
     {
@@ -226,6 +234,7 @@ export function buildConfig(root, { sourceSkillsDir = join(root, '.vibe-coding',
     SOURCE_SKILLS_DIR,
     composedSource: sourceSkillsDir !== join(SOURCE_ROOT, 'skills'),
     SOURCE_LOADING,
+    KIT_LOADING_TEMPLATE,
     OUTPUTS,
     DOC_OUTPUTS,
   };
@@ -378,21 +387,57 @@ function buildExpectedOutputs(config) {
     }
   }
 
-  if (existsSync(config.SOURCE_LOADING)) {
-    const rawText = readFileSync(config.SOURCE_LOADING, 'utf8');
+  const loading = expectedLoading(config);
+  if (loading.source) expected.set(config.SOURCE_LOADING, loading.source);
+  if (loading.text !== null) {
     const mode = docFileMode();
     for (const output of config.DOC_OUTPUTS) {
-      const processed = processMarkdown(rawText, {
+      const processed = processMarkdown(loading.text, {
         targetKey: output.key,
         relPath: 'loading.md',
         transform: output.transform,
         sourceRel: output.sourceRel,
+        postTransform: stripLoadingMarkers,
       });
       expected.set(output.path, { content: processed, mode, isText: true });
     }
   }
 
-  return expected;
+  return { expected, problems: loading.problems, loadingChange: loading.change };
+}
+
+const LOADING_CHANGE_PROBLEMS = {
+  migrated: 'has no kit-managed block; run `skills sync` to add it (the current text becomes the extra block)',
+  'kit-updated': 'kit-managed block differs from the pinned Kit; run `skills sync`',
+  normalized: 'block layout is not normalized; run `skills sync`',
+};
+
+// The loading text the projections are built from, plus — when the Kit template applies and the source
+// is not current — the rewritten `.vibe-coding/loading.md` as an expected output of its own.
+function expectedLoading(config) {
+  if (!existsSync(config.SOURCE_LOADING)) return { text: null, source: null, problems: [], change: null };
+  const current = readFileSync(config.SOURCE_LOADING, 'utf8');
+  if (!config.KIT_LOADING_TEMPLATE) return { text: current, source: null, problems: [], change: null };
+  const kitRules = kitRulesFromTemplate(readFileSync(config.KIT_LOADING_TEMPLATE, 'utf8'));
+  let composed;
+  try {
+    composed = composeLoading(kitRules, current);
+  } catch (error) {
+    if (!(error instanceof LoadingLayoutError)) throw error;
+    return { text: current, source: null, problems: [`loading-layout: .vibe-coding/loading.md: ${error.message}`], change: null };
+  }
+  if (composed.change === null) return { text: composed.text, source: null, problems: [], change: null };
+  return {
+    text: composed.text,
+    source: {
+      content: composed.text,
+      mode: statSync(config.SOURCE_LOADING).mode & 0o777,
+      isText: true,
+      changedProblem: `stale: .vibe-coding/loading.md ${LOADING_CHANGE_PROBLEMS[composed.change]}`,
+    },
+    problems: [],
+    change: composed.change,
+  };
 }
 
 function sourceLocation(config, projectConfig, skillName, innerPath, fullPath) {
@@ -417,9 +462,12 @@ function sourceLocation(config, projectConfig, skillName, innerPath, fullPath) {
 // sync / check / vendor
 // ---------------------------------------------------------------------------
 
-export function sync({ root = process.cwd(), sourceSkillsDir } = {}) {
-  const config = buildConfig(root, { sourceSkillsDir });
-  const expected = buildExpectedOutputs(config);
+export function sync({ root = process.cwd(), sourceSkillsDir, kitLoadingTemplate } = {}) {
+  const config = buildConfig(root, { sourceSkillsDir, kitLoadingTemplate });
+  const { expected, problems, loadingChange } = buildExpectedOutputs(config);
+  // A loading layout error stops the sync before any file changes: the projections would otherwise be
+  // built from a source whose kit-managed block could not be refreshed.
+  if (problems.length > 0) throw new Error(problems.join('\n'));
   const managed = collectManagedFiles(config);
 
   for (const filePath of managed) {
@@ -436,7 +484,8 @@ export function sync({ root = process.cwd(), sourceSkillsDir } = {}) {
     writeTextAtomically(filePath, entry.content, entry.mode);
   }
 
-  return { written: expected.size };
+  const loadingWritten = expected.has(config.SOURCE_LOADING) ? 1 : 0;
+  return { written: expected.size - loadingWritten, loading: loadingChange };
 }
 
 function relForDisplay(filePath, root) {
@@ -560,11 +609,11 @@ function listSourceSkillNames(config) {
   }
 }
 
-export function check({ root = process.cwd(), sourceSkillsDir } = {}) {
-  const config = buildConfig(root, { sourceSkillsDir });
-  const expected = buildExpectedOutputs(config);
+export function check({ root = process.cwd(), sourceSkillsDir, kitLoadingTemplate } = {}) {
+  const config = buildConfig(root, { sourceSkillsDir, kitLoadingTemplate });
+  const { expected, problems: loadingProblems } = buildExpectedOutputs(config);
   const managed = new Set(collectManagedFiles(config));
-  const problems = checkSkillStructure(config, root);
+  const problems = [...checkSkillStructure(config, root), ...loadingProblems];
   // skill-pack-registry -- SKILL_PACKS must agree with the source skills (missing entry/member,
   // double membership, unregistered `<memberPrefix>*` sibling); see skill-packs.mjs.
   for (const error of validateSkillPacks(listSourceSkillNames(config))) {
@@ -587,7 +636,7 @@ export function check({ root = process.cwd(), sourceSkillsDir } = {}) {
       contentMatches = actualBuf.equals(entry.content);
     }
     if (!contentMatches) {
-      problems.push(`changed: ${relForDisplay(filePath, root)}`);
+      problems.push(entry.changedProblem ?? `changed: ${relForDisplay(filePath, root)}`);
     }
     if (actualMode !== entry.mode) {
       problems.push(`mode: ${relForDisplay(filePath, root)}`);
