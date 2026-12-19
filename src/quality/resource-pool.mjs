@@ -45,7 +45,11 @@ function transaction(dir, busyMs, operation) {
   if (!base.isDirectory() || !trusted(base)) throw new Error('Unsafe resource pool directory');
   const path = join(dir, 'verification-resources.sqlite');
   for (const suffix of ['', '-journal', '-wal', '-shm']) {
-    const file = lstatSync(path + suffix, { throwIfNoEntry: false });
+    let file = lstatSync(path + suffix, { throwIfNoEntry: false });
+    // On macOS a concurrent SQLite commit can unlink the rollback journal
+    // during lstat. Recheck the path once and validate the new snapshot.
+    if (suffix === '-journal' && file?.nlink === 0 && file.isFile() && trusted(file))
+      file = lstatSync(path + suffix, { throwIfNoEntry: false });
     if (file && (!file.isFile() || file.nlink !== 1 || !trusted(file))) throw new Error('Unsafe resource pool database');
   }
   const { DatabaseSync } = requireBuiltin('node:sqlite');

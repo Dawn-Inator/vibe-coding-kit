@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { linkSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { linkSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -98,4 +99,55 @@ test('invalid maps and unsafe shared storage cannot grant leases', t => {
   writeFileSync(path, '');
   linkSync(path, join(dir, 'other'));
   assert.throws(() => acquireResourcesSync(dir, caps, race), /Unsafe/);
+});
+
+test('only a trusted unlinked rollback journal gets one fresh check', t => {
+  const dir = fixture(t);
+  const path = join(dir, 'verification-resources.sqlite');
+  const original = fs.lstatSync;
+  const gone = { isFile: () => true, uid: process.getuid?.(), mode: 0o100644, nlink: 0 };
+  function check(suffix, snapshots, success = false) {
+    const pending = [...snapshots];
+    let count = 0;
+    fs.lstatSync = (name, ...args) => {
+      if (name !== path + suffix) return original(name, ...args);
+      count++;
+      return pending.shift();
+    };
+    syncBuiltinESMExports();
+    let lease;
+    try {
+      const take = () => acquireResourcesSync(dir, caps, race);
+      if (success) lease = take();
+      else assert.throws(take, /Unsafe resource pool database/);
+      assert.equal(count, snapshots.length);
+    } finally {
+      fs.lstatSync = original;
+      syncBuiltinESMExports();
+      lease?.release();
+    }
+  }
+  check('-journal', [gone, undefined], true);
+  check('-journal', [gone, { ...gone, nlink: 1 }], true);
+  check('-journal', [gone, gone]);
+  for (const suffix of ['', '-wal', '-shm']) check(suffix, [gone]);
+  const unsafe = [{ ...gone, nlink: 2 }, { ...gone, isFile: () => false }];
+  if (process.getuid) unsafe.push({ ...gone, uid: gone.uid + 1 }, { ...gone, mode: 0o100666 });
+  for (const stat of unsafe) {
+    check('-journal', [stat]);
+    check('-journal', [gone, stat]);
+  }
+});
+
+test('concurrent SQLite journal creation and removal keep valid leases usable', async t => {
+  const dir = fixture(t);
+  const source = new URL('../../src/quality/resource-pool.mjs', import.meta.url).href;
+  const children = Array.from({ length: 4 }, () => spawn(process.execPath, ['--input-type=module', '-e', `
+    import { acquireResourcesSync } from ${JSON.stringify(source)};
+    for (let i = 0; i < 24; i++)
+      acquireResourcesSync(process.argv[1], {worker:4}, {worker:1}, {timeoutMs:30000}).release();
+  `, dir], { stdio: ['ignore', 'ignore', 'inherit'] }));
+  const exits = await Promise.all(children.map(child => once(child, 'exit')));
+  for (const [code] of exits) assert.equal(code, 0);
+  acquireResourcesSync(dir, {worker:4}, {worker:4}, now).release();
 });
