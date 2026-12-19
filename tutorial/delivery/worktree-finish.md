@@ -133,3 +133,27 @@ The command receives project, revision, environment and artifactSha256 (possibly
 as JSON on stdin. Echo all four fields, confirmed set to true and a stable proofDigest
 of the verified evidence (64 lowercase SHA-256 hex characters). Changing the proof
 invalidates the candidate. Preserve the proof across retries of the same validation.
+
+## Reusing individual checks
+
+An adapter may use `runCandidateSuites` to run independent suites with a
+bounded limit. Declare all exclusive resources on each suite. The first
+failure stops admission and drains running suites. Require every selected
+result to pass. Resources coordinate one plan only.
+
+Within an isolated suite, opt in only deterministic, side-effect-free commands
+with non-sensitive stdout. Give `createCandidateChecks` the exact clean
+candidate, project, trust domain, TTL in milliseconds and a synchronous
+`fingerprint()` returning SHA-256 policy, dependency and environment digests.
+Include tool binaries, ignored inputs and any per-command differences
+(`context`). Leave exclusions empty unless a path cannot affect the command.
+The tree, including gitlinks, binds the result across equivalent commits.
+Run all assertions on replayed output. Call `finish()` only after all checks
+and postconditions pass. Propagate any error to reject the candidate.
+
+Private signed receipts in the common Git directory assume a trusted local
+POSIX account and checkout. Never share that account with untrusted jobs.
+Missing fingerprints, unsafe storage or unsupported hosts run cold. Set
+`enabled: false` for a fresh run. The optional hook result
+`{ verification: { executed, reused, invalidated } }` contributes counts to
+finish metrics and never authorizes a push.

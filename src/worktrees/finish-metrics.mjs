@@ -72,6 +72,12 @@ export function createFinishMetrics(stateDir, { branch, baseBranch } = {}) {
     checkpoint('start');
     prune(dir);
     return {
+      verification(stats) {
+        const keys = ['executed', 'reused', 'invalidated'];
+        if (record.outcome !== 'running' || !keys.every(key => Number.isSafeInteger(stats?.[key]) &&
+            stats[key] >= 0 && Number.isSafeInteger((record[key] ?? 0) + stats[key]))) return;
+        for (const key of keys) record[key] = (record[key] ?? 0) + stats[key];
+      },
       phase(name) {
         if (record.outcome === 'running') checkpoint(phases.has(name) ? name : 'other');
       },

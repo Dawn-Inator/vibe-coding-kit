@@ -89,6 +89,7 @@ export async function record(context) {
   if (process.env.LIFECYCLE_FAIL_PHASE === context.phase) throw new Error('fixture hook rejected');
   if (process.env.LIFECYCLE_MUTATE_PHASE === context.phase) writeFileSync(join(context.projectRoot, 'README.md'), 'adapter mutation\\n');
   if (process.env.LIFECYCLE_HANG_PHASE === context.phase) await new Promise(() => {});
+  if (context.phase === 'verifyCandidate') return { verification: { executed: 7, reused: 2, invalidated: 1 } };
 }
 `);
   const configPath = join(project, '.vibe-coding/project.config.json');
@@ -291,6 +292,8 @@ test('queued finish records the exact remote SHA and a worker completes once aft
     const metrics = reportFinishMetrics(state);
     assert.equal(metrics.outcomes.landed_pending, 1);
     assert.equal(metrics.phases.verifyCandidate.count, 1);
+    assert.equal(metrics.counters.executed.total, 7);
+    assert.equal(metrics.counters.reused.total, 2);
     assert.equal(metrics.phases.verificationQueue.count, 1);
     assert.ok(metrics.counters.lockHeldMs.total > 0);
     await withCwd(fixture.project, async () => {

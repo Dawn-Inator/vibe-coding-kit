@@ -120,7 +120,7 @@ function candidateSnapshot(projectRoot) {
   };
 }
 
-async function runStableLifecycleHook(projectRoot, phase, context, { requireClean = false, signal, expected } = {}) {
+async function runStableLifecycleHook(projectRoot, phase, context, { requireClean = false, signal, expected, metrics } = {}) {
   const before = candidateSnapshot(projectRoot);
   if (expected && JSON.stringify(before) !== JSON.stringify(expected)) {
     throw new Error(`candidate changed since verification; refusing ${phase}`);
@@ -146,6 +146,7 @@ async function runStableLifecycleHook(projectRoot, phase, context, { requireClea
   if (requireClean && after.status) {
     throw new Error(`project adapter hook ${phase} left the candidate worktree dirty; candidate is invalid`);
   }
+  if (phase === 'verifyCandidate') metrics?.verification?.(reply.result?.verification);
   if (phase === 'planDelivery') {
     if (!reply.ran || !['queue', 'inline'].includes(reply.result)) throw new Error('Expected explicit v2 delivery plan');
     return reply.result;
@@ -153,7 +154,7 @@ async function runStableLifecycleHook(projectRoot, phase, context, { requireClea
   return after;
 }
 
-async function runLockBoundLifecycleHook(lock, projectRoot, phase, context, { requireClean = false, expected } = {}) {
+async function runLockBoundLifecycleHook(lock, projectRoot, phase, context, { requireClean = false, expected, metrics } = {}) {
   await yieldToEventLoop();
   const remainingMs = lock.remainingHoldMs();
   if (lock.holdExpired() || remainingMs <= 0) {
@@ -165,7 +166,7 @@ async function runLockBoundLifecycleHook(lock, projectRoot, phase, context, { re
     : null;
   try {
     const result = await runStableLifecycleHook(projectRoot, phase, context, {
-      requireClean, expected,
+      requireClean, expected, metrics,
       signal: controller.signal,
     });
     if (controller.signal.aborted || lock.holdExpired()) {
@@ -851,7 +852,7 @@ async function finalizeIntegration(lock, cwd, config, remoteRef, mode, sources, 
   const snapshot = await runLockBoundLifecycleHook(lock, cwd, 'verifyCandidate', {
     remoteRef, mode, sources,
     ...(remoteTrackingRef ? { remoteTrackingRef, baseSha: remoteRef } : {}),
-  }, { requireClean: true });
+  }, { requireClean: true, metrics });
   return { mode, sources, snapshot };
 }
 

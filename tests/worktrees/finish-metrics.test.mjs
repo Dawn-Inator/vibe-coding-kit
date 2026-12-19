@@ -97,3 +97,15 @@ test('retention removes only old run files', t => {
   assert.equal(readFileSync(join(folder, 'keep.json'), 'utf8'), 'unrelated');
   assert.equal(reportFinishMetrics(dir).completed, 1);
 });
+
+test('verification counts successful retries and ignores incomplete or invalid diagnostics', t => {
+  const dir = fixture(t);
+  const metrics = createFinishMetrics(dir);
+  metrics.verification({ executed: 4, reused: 0, invalidated: 1 });
+  metrics.verification({ executed: 2, reused: 2, invalidated: 0 });
+  metrics.verification({ executed: 100 });
+  metrics.verification({ executed: 5, reused: -1, invalidated: 0 });
+  metrics.end('failed');
+  const { counters } = reportFinishMetrics(dir);
+  assert.deepEqual([counters.executed.total, counters.reused.total, counters.invalidated.total], [6, 2, 1]);
+});
