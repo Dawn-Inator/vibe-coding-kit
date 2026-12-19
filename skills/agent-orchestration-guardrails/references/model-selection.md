@@ -6,7 +6,7 @@ The role table at the top of [the skill entry](../SKILL.md) is the one place tha
 says what each dispatched role is for.
 
 Select by role and available capabilities. Check the current tool schema and the project's routing policy
-before dispatch. Use the latest available compatible model within the authorized family unless pinned.
+before dispatch. Use the latest available compatible model within the authorized family unless pinned. For Reviewer, match the developer-selected orchestrator model/tier rather than selecting independently from alternative names.
 Honor host restrictions on overrides. If a required model, role or isolation mode is unavailable, report
 the gap and use only an explicitly permitted fallback. Never silently downgrade review or broaden access.
 
@@ -17,7 +17,7 @@ same responsibilities from their own catalog.
 | --- | --- | --- |
 | Explorer | Read-only | Exploration, search, inventory and classification with `write_scope: none` |
 | Executor, Coordinator | Write | Every write-capable bounded task, including cross-module wiring, mechanical edits and high-risk work whose design or root cause is settled |
-| Reviewer | Orchestrator | Independent pre-review and review/falsification of an executor's finished candidate ([review verdicts](review-verdict.md)): fresh, isolated context, never the implementation owner; returns a verdict, never repository writes |
+| Reviewer | Match orchestrator (not agent-chosen) | Match the developer-selected orchestrator model/tier rather than picking independently; independent pre-review and review/falsification of an executor's finished candidate ([review verdicts](review-verdict.md)): fresh, isolated context, never the implementation owner; returns a verdict, never repository writes |
 | Sub-planner | Orchestrator | Decomposition, planning, routine acceptance and judgment forks (unknown root cause, security-boundary design) for one subtree of a very large project; returns judgment and plans, never repository writes |
 
 ## Dispatch

@@ -6,22 +6,24 @@ description: "Use before delegating work or running heavy commands to choose par
 
 | Role | Claude | GPT | Gemini |
 | --- | --- | --- | --- |
-| Orchestrator | Opus / Fable | Astra / Sol | Carbon / Neon |
+| Orchestrator (developer-selected; agent cannot control) | Opus / Fable | Astra / Sol | Carbon / Neon |
 | Sub-planner (very large projects) | Opus | Sol | Neon |
 | Executor | Sonnet | Terra | Hydrogen |
 | Coordinator (very large projects) | Sonnet | Terra | Hydrogen |
-| Reviewer | Opus | Astra / Sol | Carbon / Neon |
+| Reviewer (must match orchestrator; not agent-chosen) | Opus | Astra / Sol | Carbon / Neon |
 | Explorer | Haiku | Luna | Hydrogen |
 
-- **Orchestrator**: the developer selects it in the AI tool's UI; an agent can neither choose nor switch
+- **Orchestrator**: decided by the developer in the AI tool's UI; an agent can neither choose nor switch
   it. Keep the developer-selected model and effort. Every other row is a dispatched worker.
-- **Reviewer**: the orchestrator's tier, because it checks an executor's finished candidate on the
-  orchestrator's behalf; isolated context, never the implementer, verdict only.
+- **Reviewer**: must match the orchestrator's exact model/tier — never picked independently by the agent
+  from alternative names — because it checks an executor's finished candidate on the orchestrator's behalf;
+  isolated context, never the implementer, verdict only.
 - **Very large projects** (over about six active module owners): a **sub-planner** (sub-orchestrator)
   runs one domain subtree; a **coordinator** ("switchboard": cross-module wiring and contracts) connects
   them. See [sub-planners](references/sub-planner.md).
-- Names are model families: use the newest the host offers; two names allow either. Claude Code roles pin
-  them: `explorer`, `module-owner` (executor, coordinator), `reviewer`, `sub-planner`.
+- Names are model families: use the newest the host offers; two names allow either (except Reviewer, which
+  matches the orchestrator). Claude Code roles pin them: `explorer`, `module-owner` (executor,
+  coordinator), `reviewer`, `sub-planner`.
 
 Read before launching parallel work or letting workers run local commands; `references/*.md` holds the
 full text per topic. No startup routing card or switch wait is required. **A "maximum effort" or "ultra"
