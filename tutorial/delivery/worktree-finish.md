@@ -157,3 +157,35 @@ Missing fingerprints, unsafe storage or unsupported hosts run cold. Set
 `enabled: false` for a fresh run. The optional hook result
 `{ verification: { executed, reused, invalidated } }` contributes counts to
 finish metrics and never authorizes a push.
+
+### Opting in a Go vet task
+
+Keep the session's exclusions empty. Set a synchronous `scope` callback on
+the individual task. `candidateInventory` indexes the verified Git tree once
+per session. Its scoped digest binds the exact selected files, modes and all
+submodule pins. The final stability check still covers the entire candidate.
+A missing path, failed resolver or unsupported scope executes the original
+command. Omitting the callback keeps the whole-tree behavior.
+
+For an offline module, verify the module graph and cache before vet. Pass
+the graph digest as task `context`, and bind the actual Go environment and
+toolchain in the session fingerprint. Include every policy input in
+`policyFiles` or the policy digest. Use the same working directory, arguments
+and environment for discovery and execution.
+
+```js
+const result = checks.run({
+  deterministic: true, command: 'go', args, cwd, timeout, context: moduleDigest,
+  scope: () => goVetScope({ projectRoot, cwd, args, env, goRoot, moduleCache, policyFiles }),
+}, executeVet);
+```
+
+Discovery uses read-only `go list -deps -test` for the original target patterns.
+Each candidate rediscovers local sources, test imports, local replacements,
+embedded assets and module manifests. Unrelated package changes can retain
+a hit. Adding a package under a wildcard or changing a transitive input
+changes the selection or digest. Local native inputs and vendor mode fall
+back to execution. External packages rely on verified dependencies and a
+trusted installation. Reject ignored, generated or external inputs that the
+project cannot account for. Keep executable tests and artifact creation
+outside this scope.

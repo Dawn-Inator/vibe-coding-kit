@@ -58,10 +58,9 @@ function inventory(root, sha, depth = 0) {
   return tree;
 }
 
-// Exclusions are part of the policy. A rename across the boundary, a mode
-// change or an updated gitlink changes the digest even if file bytes match.
-// Ignored inputs and environment dependencies require separate fingerprints.
-export function candidateInputs({ projectRoot, candidateSha, exclude = [] }) {
+const entryPath = row => row.slice(row.indexOf('\t') + 1);
+
+function snapshot(projectRoot, candidateSha, exclude) {
   if (!isAbsolute(projectRoot) || !validSha(candidateSha) || !Array.isArray(exclude))
     throw new Error('Expected absolute project root and full candidate revision');
   const prefixes = [...exclude].sort();
@@ -71,12 +70,85 @@ export function candidateInputs({ projectRoot, candidateSha, exclude = [] }) {
   const root = realpathSync(projectRoot);
   const stateDir = realpathSync(git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir').replace(/\r?\n$/, ''));
   const hash = createHash('sha256').update(JSON.stringify(['candidate-tree-v1', prefixes]));
-  for (const row of inventory(root, candidateSha)) {
-    const path = row.slice(row.indexOf('\t') + 1);
+  const tree = inventory(root, candidateSha);
+  for (const row of tree) {
+    const path = entryPath(row);
     if (prefixes.some(prefix => path === prefix || path.startsWith(prefix + '/'))) continue;
     hash.update(row).update('\0');
   }
-  return { stateDir, inputDigest: hash.digest('hex') };
+  return { stateDir, inputDigest: hash.digest('hex'), tree };
+}
+
+// Exclusions are part of the policy. A rename across the boundary, a mode
+// change or an updated gitlink changes the digest even if file bytes match.
+// Ignored inputs and environment dependencies require separate fingerprints.
+export function candidateInputs({ projectRoot, candidateSha, exclude = [] }) {
+  const { stateDir, inputDigest } = snapshot(projectRoot, candidateSha, exclude);
+  return { stateDir, inputDigest };
+}
+
+function literalPaths(paths) {
+  if (!Array.isArray(paths)) throw new Error('Expected a scope path array');
+  const unique = new Set(paths);
+  for (const path of unique) {
+    if (typeof path !== 'string' || /[\\:\x00-\x1f*?\[\]]/.test(path) ||
+        path.split('/').some(part => !part || part === '.' || part === '..' || part.toLowerCase() === '.git'))
+      throw new Error('Invalid literal scope path');
+  }
+  return [...unique].sort();
+}
+
+function lowerBound(paths, prefix) {
+  let lo = 0, hi = paths.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (paths[mid] < prefix) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+// Slice one verified Git tree into many task digests. This is an immutable
+// snapshot, not a live watcher. Revalidate the full checkout before accepting
+// hits. Each caller must also bind its policy, tools and non-Git dependencies.
+export function candidateInventory({ projectRoot, candidateSha }) {
+  const { stateDir, inputDigest, tree } = snapshot(projectRoot, candidateSha, []);
+  const entries = new Map(), pins = [];
+  for (const row of tree) {
+    entries.set(entryPath(row), row);
+    if (row.startsWith('160000 ')) pins.push(row);
+  }
+  let paths;
+  function digestScope(scope) {
+    if (!scope || typeof scope !== 'object' || Array.isArray(scope) ||
+        Reflect.ownKeys(scope).some(key => key !== 'files' && key !== 'directories'))
+      throw new Error('Invalid candidate scope');
+    const files = literalPaths(Object.hasOwn(scope, 'files') ? scope.files : []);
+    const directories = literalPaths(Object.hasOwn(scope, 'directories') ? scope.directories : []);
+    if (!files.length && !directories.length) throw new Error('Empty candidate scope');
+    const selected = new Set(pins);
+    function add(path) {
+      const row = entries.get(path);
+      if (!row || !/^100(?:644|755) blob /.test(row))
+        throw new Error('Expected tracked regular scope file');
+      selected.add(row);
+    }
+    for (const file of files) add(file);
+    for (const dir of directories) {
+      paths ??= [...entries.keys()].sort();
+      const prefix = dir + '/';
+      let i = lowerBound(paths, prefix);
+      if (!paths[i]?.startsWith(prefix)) throw new Error('Missing scope directory');
+      while (paths[i]?.startsWith(prefix)) {
+        const path = paths[i++];
+        if (!entries.get(path).startsWith('160000 ')) add(path);
+      }
+    }
+    const hash = createHash('sha256').update(JSON.stringify(['candidate-scope-v1', files, directories]));
+    for (const row of [...selected].sort()) hash.update(row).update('\0');
+    return hash.digest('hex');
+  }
+  return Object.freeze({ stateDir, inputDigest, digestScope });
 }
 
 function unchanged(before, after) {
