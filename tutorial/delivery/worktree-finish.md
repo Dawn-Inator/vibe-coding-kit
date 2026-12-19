@@ -263,3 +263,33 @@ experienced a reduced limit, even when the slot was immediately available.
 Throughput counts retained runs ending in the window per hour, once per
 finish, with source landings including pending, failed or superseded delivery.
 Other distributions use start time. Retention is 500 records per local clone.
+
+### Keep light checks parallel under load
+
+When the project can identify expensive commands, omit
+`worktrees.verificationPressure` and keep a fixed `verificationSlots` limit.
+The adapter can then throttle only the expensive commands. For example, in
+a clone using the default state directory, use the following runner.
+
+```js
+const pressure = createVerificationPressure(join(commonDir, 'worktree-guard-state'));
+const runner = createResourceRunner(root, { worker: 2, heavy: 2, race: 1, web: 1 }, {
+  pressureResource: 'heavy', pressure,
+});
+runner.runSync({ worker: 1 }, listPackages);
+runner.runSync({ worker: 1, heavy: 1, race: 1 }, runRace);
+runner.runSync({ worker: 1, heavy: 1, web: 1 }, checkWeb);
+```
+
+Import the factory from `src/quality/verification-pressure.mjs`. Use one
+probe per runner. It reads the selected state directory on demand, caching
+history for 60 seconds and host readings for one second. Under pressure or
+unknown host conditions, the shared heavy limit drops to one. Its owner
+publishes that ceiling until release. Other resources keep their hard caps.
+Light requests bypass sampling and may fill a free worker while a heavy
+request waits, subject to the pool's normal fairness rules. Every participating
+client must request the same named heavy resource. Drain clients that do not.
+
+`runner.pressureStats()` reports sampled heavy admissions and how many ever
+encountered a reduced limit. These are diagnostics only. The existing
+`runner.stats()` still measures all command requests, waits and execution.
