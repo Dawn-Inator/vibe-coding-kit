@@ -243,7 +243,11 @@ Windows uses CPU busy fraction between samples with a maximum threshold of
 95%. Missing or failed probes (including the first Windows sample) also
 limit admission to one. Unix memory estimates use macOS memory pressure or
 Linux MemAvailable and may differ from container limits. A running owner
-keeps its lease. Waiting clients resample outside the database lock. Remove
+keeps its lease. Waiting clients resample outside the database lock.
+A candidate admitted under pressure publishes a one-slot limit until release,
+including to older static-slot clients. A later recovery can unblock a waiter
+behind a normal owner, but cannot expand a pressure-limited owner's lease.
+Remove
 the object to restore fixed slots. All clients must opt in for consistent
 throttling. A one-slot configuration skips sampling.
 

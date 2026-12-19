@@ -58,7 +58,14 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 export const adapterContract = { schemaVersion: 1, hooks: { verifyCandidate: 'verify', beforePush: 'admit' } };
 const { TRACE, LOCK, SCENARIO, MAIN } = process.env;
+${scenario === 'adaptive' ? `import { acquireResourcesSync } from '${new URL('../../src/quality/resource-pool.mjs', import.meta.url).href}';
+import { realpathSync } from 'node:fs';
+import assert from 'node:assert/strict';` : ''}
 export function verify({remoteRef, baseSha, candidateSha, remoteTrackingRef}) {
+  if (SCENARIO === 'adaptive') {
+    assert.throws(() => acquireResourcesSync(realpathSync(join(LOCK, '..')), { candidate: 2 },
+      { candidate: 1 }, { timeoutMs: 0 }), { code: 'ETIMEDOUT' });
+  }
   const first = !existsSync(TRACE);
   appendFileSync(TRACE, JSON.stringify({remoteRef, baseSha, candidateSha, remoteTrackingRef, locked: existsSync(LOCK)}) + '\\n');
   if (SCENARIO === 'always' || (SCENARIO === 'once' && first)) {

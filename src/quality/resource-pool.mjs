@@ -103,8 +103,8 @@ function admit(db, ticket, constrained) {
     db.prepare('INSERT INTO leases(token,pid,held,limits,needs) VALUES(?,?,0,?,?)')
       .run(token, process.pid, JSON.stringify(limits), JSON.stringify(needs));
   }
-  // Pressure gates new candidates only. Persist the configured ceiling so
-  // waiting peers can scale back up before this owner finishes.
+  // A waiting ticket may recover on its next sample. Once admitted under
+  // pressure it must publish a one-slot ceiling even to static clients.
   if (constrained && active.has('candidate')) return false;
   function short(job, key) {
     const held = active.get(key);
@@ -119,7 +119,8 @@ function admit(db, ticket, constrained) {
     bypass.push(prior.token);
   }
   for (const id of bypass) db.prepare('UPDATE leases SET passes=passes+1 WHERE token=?').run(id);
-  db.prepare('UPDATE leases SET held=1 WHERE token=?').run(token);
+  const heldLimits = constrained ? { ...limits, candidate: 1 } : limits;
+  db.prepare('UPDATE leases SET held=1, limits=? WHERE token=?').run(JSON.stringify(heldLimits), token);
   return true;
 }
 

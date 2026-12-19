@@ -16,10 +16,10 @@ function setup(t) {
   return { dir, take: pressure => acquireResourcesSync(dir, caps, one, { timeoutMs: 0, pressure }) };
 }
 
-test('pressure serializes new candidates without shrinking the durable ceiling', t => {
+test('pressure serializes new candidates even when a probe fails', t => {
   const { take } = setup(t);
-  const first = take(high);
-  assert.equal(first.pressureLimited, true);
+  const first = take(normal);
+  assert.equal(first.pressureLimited, false);
   for (const probe of [high, () => 'unknown', () => undefined, () => { throw Error(); }, async () => 'normal'])
     assert.throws(() => take(probe), timeout);
   const second = take(normal);
@@ -29,6 +29,20 @@ test('pressure serializes new candidates without shrinking the durable ceiling',
   assert.throws(() => take(high), timeout);
   second.release();
   take(() => 'unknown').release();
+});
+
+test('mixed versions: a pressured owner binds static clients until release', t => {
+  const { dir, take } = setup(t);
+  for (const probe of [high, () => 'unknown']) {
+    const owner = take(probe);
+    assert.equal(owner.pressureLimited, true);
+    assert.throws(() => take(normal), timeout);
+    assert.throws(() => acquireResourcesSync(dir, { candidate: 4 }, one, { timeoutMs: 0 }), timeout);
+    owner.release();
+    const staticOwner = take();
+    take(normal).release();
+    staticOwner.release();
+  }
 });
 
 test('waiting candidate resamples outside the transaction and keeps its FIFO place through recovery', async t => {
@@ -46,8 +60,9 @@ test('waiting candidate resamples outside the transaction and keeps its FIFO pla
   assert.ok(recovered.waitMs >= 500);
   assert.equal(recovered.pressureLimited, true);
   assert.throws(() => take(), timeout);
-  recovered.release();
   owner.release();
+  take().release();
+  recovered.release();
 });
 
 test('sync probe in another process respects a live static ticket and recovers without eviction', t => {
