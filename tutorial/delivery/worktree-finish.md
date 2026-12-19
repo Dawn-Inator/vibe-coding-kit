@@ -293,3 +293,30 @@ client must request the same named heavy resource. Drain clients that do not.
 `runner.pressureStats()` reports sampled heavy admissions and how many ever
 encountered a reduced limit. These are diagnostics only. The existing
 `runner.stats()` still measures all command requests, waits and execution.
+
+### Split expensive verification commands
+
+The synchronous helpers in `src/quality/grouped-checks.mjs` take an
+`execute(name, command, args, cwd)` callback. It must acquire and release
+resources for **each call**, reject nonzero exits, signals, timeouts and
+truncation, then return stdout. Do not wrap the whole plan in a lease. Groups
+in one suite run in order. Each competes independently with other suites and
+worktrees. Keep an overall candidate deadline as well as command deadlines.
+
+* `runGoGroups` supports module-root Go vet, Race and test enumeration with
+  literal relative packages or recursive patterns. Discovery uses the same
+  build mode and includes test dependencies. A group favors shared nonstandard
+  dependencies. Package counts and source/test file weights bound group size.
+  An oversized package runs alone. Unsupported invocations run intact. An
+  ambiguous plan falls back to the complete original command. Failed commands
+  are terminal. Bind vet receipts to the actual arguments and planner version.
+* `runVitestGroups` uses Vitest 5 file discovery for a single project.
+  Supply the existing test command, arguments, absolute checkout and result
+  directories, and a project-owned positive cost estimate per relative file.
+  Each invocation gets a new JSON report path. File filters must select the
+  exact assigned set. Missing, duplicated, additional, skipped, failed or
+  empty test results stop validation. Projects that intentionally allow
+  skipped tests should keep their existing runner until those are resolved.
+
+Size groups against measured startup costs and the slowest group. Passing a
+subset never establishes that the whole candidate passed.
