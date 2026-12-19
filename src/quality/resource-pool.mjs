@@ -75,7 +75,7 @@ function dead(pid) {
 // Atomic admission. Respect FIFO for any shared bottleneck. If an older
 // request is stuck on a different resource, permit bounded backfill of
 // otherwise idle capacity (e.g. run web while another race slot is busy).
-function admit(db, ticket) {
+function admit(db, ticket, constrained) {
   const { token, needs, limits } = ticket;
   const active = new Map(), earlier = [], bypass = [];
   let found = false;
@@ -103,6 +103,9 @@ function admit(db, ticket) {
     db.prepare('INSERT INTO leases(token,pid,held,limits,needs) VALUES(?,?,0,?,?)')
       .run(token, process.pid, JSON.stringify(limits), JSON.stringify(needs));
   }
+  // Pressure gates new candidates only. Persist the configured ceiling so
+  // waiting peers can scale back up before this owner finishes.
+  if (constrained && active.has('candidate')) return false;
   function short(job, key) {
     const held = active.get(key);
     return held && job.needs[key] > Math.min(held.limit, job.limits[key]) - held.used;
@@ -120,13 +123,17 @@ function admit(db, ticket) {
   return true;
 }
 
-function reservation(dir, capacities, request, { timeoutMs = 3600000, signal } = {}) {
+function reservation(dir, capacities, request, { timeoutMs = 3600000, signal, pressure } = {}) {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0) throw new RangeError('Invalid resource timeout');
   if (signal !== undefined && !(signal instanceof AbortSignal)) throw new TypeError('Invalid resource signal');
   const ticket = { ...validate(capacities, request), token: randomUUID() };
+  if (pressure !== undefined && (typeof pressure !== 'function' ||
+      ticket.needs.candidate !== 1 || Object.keys(ticket.needs).length !== 1))
+    throw new TypeError('Pressure sampling requires a function and a single candidate request');
   const start = performance.now();
   const elapsed = () => performance.now() - start;
   let registered = false;
+  let constrained = false, pressureLimited = false, nextSample = 0;
   function release() {
     if (!registered) return;
     transaction(dir, 5000, db => db.prepare('DELETE FROM leases WHERE token=? AND pid=?').run(ticket.token, process.pid));
@@ -138,17 +145,29 @@ function reservation(dir, capacities, request, { timeoutMs = 3600000, signal } =
   }
   function poll() {
     signal?.throwIfAborted();
+    // Sample outside the write transaction. A failed or unavailable probe
+    // still permits one candidate to make progress.
+    if (pressure && ticket.limits.candidate > 1 && elapsed() >= nextSample) {
+      try {
+        const sample = pressure();
+        if (sample instanceof Promise) sample.catch(() => {});
+        constrained = sample !== 'normal';
+      } catch { constrained = true; }
+      pressureLimited ||= constrained;
+      nextSample = elapsed() + 500;
+      signal?.throwIfAborted();
+    }
     let acquired;
     try {
       acquired = transaction(dir, Math.min(50, timeoutMs), db => {
         if (timeoutMs) check();
-        return admit(db, ticket);
+        return admit(db, ticket, constrained);
       });
       registered = true;
     } catch (error) {
       if (error.errcode !== 5) throw error; // SQLITE_BUSY
     }
-    if (acquired) return Object.freeze({ waitMs: Math.round(elapsed()), release });
+    if (acquired) return Object.freeze({ waitMs: Math.round(elapsed()), pressureLimited, release });
     check();
     return null;
   }

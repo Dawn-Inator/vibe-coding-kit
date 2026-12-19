@@ -227,3 +227,35 @@ and `resourceRunMs` (summed holding time). Concurrent intervals overlap.
 For throughput divide completed tasks by wall time from the first submission
 through the last completion. Keep failures and retries visible and compare
 the same workload with the same warm-up and resource limits.
+
+### Adaptive candidate admission
+
+To opt in, set `worktrees.verificationPressure` to an object alongside
+`verificationSlots`. An empty object uses the following defaults.
+
+| Field | Default | New candidates are limited to one when |
+| --- | ---: | --- |
+| maxLoadPerCpu | 1.5 | One-minute load per available CPU reaches the threshold |
+| minFreeMemoryRatio | 0.05 | Available memory falls below this fraction |
+| minFreeDiskGiB | 5 | Available space on the state volume falls below this many GiB |
+
+Windows uses CPU busy fraction between samples with a maximum threshold of
+95%. Missing or failed probes (including the first Windows sample) also
+limit admission to one. Unix memory estimates use macOS memory pressure or
+Linux MemAvailable and may differ from container limits. A running owner
+keeps its lease. Waiting clients resample outside the database lock. Remove
+the object to restore fixed slots. All clients must opt in for consistent
+throttling. A one-slot configuration skips sampling.
+
+At admission, Kit also checks up to ten completed runs from the past 24 hours
+with valid command timings. If at least three exist and two thirds or more
+spent at least 25% as much time waiting for resources as running commands,
+that attempt stays limited to one. This ignores candidate queue time.
+Diagnostics never certify a check or change a verification deadline.
+
+Use `worktree metrics --since 24h` to inspect duration, candidate and command
+wait percentiles. Adaptive counters count admitted attempts and those that
+experienced a reduced limit, even when the slot was immediately available.
+Throughput counts retained runs ending in the window per hour, once per
+finish, with source landings including pending, failed or superseded delivery.
+Other distributions use start time. Retention is 500 records per local clone.

@@ -8,11 +8,12 @@
 //
 // Node built-ins only, zero third-party dependencies, ESM.
 
+import { sampleHostPressure, validatePressureOptions } from '../quality/host-pressure.mjs';
 import { acquireResources } from '../quality/resource-pool.mjs';
 import { createHash } from 'node:crypto';
 import { confirmDelivery, prepareDelivery, rejectDelivery } from '../delivery/queue.mjs';
 import { awaitOwnDelivery, runDeliveryWorker } from './delivery-worker.mjs';
-import { createFinishMetrics, reportFinishMetrics } from './finish-metrics.mjs';
+import { createFinishMetrics, recentVerificationPressure, reportFinishMetrics } from './finish-metrics.mjs';
 import { mkdirSync, existsSync, readFileSync, appendFileSync, statSync, realpathSync, lstatSync } from 'node:fs';
 import { isMainModule } from '../lib/main-module.mjs';
 import { basename, dirname, join, resolve, isAbsolute } from 'node:path';
@@ -1001,6 +1002,10 @@ async function commandFinish(flags, positional, config) {
         (!Number.isSafeInteger(config.verificationSlots) || config.verificationSlots < 1 ||
          config.verifyOutsideLock !== true || config.serializeVerification === true))
       throw new Error('verificationSlots requires a positive integer, verifyOutsideLock and no serializeVerification');
+    if (config.verificationPressure !== undefined) {
+      if (config.verificationSlots === undefined) throw new Error('verificationPressure requires verificationSlots');
+      validatePressureOptions(config.verificationPressure);
+    }
     if (config.awaitDelivery === true && config.queuedDelivery !== true)
       throw new Error('awaitDelivery requires queuedDelivery');
     if (config.queuedDelivery === true && config.verifyOutsideLock !== true)
@@ -1074,9 +1079,15 @@ async function finishManaged(flags, config, repo, baseBranch, stateDir, metrics,
         if (!lstatSync(stateDir).isDirectory()) throw new Error('Unsafe verification state directory');
         const start = performance.now();
         try {
+          // Read history once per attempt, never inside a pool transaction.
+          const adaptive = config.verificationPressure !== undefined && config.verificationSlots > 1;
+          const congested = adaptive && recentVerificationPressure(stateDir);
+          const pressure = adaptive ? () => congested ? 'high'
+            : sampleHostPressure(stateDir, config.verificationPressure) : undefined;
           slot = await acquireResources(realpathSync(stateDir), { candidate: config.verificationSlots },
-            { candidate: 1 }, { timeoutMs: flags.noWait ? 0 : flags.waitTimeoutMin
+            { candidate: 1 }, { pressure, timeoutMs: flags.noWait ? 0 : flags.waitTimeoutMin
               ? Number(flags.waitTimeoutMin) * 60000 : config.queue?.defaultMaxWaitMs ?? 45 * 60000 });
+          if (adaptive) metrics.pressure(slot.pressureLimited);
         } finally {
           metrics.candidateWait(performance.now() - start);
         }

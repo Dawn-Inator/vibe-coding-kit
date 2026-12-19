@@ -21,6 +21,10 @@ function fixture(scenario) {
   settings.adapter = 'adapter.mjs';
   settings.worktrees = { verifyOutsideLock: true, stateDir: join(root, 'state') };
   if (scenario === 'pooled') settings.worktrees.verificationSlots = 2;
+  if (scenario === 'adaptive') {
+    settings.worktrees.verificationSlots = 2;
+    settings.worktrees.verificationPressure = { minFreeDiskGiB: 1e15 };
+  }
   const clock = join(root, 'clock.mjs');
   const serialized = scenario === 'queued' || scenario === 'overrun';
   if (serialized) {
@@ -183,4 +187,24 @@ test('bounded verification rejects excess admission, retains work and frees its 
     second.release();
     first.release();
   }
+});
+
+test('host pressure limits admission but preserves verification and landing', () => {
+  const f = fixture('adaptive');
+  mkdirSync(f.state, { recursive: true, mode: 0o700 });
+  const state = realpathSync(f.state);
+  const peer = acquireResourcesSync(state, { candidate: 2 }, { candidate: 1 });
+  try {
+    const blocked = f.finish();
+    assert.equal(blocked.status, 1);
+    assert.match(blocked.stderr, /Resource queue timeout/);
+    assert.equal(f.tip(), f.base);
+  } finally {
+    peer.release();
+  }
+  const success = f.finish();
+  assert.equal(success.status, 0, success.stderr);
+  assert.equal(f.trace().length, 1);
+  assert.equal(f.tip(), f.trace()[0].candidateSha);
+  assert.equal(reportFinishMetrics(state).counters.pressureLimitedAttempts.total, 1);
 });

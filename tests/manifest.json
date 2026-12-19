@@ -1,4 +1,6 @@
 [
+  "adaptive-metrics.test.mjs",
+  "adaptive-pool.test.mjs",
   "backend/go.test.mjs",
   "backend/python.test.mjs",
   "backend/typescript.test.mjs",
@@ -50,6 +52,7 @@
   "estate/setup.test.mjs",
   "github-delivery/github-delivery.posix.test.mjs",
   "github-delivery/github-delivery.test.mjs",
+  "host-pressure.test.mjs",
   "hygiene/check.test.mjs",
   "install/bootstrap.test.mjs",
   "install/command.posix.test.mjs",
