@@ -320,3 +320,31 @@ worktrees. Keep an overall candidate deadline as well as command deadlines.
 
 Size groups against measured startup costs and the slowest group. Passing a
 subset never establishes that the whole candidate passed.
+
+### Exact-candidate checkpoints
+
+Use `runCheckpoint` from `src/quality/candidate-checkpoint.mjs` only for
+independently complete deterministic units. Opt in with `enabled: true`,
+a Git common state directory, a project label, the full candidate SHA, a
+bounded TTL in milliseconds and a task string identifying the command,
+arguments, timeout and validation policy. The synchronous fingerprint must
+cover source, tools, installed dependencies and the actual environment.
+`dependencyTreeDigest` hashes installed bytes and checks links. Only exclude
+known disposable output directories. An unverified initial snapshot produces
+a cold execution. A changed final snapshot aborts verification.
+
+Return a small non-sensitive proof only after checking every postcondition.
+The local authenticated receipt is bound to the same revision. A successful
+unit may survive a failed sibling. Never resume a whole suite from an old
+report or reuse stateful operations, artifact production or delivery.
+
+For Vitest, supply these options as `checkpoint`, with `groupsPerCheckpoint`
+and an optional `onCheckpoint` observer. Always rediscover files. Receipts
+cover complete consecutive groups and bind the entire plan. Exclude suite
+labels from the task only when they have no effect on execution. Serialize
+producers of the same unit without holding a command worker while waiting.
+Track saved groups separately from actual command resource requests.
+
+For explicit Node test files, `planNodeTestGroups(args, { isolated, maxFiles })`
+returns complete argument vectors retaining the original concurrency option.
+Schedule each vector independently and require every group to pass.

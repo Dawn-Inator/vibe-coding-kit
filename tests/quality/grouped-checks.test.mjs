@@ -77,3 +77,49 @@ test('Vitest cross-checks every group against discovery and never reads a prior 
   assert.throws(() => run('repeat'));
   assert.throws(() => run('missing'), /ENOENT/);
 });
+
+test('Vitest resumes only verified windows on the exact candidate, with fresh discovery', t => {
+  if (!process.getuid) return t.skip('Private local receipts require POSIX');
+  const stateDir = realpathSync(mkdtempTracked('vitest-receipts-'));
+  const files = ['one', 'two', 'three'].map(id => join(cwd, id + '.test.ts'));
+  for (const file of files) writeFileSync(file, '');
+  let stop = true, discovered = 0;
+  const ran = [], receipts = [];
+  const checkpoint = { stateDir, enabled: true, project: 'demo', candidateSha: 'a'.repeat(40),
+    ttlMs: 60000, fingerprint: () => 'c'.repeat(64), task: 'npm-test-180s', groupsPerCheckpoint: 2,
+    onCheckpoint: row => receipts.push(row) };
+  function run(name) {
+    return runVitestGroups({ name, cwd, resultRoot: cwd, command: 'npm', args: ['run', 'test', '--'],
+      checkpoint, maxFiles: 1, maxWeight: 1, weight: () => 1, execute(label, cmd, args) {
+        if (cmd === process.execPath) {
+          discovered++;
+          return JSON.stringify(files.map(file => ({ file })));
+        }
+        ran.push(label);
+        if (stop && label.endsWith('-3')) throw new Error('interrupted');
+        writeFileSync(args.find(a => a.startsWith('--outputFile=')).slice(13), JSON.stringify({
+          success: true, snapshot: { failure: false },
+          numTotalTestSuites: 1, numPassedTestSuites: 1, numPendingTestSuites: 0, numFailedTestSuites: 0,
+          numTotalTests: 1, numPassedTests: 1, numPendingTests: 0, numTodoTests: 0, numFailedTests: 0,
+          testResults: [{ name: args.at(-1), status: 'passed', message: '',
+            assertionResults: [{ status: 'passed', failureMessages: [] }] }],
+        }));
+        return '';
+      } });
+  }
+  assert.throws(() => run('first'), /interrupted/);
+  stop = false;
+  ran.length = 0;
+  assert.equal(run('second').length, 3);
+  assert.deepEqual(ran, ['second-part-3']);
+  assert.equal(run('third').length, 3);
+  assert.equal(ran.length, 1);
+  assert.deepEqual(receipts.map(r => r.reused), [false, true, false, true, true]);
+  checkpoint.candidateSha = 'b'.repeat(40);
+  run('rebased');
+  assert.equal(ran.length, 4);
+  checkpoint.enabled = false;
+  run('disabled');
+  assert.equal(ran.length, 7);
+  assert.equal(discovered, 5);
+});

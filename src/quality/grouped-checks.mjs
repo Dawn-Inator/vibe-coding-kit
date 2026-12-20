@@ -1,3 +1,4 @@
+import { runCheckpoint } from './candidate-checkpoint.mjs';
 import { mkdtempSync, readFileSync, realpathSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { GO_GROUP_JSON, planGoGroups } from './go-groups.mjs';
@@ -53,7 +54,7 @@ export function runGoGroups({ name, args, cwd, execute, maxPackages = 6, maxWeig
 // The project owns the original test command, resource weights and deadlines.
 // Pass absolute file filters so a matching suffix cannot widen a group.
 export function runVitestGroups({ name, cwd, resultRoot, execute, weight, maxFiles, maxWeight,
-  command, args, vitest = resolve(cwd, 'node_modules/vitest/vitest.mjs') }) {
+  command, args, checkpoint, vitest = resolve(cwd, 'node_modules/vitest/vitest.mjs') }) {
   const discovery = invoke(execute, name + '-inventory', process.execPath,
     [vitest, 'list', '--filesOnly', '--json'], cwd);
   const paths = vitestFiles(cwd, discovery);
@@ -61,13 +62,39 @@ export function runVitestGroups({ name, cwd, resultRoot, execute, weight, maxFil
   assertGroupCoverage(paths, groups.flat());
   const dir = mkdtempSync(join(resultRoot, 'vitest-'));
   const passed = [];
-  for (const [i, group] of groups.entries()) {
-    const file = join(dir, (i + 1) + '.json');
-    invoke(execute, name + '-part-' + (i + 1), command,
-      [...args, '--reporter=json', '--outputFile=' + file, ...group.map(p => resolve(cwd, p))], cwd);
-    const verified = vitestPassed(cwd, readFileSync(file, 'utf8'));
-    assertGroupCoverage(group, verified);
-    passed.push(...verified);
+  // Discovery always runs. Only a complete window of validated reports can
+  // survive interruption. A different plan invalidates even matching windows.
+  const size = checkpoint?.enabled === true ? checkpoint.groupsPerCheckpoint : groups.length;
+  if (!Number.isSafeInteger(size) || size < 1) throw new Error('Invalid checkpoint window');
+  for (let start = 0; start < groups.length; start += size) {
+    const window = groups.slice(start, start + size);
+    const expected = window.flat();
+    function verify() {
+      const files = [];
+      for (const [offset, group] of window.entries()) {
+        const number = start + offset + 1;
+        const file = join(dir, number + '.json');
+        invoke(execute, name + '-part-' + number, command,
+          [...args, '--reporter=json', '--outputFile=' + file, ...group.map(p => resolve(cwd, p))], cwd);
+        const verified = vitestPassed(cwd, readFileSync(file, 'utf8'));
+        assertGroupCoverage(group, verified);
+        files.push(...verified);
+      }
+      assertGroupCoverage(expected, files);
+      return JSON.stringify(expected);
+    }
+    if (checkpoint?.enabled !== true) {
+      verify();
+    } else {
+      if (typeof checkpoint.task !== 'string' || !checkpoint.task.trim())
+        throw new Error('Missing Vitest checkpoint policy');
+      const task = JSON.stringify(['vitest-reports-v1', checkpoint.task, cwd, command, args, vitest,
+        maxFiles, maxWeight, groups, size, start]);
+      const { proof, ...receipt } = runCheckpoint({ ...checkpoint, task }, verify);
+      if (proof !== JSON.stringify(expected)) throw new Error('Invalid checkpoint coverage');
+      checkpoint.onCheckpoint?.({ ...receipt, firstGroup: start + 1, groups: window.length, files: expected });
+    }
+    passed.push(...expected);
   }
   assertGroupCoverage(paths, passed);
   return passed;

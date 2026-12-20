@@ -4,7 +4,7 @@ import {
   closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync,
   readlinkSync, realpathSync,
 } from 'node:fs';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { sanitizedGitEnv } from '../git-environment.mjs';
 
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -156,26 +156,66 @@ function unchanged(before, after) {
     throw new Error('Dependency changed during fingerprinting');
 }
 
+// Resolve every hop against the inventory, not just the final realpath.
+// Thus a link through an ignored cache back into the tree is also invalid.
+function verifyLink(root, path, links, entries) {
+  let current = dirname(path);
+  let pending = [path.slice(current.length + 1)];
+  let hops = 0;
+  while (pending.length) {
+    const name = pending.shift();
+    if (!name || name === '.') continue;
+    current = join(current, name);
+    if (!entries.has(current)) throw new Error('Untracked dependency link target');
+    if (!links.has(current)) continue;
+    if (++hops > 40) throw new Error('Dependency link loop');
+    let target = links.get(current);
+    if (isAbsolute(target)) {
+      if (!target.startsWith(root + sep)) throw new Error('External dependency link');
+      current = root;
+      target = target.slice(root.length + 1);
+    } else current = dirname(current);
+    pending = target.split(sep).concat(pending);
+  }
+  if (realpathSync(path) !== current) throw new Error('Ambiguous dependency link');
+}
+
 // Stream regular files only. Links must resolve inside the same directory
 // input, where their targets are hashed independently during the traversal.
-export function digestFiles(paths) {
+export function digestFiles(paths, { exclude } = {}) {
   if (!Array.isArray(paths) || !paths.length || ![...paths].every(p => typeof p === 'string' && isAbsolute(p)))
     throw new Error('Expected nonempty absolute dependency paths');
   const hash = createHash('sha256').update('candidate-files-v1\0');
+  const inventory = new Set(), links = new Map();
+  if (exclude !== undefined) {
+    if (paths.length !== 1) throw new Error('Expected one dependency root for exclusions');
+    if (!Array.isArray(exclude) || new Set(exclude).size !== exclude.length ||
+        [...exclude].some(name => typeof name !== 'string' || !name || name === '.' || name === '..' ||
+          /[\\/:\x00-\x1f*?\[\]]/.test(name))) throw new Error('Invalid dependency exclusion');
+    hash.update(JSON.stringify(['exclude', [...exclude].sort()])).update('\0');
+  }
   const buffer = Buffer.allocUnsafe(128 * 1024);
   let entries = 0, remaining = 4 * 1024 ** 3;
   const visit = (root, file, depth) => {
     if (++entries > 250_000 || depth > 128) throw new Error('Dependency inventory too large');
     const before = lstatSync(file, { bigint: true });
     hash.update(JSON.stringify([file, String(before.mode)])).update('\0');
+    if (exclude) inventory.add(file);
     if (before.isDirectory()) {
       const names = readdirSync(file, { encoding: 'buffer' }).map(bytes => utf8.decode(bytes)).sort();
-      for (const name of names) visit(root, join(file, name), depth + 1);
+      for (const name of names) {
+        const child = join(file, name);
+        if (!depth && exclude?.includes(name)) {
+          if (!lstatSync(child).isDirectory()) throw new Error('Excluded dependency must be a directory');
+        } else visit(root, child, depth + 1);
+      }
     } else if (before.isSymbolicLink()) {
       const target = relative(root, realpathSync(file));
       if (!depth || isAbsolute(target) || target === '..' || target.startsWith('..' + sep))
         throw new Error('External dependency symlink');
-      hash.update(readlinkSync(file, { encoding: 'buffer' })).update('\0');
+      const link = readlinkSync(file, { encoding: 'buffer' });
+      if (exclude) links.set(file, utf8.decode(link));
+      hash.update(link).update('\0');
     } else if (before.isFile()) {
       const size = Number(before.size);
       if ((remaining -= size) < 0) throw new Error('Dependency input too large');
@@ -199,6 +239,7 @@ export function digestFiles(paths) {
     hash.update(JSON.stringify(['root', path])).update('\0');
     const root = realpathSync(path);
     visit(root, root, 0);
+    for (const path of links.keys()) verifyLink(root, path, links, inventory);
   }
   return hash.digest('hex');
 }
