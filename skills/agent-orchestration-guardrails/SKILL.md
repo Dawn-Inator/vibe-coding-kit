@@ -8,10 +8,10 @@ description: "Use before delegating work or running heavy commands to choose par
 | --- | --- | --- | --- |
 | Orchestrator (developer-selected; agent cannot control) | Opus / Fable | Astra / Sol | Carbon / Neon |
 | Sub-planner (very large projects) | Opus | Sol | Neon |
-| Executor | Sonnet | Terra | Hydrogen |
-| Coordinator (very large projects) | Sonnet | Terra | Hydrogen |
+| Executor | Sonnet | Terra | Helium |
+| Coordinator (very large projects) | Sonnet | Terra | Helium |
 | Reviewer (must match orchestrator; not agent-chosen) | Opus | Astra / Sol | Carbon / Neon |
-| Explorer | Haiku | Luna | Hydrogen |
+| Explorer | Haiku | Luna | Helium |
 
 - **Orchestrator**: decided by the developer in the AI tool's UI; an agent can neither choose nor switch
   it. Keep the developer-selected model and effort. Every other row is a dispatched worker.
