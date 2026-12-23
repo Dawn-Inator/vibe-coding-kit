@@ -205,6 +205,7 @@
   "worktrees/hook-bypass-guard.test.mjs",
   "worktrees/hooks.test.mjs",
   "worktrees/kit-baseline.test.mjs",
+  "worktrees/lite-lane.test.mjs",
   "worktrees/merge-topology.test.mjs",
   "worktrees/node-deps-integrity.test.mjs",
   "worktrees/node-deps-integrity.win32.test.mjs",

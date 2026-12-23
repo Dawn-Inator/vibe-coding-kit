@@ -11,6 +11,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { inspectKit, readProjectConfig } from '../dependencies/submodule.mjs';
+import { DEFAULT_LITE_CONFIG } from './lite-lane.mjs';
 
 export const DEFAULT_CONFIG = {
   // AI git identity used for every commit made on the AI's behalf.
@@ -284,6 +285,14 @@ export const DEFAULT_CONFIG = {
     },
   },
   defaultClient: 'app',
+
+  // Opt-in deterministic lite fast lane (`worktree begin --lite`,
+  // `worktree finish --lite`, `worktree lite-check`). Disabled by default;
+  // consumer projects enable it in `.vibe-coding/project.config.json` under
+  // `worktrees.lite`. `finish --lite` validates the real integrated diff
+  // against the base commit's policy (plus unconditional governance hard-deny
+  // paths) before skipping full `verifyCandidate`.
+  lite: JSON.parse(JSON.stringify(DEFAULT_LITE_CONFIG)),
 };
 
 /**

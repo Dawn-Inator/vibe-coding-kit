@@ -348,3 +348,59 @@ Track saved groups separately from actual command resource requests.
 For explicit Node test files, `planNodeTestGroups(args, { isolated, maxFiles })`
 returns complete argument vectors retaining the original concurrency option.
 Schedule each vector independently and require every group to pass.
+
+## Optional lite fast lane
+
+Small, low-risk edits (such as admin UI copy or documentation) can opt into a
+deterministic lite fast lane without weakening primary-checkout guards or
+letting an agent self-authorize skipping tests. The lane is disabled by default.
+
+Enable it in `.vibe-coding/project.config.json` under `worktrees.lite`:
+
+```json
+{
+  "worktrees": {
+    "lite": {
+      "enabled": true,
+      "allowedBranches": ["dev", "develop"],
+      "allowPaths": ["apps/admin/src/locales/**", "docs/**"],
+      "maxFiles": 3,
+      "maxChangedLines": 40,
+      "maxDiffBytes": 32768,
+      "checks": [
+        {
+          "name": "admin-i18n-json",
+          "command": "node",
+          "args": ["scripts/check-admin-locales.mjs"],
+          "match": ["apps/admin/src/locales/**"],
+          "timeoutMs": 30000
+        }
+      ]
+    }
+  }
+}
+```
+
+Use `begin --lite`, preview eligibility with `lite-check`, and land with
+`finish --lite`:
+
+```sh
+node .vibe-coding/kit/cli.mjs worktree begin --lite --name "copy edit"
+node .vibe-coding/kit/cli.mjs worktree lite-check --json
+node .vibe-coding/kit/cli.mjs worktree finish --lite --message "copy(admin): tighten label"
+```
+
+- `begin --lite` skips `nodeDeps` installation and (by default) `afterCreate`
+  while keeping `stash-guard` and `primary-lock` intact.
+- `finish --lite` bypasses heavy `verificationSlots` / `serializeVerification`
+  queues, validates `baseSha..HEAD` against the **base commit's** policy (plus
+  unconditional governance hard-deny paths including `.vibe-coding/**`,
+  `.gitmodules`, `engineering/automation/vibe-coding/**`, the configured
+  `adapter`, `.github/workflows/**`, and `.claude/settings*.json`), and runs
+  matching `lite.checks` instead of full `verifyCandidate`.
+- `beforePush`, `planDelivery` (v2), and `afterLand` (v1) still run and
+  receive `lane: "lite"` and a `lite` summary (`files`, `fileCount`,
+  `changedLines`, `diffBytes`, `checks`). Plain `finish` contexts are unchanged.
+- Ineligible diffs, merge commits, and failing or mutating checks fail closed
+  and preserve the worktree so the developer or agent can rerun plain
+  `worktree finish` (which provisions missing `nodeDeps` on a `--lite` worktree).

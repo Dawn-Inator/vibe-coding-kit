@@ -87,6 +87,13 @@ Flags:
   (below) before giving up.
 - `--no-wait` — skip queueing entirely; fail immediately if another finish is in
   progress, for callers that want to retry externally instead of waiting.
+- `--lite` — opt-in fast lane for projects that configure `worktrees.lite`. Deterministically
+  validates the integrated diff (`baseSha..HEAD`) against the **base commit's** policy and
+  unconditional governance hard-deny paths, skips heavy verification slots and full
+  `verifyCandidate`, runs matching `lite.checks`, and forwards `lane: "lite"` plus a `lite`
+  summary to `beforePush`, `planDelivery`, and `afterLand`. Ineligible diffs fail closed and
+  preserve the worktree so you can rerun plain `worktree finish` (which provisions missing
+  `nodeDeps` on a `--lite` worktree). See [lite-lane](lite-lane.md).
 
 Rules:
 

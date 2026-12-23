@@ -23,6 +23,15 @@ import { samePathIdentity } from '../lib/path-identity.mjs';
 
 import { loadConfig, syncPrimarySettings } from './config.mjs';
 import {
+  evaluateLiteCandidate,
+  evaluateLiteWorkingTree,
+  formatLiteVerdict,
+  isLiteBranchAllowed,
+  resolveEffectiveLitePolicy,
+  resolveLiteSettings,
+  runLiteChecks,
+} from './lite-lane.mjs';
+import {
   gitIdentityArgs,
   gitIdentityEnv,
   assertNoFixtureGitIdentity,
@@ -196,7 +205,7 @@ export function parseArgs(argv) {
   const booleanFlags = new Set([
     'allowMassDeletion', 'dryRun', 'worker', 'noPush', 'noWait', 'help',
     'strict', 'install', 'force', 'offline', 'typecheck', 'json', 'stale',
-    'reclaimStale', 'apply', 'allowRecent', 'noPatchId',
+    'reclaimStale', 'apply', 'allowRecent', 'noPatchId', 'lite',
   ]);
   const flags = {};
   const positional = [];
@@ -474,6 +483,7 @@ function commandStatus(flags, config) {
     const metadata = readWorktreeMetadata(w.path, config);
     const lifecycle = metadata.lifecycle || '(unknown)';
     const executionRole = metadata['execution-role'] || '(none)';
+    const lane = metadata.lane || 'full';
     // Surfaced so a restarted/new session can tell, at a glance, which
     // managed worktrees already hold committed progress instead of having
     // to `cd` into each one and run `git log` by hand.
@@ -524,6 +534,7 @@ function commandStatus(flags, config) {
       path: w.path,
       lifecycle,
       executionRole,
+      lane,
       aheadCount,
       lastSubject,
       dirtyCount,
@@ -563,11 +574,13 @@ function commandStatus(flags, config) {
   }
 
   for (const r of displayRows) {
+    const laneMarker = r.lane === 'lite' ? '\tlane=lite' : '';
     const marker = r.stale ? '\tSTALE-UNCOMMITTED' : '';
     console.log(
       `  ${r.branch}\t${r.path}\tlifecycle=${r.lifecycle}\texecution-role=${r.executionRole}`
       + `\tahead=${r.aheadCount}\tlast-commit="${r.lastSubject}"`
       + `\tdirty=${r.dirtyCount} files\tlast-activity=${r.lastActivityAge}\tlast-commit-age=${r.lastCommitAge}`
+      + laneMarker
       + marker,
     );
   }
@@ -579,6 +592,19 @@ async function commandCreate(flags, positional, config) {
     throw new Error(
       'refusing to combine --worker and --install: worker worktrees must not run a post-create install command',
     );
+  }
+  let liteSettings = null;
+  if (flags.lite) {
+    if (flags.install) {
+      throw new Error('refusing to combine --lite and --install: lite worktrees skip dependency installation');
+    }
+    if (flags.withDeps) {
+      throw new Error('refusing to combine --lite and --with-deps: lite worktrees skip dependency installation');
+    }
+    liteSettings = resolveLiteSettings(config);
+    if (!liteSettings.enabled) {
+      throw new Error('refusing --lite: worktrees.lite is not enabled in project configuration');
+    }
   }
 
   const repo = discoverRepo(process.cwd());
@@ -608,6 +634,12 @@ async function commandCreate(flags, positional, config) {
   // be the plain local branch name, never a remote-prefixed ref, or finish
   // ends up fetching a malformed ref like "refs/heads/origin/develop".
   const normalizedBaseRef = normalizeBaseRef(baseBranch, repo.topLevel);
+  if (flags.lite) {
+    const branchCheck = isLiteBranchAllowed(normalizedBaseRef, liteSettings);
+    if (!branchCheck.allowed) {
+      throw new Error(`refusing --lite: ${branchCheck.reason}`);
+    }
+  }
 
   // With several parallel workers finishing and pushing to the shared
   // remote, a plain local branch name like "develop" can be minutes stale by
@@ -650,7 +682,7 @@ async function commandCreate(flags, positional, config) {
   const kitBaseline = assertKitWorktreeBaseline({ projectRoot: repo.topLevel, revision: baseSha });
 
   if (flags.dryRun) {
-    console.log(`[dry-run] would create branch "${branchName}" at "${worktreePath}" from ${effectiveBaseRef}@${baseSha}`);
+    console.log(`[dry-run] would create ${flags.lite ? 'lite ' : ''}branch "${branchName}" at "${worktreePath}" from ${effectiveBaseRef}@${baseSha}`);
     return 0;
   }
 
@@ -708,6 +740,7 @@ async function commandCreate(flags, positional, config) {
     'base-sha': baseSha,
     'created-at': new Date().toISOString(),
     ...(flags.worker ? { 'execution-role': 'worker' } : {}),
+    ...(flags.lite ? { lane: 'lite' } : {}),
   }, config);
 
   // Default AI git identity on the new worktree -- best-effort, a missing
@@ -727,7 +760,9 @@ async function commandCreate(flags, positional, config) {
   // the path is handed out. A worker role never installs (it only gets a WARN
   // with the repair command), unless it was explicitly given the dependency
   // lane with --with-deps. Feature is off while nodeDeps.lockfile is empty.
-  if (!flags.worker || flags.withDeps) {
+  if (flags.lite) {
+    console.log('[worktree-guard] --lite: skipping dependency installation');
+  } else if (!flags.worker || flags.withDeps) {
     const deps = ensureNodeDepsMatchLockfile({ worktreeRoot: worktreePath, config, mode: 'install' });
     if (deps.status === 'failed') {
       console.error(
@@ -751,11 +786,21 @@ async function commandCreate(flags, positional, config) {
     }
   }
 
-  await runProjectHook({
-    projectRoot: worktreePath,
-    phase: 'afterCreate',
-    context: { worktreePath, branch: branchName, baseRef: normalizedBaseRef, baseSha },
-  });
+  if (flags.lite && liteSettings.skipAfterCreate) {
+    console.log('[worktree-guard] --lite: skipping afterCreate hook');
+  } else {
+    await runProjectHook({
+      projectRoot: worktreePath,
+      phase: 'afterCreate',
+      context: {
+        worktreePath,
+        branch: branchName,
+        baseRef: normalizedBaseRef,
+        baseSha,
+        ...(flags.lite ? { lane: 'lite' } : {}),
+      },
+    });
+  }
   try {
     prepareAndCheckKit(worktreePath, { required: kitBaseline.applicable });
   } catch (error) {
@@ -781,7 +826,7 @@ async function commandCreate(flags, positional, config) {
     }
   }
 
-  console.log(`[worktree-guard] created branch "${branchName}" at ${worktreePath} (base: ${effectiveBaseRef}@${baseSha.slice(0, 12)})`);
+  console.log(`[worktree-guard] created ${flags.lite ? 'lite ' : ''}branch "${branchName}" at ${worktreePath} (base: ${effectiveBaseRef}@${baseSha.slice(0, 12)})`);
   return 0;
 }
 
@@ -842,15 +887,74 @@ function commandClientCheck(flags, positional, config) {
  * finish (the worktree and the remote are left untouched). A worktree whose
  * dependencies were never provisioned is left alone.
  */
-function assertNodeDepsMatchLockfile(cwd, config) {
-  const deps = ensureNodeDepsMatchLockfile({ worktreeRoot: cwd, config, mode: 'install', provisionIfMissing: false });
+function assertNodeDepsMatchLockfile(cwd, config, { provisionIfMissing = false } = {}) {
+  const deps = ensureNodeDepsMatchLockfile({ worktreeRoot: cwd, config, mode: 'install', provisionIfMissing });
   if (deps.status === 'failed') throw new Error(deps.message);
 }
 
-async function finalizeIntegration(lock, cwd, config, remoteRef, mode, sources, metrics, remoteTrackingRef) {
+async function finalizeIntegration(lock, cwd, config, remoteRef, mode, sources, metrics, remoteTrackingRef, options = {}) {
   // Reconcile a changed gitlink only after Git has produced the integrated parent tree.
   prepareAndCheckKit(cwd);
-  assertNodeDepsMatchLockfile(cwd, config);
+  if (options.lite) {
+    const baseRefSpec = /^[0-9a-f]{40,64}$/i.test(remoteRef) ? `${remoteRef}^{commit}` : `refs/remotes/${remoteRef}^{commit}`;
+    const baseSha = gitText(['rev-parse', '--verify', baseRefSpec], cwd);
+    const policy = resolveEffectiveLitePolicy({
+      cwd,
+      baseSha,
+      config,
+      explicitConfigOverride: Boolean(options.explicitConfigOverride),
+    });
+    const verdict = evaluateLiteCandidate({
+      cwd,
+      baseSha,
+      baseBranch: options.baseBranch,
+      settings: policy.settings,
+      extraHardDenyPaths: policy.extraHardDenyPaths,
+    });
+    if (!verdict.eligible) {
+      throw new Error(
+        `finish --lite rejected: candidate is not eligible for the lite lane:\n`
+        + verdict.reasons.map((reason) => `  - ${reason}`).join('\n')
+        + '\nWorktree and commits are preserved; rerun `worktree finish` (without --lite) for full verification.',
+      );
+    }
+    metrics.phase('verifyLite');
+    const before = candidateSnapshot(cwd);
+    if (before.status) {
+      throw new Error('refusing verifyLite: candidate worktree is not clean before lite checks');
+    }
+    const checkResult = await runLiteChecks({
+      cwd,
+      checks: policy.settings.checks,
+      files: verdict.files,
+      remainingMs: () => lock.remainingHoldMs(),
+      maxHoldMs: lock.maxHoldMs,
+      onHoldExpired: (step) => {
+        throw new FinishLockHoldTimeoutError(lock.maxHoldMs, step);
+      },
+    });
+    if (lock.holdExpired()) {
+      throw new FinishLockHoldTimeoutError(lock.maxHoldMs, 'lite checks');
+    }
+    const after = candidateSnapshot(cwd);
+    if (JSON.stringify(after) !== JSON.stringify(before) || after.status) {
+      throw new Error('lite checks changed HEAD, worktree cleanliness, or kit pin; candidate is invalid');
+    }
+    metrics.verification({ executed: checkResult.executed, reused: 0, invalidated: 0 });
+    return {
+      mode,
+      sources,
+      snapshot: after,
+      lite: {
+        files: verdict.files,
+        fileCount: verdict.fileCount,
+        changedLines: verdict.changedLines,
+        diffBytes: verdict.diffBytes,
+        checks: checkResult.checks,
+      },
+    };
+  }
+  assertNodeDepsMatchLockfile(cwd, config, { provisionIfMissing: options.worktreeLane === 'lite' });
   metrics.phase('verifyCandidate');
   const snapshot = await runLockBoundLifecycleHook(lock, cwd, 'verifyCandidate', {
     remoteRef, mode, sources,
@@ -876,10 +980,13 @@ async function finalizeIntegration(lock, cwd, config, remoteRef, mode, sources, 
  * @returns {Promise<{mode: 'rebase'|'preserve-merges', sources: string[]}>} `sources` are the
  *   merged-in tips (second parents) the push must make ancestors of the target.
  */
-async function integrateOntoRemote(lock, repo, config, remoteRef, metrics, remoteTrackingRef) {
+async function integrateOntoRemote(lock, repo, config, remoteRef, metrics, remoteTrackingRef, options = {}) {
   const cwd = repo.topLevel;
 
   if (hasFirstParentMerge(cwd, `${remoteRef}..HEAD`)) {
+    if (options.lite) {
+      throw new Error('refusing finish --lite: branch contains merge commits; use full `worktree finish`');
+    }
     const merges = listFirstParentMerges(cwd, `${remoteRef}..HEAD`);
     console.log(
       `[worktree-guard] merge-preserving finish onto ${remoteRef}: ${merges.length} merge commit(s) on this branch `
@@ -898,7 +1005,7 @@ async function integrateOntoRemote(lock, repo, config, remoteRef, metrics, remot
     }
     reauthorUnpushedCommitsToAiIdentity(cwd, remoteRef, config);
     const sources = listFirstParentMerges(cwd, `${remoteRef}..HEAD`).flatMap((merge) => merge.parents.slice(1));
-    return finalizeIntegration(lock, cwd, config, remoteRef, 'preserve-merges', sources, metrics, remoteTrackingRef);
+    return finalizeIntegration(lock, cwd, config, remoteRef, 'preserve-merges', sources, metrics, remoteTrackingRef, options);
   }
 
   const rebaseResult = await lockedGit(
@@ -919,7 +1026,7 @@ async function integrateOntoRemote(lock, repo, config, remoteRef, metrics, remot
     );
   }
   reauthorUnpushedCommitsToAiIdentity(cwd, remoteRef, config);
-  return finalizeIntegration(lock, cwd, config, remoteRef, 'rebase', [], metrics, remoteTrackingRef);
+  return finalizeIntegration(lock, cwd, config, remoteRef, 'rebase', [], metrics, remoteTrackingRef, options);
 }
 
 // Close only the calling session's untouched managed worktree. Unlike finish,
@@ -992,6 +1099,23 @@ async function commandFinish(flags, positional, config) {
     return 1;
   }
 
+  const explicitConfigOverride = Boolean(flags.config || process.env.WTG_CONFIG_PATH);
+  const worktreeLane = metadata.lane || 'full';
+  let initialLite = null;
+  if (flags.lite) {
+    initialLite = resolveLiteSettings(config);
+    if (!initialLite.enabled) {
+      console.error('[worktree-guard] refusing finish --lite: worktrees.lite is not enabled in project configuration');
+      return 1;
+    }
+    const branchCheck = isLiteBranchAllowed(baseBranch, initialLite);
+    if (!branchCheck.allowed) {
+      console.error(`[worktree-guard] refusing finish --lite: ${branchCheck.reason}`);
+      return 1;
+    }
+  }
+  const liteState = { explicitConfigOverride, worktreeLane, initialLite };
+
   const stateDir = config.stateDirAbs ?? resolveStateDirAbs(repo, config);
   const metrics = createFinishMetrics(stateDir, { branch: repo.branchShort, baseBranch });
   const timing = { outcome: 'failed', lockHeldMs: 0, attempts: 0 };
@@ -1024,25 +1148,31 @@ async function commandFinish(flags, positional, config) {
           : settleActiveGitOperations({ reason: 'verification interrupted by signal' }),
       });
     }
-    return await finishManaged(flags, config, repo, baseBranch, stateDir, metrics, timing, guard);
+    return await finishManaged(flags, config, repo, baseBranch, stateDir, metrics, timing, guard, liteState);
   } finally {
     guard.local?.release();
     metrics.end(timing.outcome, { lockHeldMs: Math.round(timing.lockHeldMs), attempts: timing.attempts });
   }
 }
 
-async function finishManaged(flags, config, repo, baseBranch, stateDir, metrics, timing, guard) {
+async function finishManaged(flags, config, repo, baseBranch, stateDir, metrics, timing, guard, liteState = {}) {
+  const { explicitConfigOverride = false, worktreeLane = 'full', initialLite = null } = liteState;
+  const liteOptions = { lite: Boolean(flags.lite), baseBranch, explicitConfigOverride, worktreeLane };
   let message = typeof flags.message === 'string' ? flags.message : undefined;
   if (!message && typeof flags.messageFile === 'string') {
     message = readFileSync(flags.messageFile, 'utf8');
   }
   if (!message) message = 'chore: worktree-guard finish';
 
-  await runProjectHook({
-    projectRoot: repo.topLevel,
-    phase: 'beforeCandidate',
-    context: { branch: repo.branchShort, baseBranch },
-  });
+  if (flags.lite && initialLite?.skipBeforeCandidate) {
+    console.log('[worktree-guard] --lite: skipping beforeCandidate hook');
+  } else {
+    await runProjectHook({
+      projectRoot: repo.topLevel,
+      phase: 'beforeCandidate',
+      context: { branch: repo.branchShort, baseBranch, ...(flags.lite ? { lane: 'lite' } : {}) },
+    });
+  }
   const statusResult = git(['status', '--porcelain'], repo.topLevel);
   if (statusResult.stdout) {
     git(['add', '-A'], repo.topLevel, { allowFailure: false });
@@ -1074,7 +1204,11 @@ async function finishManaged(flags, config, repo, baseBranch, stateDir, metrics,
     if (guard.local) {
       // Release this optional verification lane before joining the landing queue.
       let slot;
-      if (config.verificationSlots !== undefined) {
+      let laneBudget;
+      if (flags.lite) {
+        // Lite candidates skip heavy verification slots and serialized lanes.
+        laneBudget = createHoldBudget(guard.local.maxHoldMs);
+      } else if (config.verificationSlots !== undefined) {
         metrics.phase('verificationQueue');
         if (!lstatSync(stateDir).isDirectory()) throw new Error('Unsafe verification state directory');
         const start = performance.now();
@@ -1099,7 +1233,7 @@ async function finishManaged(flags, config, repo, baseBranch, stateDir, metrics,
       // Charge serialized checks to the lane they actually occupy. Otherwise
       // an earlier worker's runtime can exhaust this worker's hold budget.
       try {
-        const budget = slot && createHoldBudget(guard.local.maxHoldMs);
+        const budget = laneBudget ?? (slot && createHoldBudget(guard.local.maxHoldMs));
         const verification = budget ? {
           maxHoldMs: budget.maxHoldMs, remainingHoldMs: budget.remainingMs, holdExpired: budget.expired,
           exitFromSignal: guard.local.exitFromSignal,
@@ -1112,7 +1246,7 @@ async function finishManaged(flags, config, repo, baseBranch, stateDir, metrics,
         // Freeze it once and use the object id through rebase and verification.
         const baseSha = gitText(['rev-parse', '--verify', `refs/remotes/${remoteRef}^{commit}`], repo.topLevel);
         metrics.phase('rebase');
-        const integration = await integrateOntoRemote(verification, repo, config, baseSha, metrics, remoteRef);
+        const integration = await integrateOntoRemote(verification, repo, config, baseSha, metrics, remoteRef, liteOptions);
         prepared = { baseSha, integration, round };
         if (!isAncestor(repo.topLevel, baseSha, integration.snapshot.head)) {
           throw new Error('verified candidate does not contain its base');
@@ -1127,7 +1261,7 @@ async function finishManaged(flags, config, repo, baseBranch, stateDir, metrics,
         guard.shared = undefined;
       }
     }
-    const result = await finishAttempt(flags, config, repo, baseBranch, stateDir, metrics, timing, remoteName, remoteRef, prepared, guard);
+    const result = await finishAttempt(flags, config, repo, baseBranch, stateDir, metrics, timing, remoteName, remoteRef, prepared, guard, liteOptions);
     if (result !== REPLAN) return result;
     timing.outcome = 'failed';
     metrics.phase('retry');
@@ -1175,7 +1309,7 @@ async function enterFinishQueue(stateDir, flags, repo, config) {
     });
 }
 
-async function finishAttempt(flags, config, repo, baseBranch, stateDir, metrics, timing, remoteName, remoteRef, prepared, guard) {
+async function finishAttempt(flags, config, repo, baseBranch, stateDir, metrics, timing, remoteName, remoteRef, prepared, guard, liteOptions = {}) {
   metrics.phase('queue');
   const lock = await enterFinishQueue(stateDir, flags, repo, config);
   guard.shared = lock;
@@ -1224,7 +1358,7 @@ async function finishAttempt(flags, config, repo, baseBranch, stateDir, metrics,
       );
 
       setPhase('rebase');
-      integration = await integrateOntoRemote(lock, repo, config, remoteRef, metrics);
+      integration = await integrateOntoRemote(lock, repo, config, remoteRef, metrics, undefined, liteOptions);
     }
 
     if (flags.noPush) {
@@ -1239,6 +1373,7 @@ async function finishAttempt(flags, config, repo, baseBranch, stateDir, metrics,
     let delivery;
     let pushed = false;
     let lastError;
+    const laneContext = integration.lite ? { lane: 'lite', lite: integration.lite } : {};
     for (let attempt = 1; attempt <= 5; attempt += 1) {
       timing.attempts++;
       metrics.phase('beforePush');
@@ -1250,12 +1385,13 @@ async function finishAttempt(flags, config, repo, baseBranch, stateDir, metrics,
         ...(prepared ? { baseSha: prepared.baseSha } : {}),
         integrationMode: integration.mode,
         mergedSources: integration.sources,
+        ...laneContext,
       }, { requireClean: true, expected: prepared?.integration.snapshot });
       let plan = 'inline';
       if (config.queuedDelivery === true) {
         metrics.phase('plan');
         plan = await runLockBoundLifecycleHook(lock, repo.topLevel, 'planDelivery', {
-          remote: remoteName, baseBranch, remoteRef, baseSha: prepared.baseSha,
+          remote: remoteName, baseBranch, remoteRef, baseSha: prepared.baseSha, ...laneContext,
         }, { requireClean: true, expected: prepared?.integration.snapshot });
       }
       if (prepared) {
@@ -1298,7 +1434,7 @@ async function finishAttempt(flags, config, repo, baseBranch, stateDir, metrics,
       );
       try {
         setPhase('rebase');
-        integration = await integrateOntoRemote(lock, repo, config, remoteRef, metrics);
+        integration = await integrateOntoRemote(lock, repo, config, remoteRef, metrics, undefined, liteOptions);
       } catch (error) {
         if (error instanceof FinishLockHoldTimeoutError) throw error;
         lastError = `could not integrate the moved ${remoteRef} during retry: ${error.message}`;
@@ -1368,6 +1504,7 @@ async function finishAttempt(flags, config, repo, baseBranch, stateDir, metrics,
           baseBranch,
           remoteRef,
           head: gitText(['rev-parse', 'HEAD'], repo.topLevel),
+          ...laneContext,
         }, { requireClean: true, expected: prepared?.integration.snapshot });
       } catch (error) {
         if (error instanceof FinishLockHoldTimeoutError) {
@@ -1596,6 +1733,49 @@ function commandDepsSync(flags, config) {
   return 0;
 }
 
+function commandLiteCheck(flags, config) {
+  const repo = discoverRepo(process.cwd());
+  const metadata = readWorktreeMetadata(repo.topLevel, config);
+  const rawBase = flags.base || metadata['base-ref'] || repo.branchShort;
+  if (!rawBase) {
+    throw new Error('cannot determine base branch for lite-check: pass --base <branch>');
+  }
+  const baseBranch = normalizeBaseRef(rawBase, repo.topLevel);
+  let baseRef;
+  if (flags.base && git(['rev-parse', '--verify', '--end-of-options', `${flags.base}^{commit}`], repo.topLevel).status === 0) {
+    baseRef = flags.base;
+  } else {
+    const upstream = resolveBranchUpstreamRemote(baseBranch, repo.topLevel);
+    const remoteRef = upstream ? `refs/remotes/${upstream.remote}/${upstream.remoteBranch}` : null;
+    if (remoteRef && git(['rev-parse', '--verify', `${remoteRef}^{commit}`], repo.topLevel).status === 0) {
+      baseRef = remoteRef;
+    } else {
+      baseRef = `refs/heads/${baseBranch}`;
+    }
+  }
+  const baseSha = gitText(['rev-parse', '--verify', `${baseRef}^{commit}`], repo.topLevel);
+  const explicitConfigOverride = Boolean(flags.config || process.env.WTG_CONFIG_PATH);
+  const policy = resolveEffectiveLitePolicy({
+    cwd: repo.topLevel,
+    baseSha,
+    config,
+    explicitConfigOverride,
+  });
+  const verdict = evaluateLiteWorkingTree({
+    cwd: repo.topLevel,
+    baseSha,
+    baseBranch,
+    settings: policy.settings,
+    extraHardDenyPaths: policy.extraHardDenyPaths,
+  });
+  if (flags.json) {
+    console.log(JSON.stringify(verdict, null, 2));
+  } else {
+    console.log(formatLiteVerdict(verdict));
+  }
+  return verdict.eligible ? 0 : 1;
+}
+
 function commandStashAudit(flags, config) {
   const repo = discoverRepo(process.cwd());
   const dangling = findSuspiciousDanglingStashCommits(repo);
@@ -1677,10 +1857,11 @@ function commandPrimaryAudit(flags, config) {
 
 const COMMAND_DESCRIPTIONS = [
   ['status', 'Show the primary worktree and all managed worktrees (--stale, --stale-minutes <N>, --json).'],
-  ['create | begin', 'Create a new managed worktree and branch (--offline, --with-deps[=<client>|all]).'],
+  ['create | begin', 'Create a new managed worktree and branch (--lite, --offline, --with-deps[=<client>|all]).'],
   ['delivery', 'List local delivery jobs; drain with --execute yes --remote origin --base main.'],
   ['metrics', 'Report local finish timings and outcomes as JSON (--since 7d).'],
-  ['finish | end', 'Commit, rebase, push, and clean up a managed worktree.'],
+  ['finish | end', 'Commit, rebase, push, and clean up a managed worktree (--lite).'],
+  ['lite-check', 'Check whether the current diff is eligible for finish --lite (--base <branch>, --json).'],
   ['close', 'Remove the current untouched managed worktree without pushing.'],
   ['sync-primary', 'Fast-forward the primary worktree to its upstream.'],
   ['cleanup', 'Remove managed worktrees whose lifecycle=merged (--allow-recent skips the 2h activity floor).'],
@@ -1735,6 +1916,7 @@ export async function main(argv, deps = {}) {
     if (command === 'status') return commandStatus(flags, config);
     if (command === 'create' || command === 'begin') return await commandCreate(flags, positional, config);
     if (command === 'finish' || command === 'end') return await commandFinish(flags, positional, config);
+    if (command === 'lite-check') return commandLiteCheck(flags, config);
     if (command === 'close') return await commandClose(config);
     if (command === 'sync-primary') return commandSyncPrimary(flags, config, deps);
     if (command === 'cleanup') return await commandCleanup(flags, config);

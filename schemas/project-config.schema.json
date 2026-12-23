@@ -97,7 +97,121 @@
       ]
     },
     "worktrees": {
-      "type": "object"
+      "type": "object",
+      "properties": {
+        "lite": {
+          "type": "object",
+          "description": "Opt-in deterministic lite worktree fast lane (`worktree begin --lite`, `worktree finish --lite`, `worktree lite-check`). Disabled by default.",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "allowedBranches": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "deniedBranches": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "allowPaths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "denyPaths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "maxFiles": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxChangedLines": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxDiffBytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "allowAdd": {
+              "type": "boolean"
+            },
+            "allowDelete": {
+              "type": "boolean"
+            },
+            "allowRename": {
+              "type": "boolean"
+            },
+            "allowBinary": {
+              "type": "boolean"
+            },
+            "skipAfterCreate": {
+              "type": "boolean"
+            },
+            "skipBeforeCandidate": {
+              "type": "boolean"
+            },
+            "checks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "command"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "command": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "args": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "cwd": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "match": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "timeoutMs": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 300000
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": true
     },
     "skills": {
       "type": "object"

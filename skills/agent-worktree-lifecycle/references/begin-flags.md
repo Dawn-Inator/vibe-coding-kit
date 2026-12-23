@@ -43,6 +43,11 @@ Key flags:
   current branch. Choose an explicit base according to your project's branch policy.
 - `--offline` — skip the pre-branch fetch described above and base directly on the
   local branch, with a warning that it may be stale relative to the remote.
+- `--lite` — create a lite-lane worktree (`lane=lite`) on projects that opt into
+  `worktrees.lite`. Skips `nodeDeps` installation and (when `skipAfterCreate` is true, the
+  default) `afterCreate`. Refused when `worktrees.lite` is disabled, when the base branch is
+  disallowed, or when combined with `--install` or `--with-deps`. All primary-checkout and
+  stash guards remain installed. See [lite-lane](lite-lane.md).
 - `--worker` — marks the new worktree as belonging to a spawned sub-agent rather than
   the top-level orchestrating session. This sets `WTG_WORKTREE_ROLE=worker` inside that
   worktree's own git config, which the primary-worktree lock and `sync-primary` both

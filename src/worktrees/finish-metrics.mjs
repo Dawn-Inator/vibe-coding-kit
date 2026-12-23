@@ -11,7 +11,7 @@ const resourceCounters = ['resourceWaitMs', 'resourceMaxWaitMs', 'resourceReques
 const baseCounters = ['lockHeldMs', 'attempts', ...checkCounts];
 const counters = [...baseCounters, ...resourceCounters, 'candidateWaitMs', 'adaptiveAttempts', 'pressureLimitedAttempts'];
 const phases = new Set([
-  'start', 'beforeCandidate', 'commit', 'prepare', 'verificationQueue', 'queue', 'fetch', 'rebase', 'verifyCandidate',
+  'start', 'beforeCandidate', 'commit', 'prepare', 'verificationQueue', 'queue', 'fetch', 'rebase', 'verifyCandidate', 'verifyLite',
   'beforePush', 'push', 'retry', 'confirm', 'afterLand', 'delivery', 'cleanup', 'plan', 'record', 'other',
 ]);
 const outcomes = new Set(['failed', 'landed', 'landed_pending', 'landed_superseded', 'landed_failed', 'no_push', 'unknown', 'other']);

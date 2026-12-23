@@ -11,7 +11,7 @@ For browser-based work, prefer the agent's built-in or in-app browser to avoid d
 
 Exception: if the built-in browser lacks the login session needed for the task, check the owner's real Chrome for an existing session and use it when needed. Minimize disruption to the owner's windows and interact only as needed for the authorized task.
 
-Use `node engineering/automation/vibe-coding/bootstrap.mjs skills check` to validate generated skill projections and `node engineering/automation/vibe-coding/bootstrap.mjs worktree status` to inspect managed worktrees.
+Use `node engineering/automation/vibe-coding/bootstrap.mjs skills check` to validate generated skill projections and `node engineering/automation/vibe-coding/bootstrap.mjs worktree status` to inspect managed worktrees. When a project enables `worktrees.lite`, agents may use `worktree begin --lite` and `worktree finish --lite` for small edits fitting the configured lite scope; the CLI verifies the real diff deterministically against the base commit's policy and rejects ineligible changes.
 
 For frontend or backend work, use the relevant frontend or backend skill bundle when available. Those skills guide reuse-first searches and ownership boundaries.
 

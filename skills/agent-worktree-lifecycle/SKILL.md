@@ -47,6 +47,12 @@ Project adapter hooks can reject a lifecycle step; when one does, read `referenc
 
 - `begin` (alias of `create`) makes a branch and worktree under the configured managed root and records guard
   metadata. Pass `--base <branch>` to choose a base explicitly. `--offline` skips the pre-branch fetch.
+  Pass `--lite` on projects that opt into `worktrees.lite` to skip dependency installation and (by default)
+  `afterCreate`; see [lite-lane](references/lite-lane.md).
+- `finish --lite` skips full `verifyCandidate` and heavy verification slots only after deterministically
+  checking the integrated diff against the base commit's `worktrees.lite` policy (and running matching
+  `lite.checks`). Ineligible diffs keep the worktree and escalate to plain `worktree finish`. Use
+  `worktree lite-check` to preview eligibility.
 - A spawned sub-agent's worktree is created by the orchestrator with `--worker`; a worker never adds `--install` or installs dependencies on its own. A fresh worktree without `--install` has no dependencies; a missing-module error there is expected state, not a bug.
 - **Branch-context rule**: follow the project adapter’s branch and identity rules first. Without project-specific rules, `begin` defaults to the primary worktree’s current branch; pass `--base` when appropriate and never guess identity. Read cross-session state from an explicit ref.
 - `close` removes only the current untouched managed worktree and its original branch, after checking clean files (including ignored files), the creation commit, base reachability, and kit safety. It never pushes; if refused, preserve the worktree and investigate.
@@ -70,6 +76,7 @@ cherry-pick recoverable commits. Follow [recovery-notes](references/recovery-not
 | Why worktrees at all | `references/why-worktrees.md` |
 | Which direct CLI command does what | `references/command-reference.md` |
 | A project adapter hook rejected or timed out | `references/adapter-hooks.md` |
+| `finish --lite` rejected or configuring `worktrees.lite` | `references/lite-lane.md` |
 | `begin` flags, stale base, `--worker`, `--install`, `--with-deps` | `references/begin-flags.md`, `references/dependency-stamp.md` |
 | Personal mirror branches | `references/personal-mirror-branches.md` |
 | stash blocked by hook, primary lock, write guard | `references/safety-mechanisms.md` |
