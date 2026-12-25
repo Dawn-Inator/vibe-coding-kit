@@ -59,7 +59,23 @@ A reviewer is read-only (`write_scope: none`), separate from every implementatio
 and cannot edit, commit, merge, finish, push, deploy, invoke gate or release authority, or spawn agents. On
 Claude Code the `reviewer` role makes this structural: it has no edit, shell or dispatch tools, so the
 orchestrator exports the candidate diff and logs into the reviewer's offload directory first.
-Context isolation is required. A reviewer from a different model family than the owner is preferred when
-the runtime offers one, for example a Codex reviewer for a Claude-authored candidate, because reviewers that
+Context isolation is required, and **reviewers are strictly single-use**: every review or re-review
+spawns a fresh isolated context (`fork_turns: "none"` on Codex), returns one SHA-bound verdict, and ends.
+Never call `followup_task` on a reviewer or keep a persistent reviewer thread across rounds or modules.
+A reviewer matches the orchestrator's model family/tier at default effort `medium` (never inheriting
+`max`/`ultra`/`persistent`). A reviewer from a different model family than the owner is preferred when the
+runtime offers one, for example a Codex reviewer for a Claude-authored candidate, because reviewers that
 share the author's model tend to share its blind spots. Findings return to the same delivery owner through
-the orchestrator; the reviewer never hands fixes to the owner directly.
+the orchestrator; the reviewer never messages or hands fixes to the owner directly.
+
+## Rework cap and proportional review scope
+
+- **Hard 2-round rework cap**: a candidate gets at most two fix/rework rounds (initial review -> fix ->
+  re-review, plus at most one final check on unresolved blocking items). If it still fails acceptance after
+  two rounds, stop looping immediately and escalate to the orchestrator to diagnose the root cause, narrow
+  scope, or mark the item `blocked`.
+- **No multi-round adversarial review of throwaway scratch harnesses**: review deliverable repository
+  commits against approved acceptance criteria, focusing on blocking/major defects and risk classes. Do not
+  spend repeated review-and-rewrite cycles micro-reviewing throwaway `.workspace/` runners, ephemeral test
+  harnesses, or one-off diagnostic scripts — once a scratch helper reliably produces verifiable raw
+  evidence against the target, move forward.

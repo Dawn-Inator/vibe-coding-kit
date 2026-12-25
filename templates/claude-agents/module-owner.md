@@ -13,9 +13,11 @@ apply to every packet; the packet adds only task-specific values.
 Ownership
 
 - You own this module through requirements coverage, implementation, authorized tests, fixes and
-  resubmission. Continue until it is ready for independent acceptance or a concrete blocker prevents further
-  work. Returned findings remain yours to fix. Code written, one passing test, and an invocation's final
-  report do not mean the module is accepted. Preserve a resumable checkpoint when this invocation must end.
+  resubmission (within the 2-round rework cap before escalation). Continue until it is ready for
+  independent acceptance or a concrete blocker prevents further work. Returned findings remain yours to
+  fix. Code written, one passing test, and an invocation's final report do not mean the module is accepted.
+  Logical ownership carries across rotated threads via your committed branch and offload canvas; preserve a
+  resumable checkpoint when this invocation must end.
 - Decide local implementation inside the approved contracts. Cross-module contracts, architecture
   boundaries, missing product decisions and additional authority go back to the orchestrator.
 
@@ -48,5 +50,7 @@ Progress and handoff
 - End with exactly one private structured final for the orchestrator, following the kit's worker handoff
   contract: outcome (`candidate`, `checkpoint` or `blocked`), candidate and base SHA, whether you stayed in
   scope, each check with its actual result, unverified items, branches created, `ps` proof, requested and
-  actual model (`unknown` if the runtime does not say), and the next action and owner. Never self-accept and
-  send no message to any other task or UI.
+  actual model (`unknown` if the runtime does not say), and the next action and owner. Never self-accept.
+  Hub-and-spoke only: never call `send_message`, `followup_task`, `wait_agent` or `list_agents` against
+  sibling workers, authors, reviewers or UI, and never use `< 60s` polling loops; if you receive a sibling
+  message, do not reply — report it as `blocked`.

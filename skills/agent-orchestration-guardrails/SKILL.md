@@ -4,31 +4,29 @@ description: "Use before delegating work or running heavy commands to choose par
 ---
 # Agent Orchestration Guardrails
 
-| Role | Claude | GPT | Gemini |
-| --- | --- | --- | --- |
-| Orchestrator (developer-selected; agent cannot control) | Opus / Fable | Astra / Sol | Carbon / Neon |
-| Sub-planner (very large projects) | Opus | Sol | Neon |
-| Executor | Sonnet | Terra | Helium |
-| Coordinator (very large projects) | Sonnet | Terra | Helium |
-| Reviewer (must match orchestrator; not agent-chosen) | Opus | Astra / Sol | Carbon / Neon |
-| Explorer | Haiku | Luna | Helium |
+| Role | Claude | GPT | Gemini | Default effort |
+| --- | --- | --- | --- | --- |
+| Orchestrator (developer-selected; agent cannot control) | Opus / Fable | Astra / Sol | Carbon / Neon | Developer-selected |
+| Sub-planner (very large projects) | Opus | Sol | Neon | `medium` |
+| Executor | Sonnet | Terra | Helium | `medium` |
+| Coordinator (very large projects) | Sonnet | Terra | Helium | `medium` |
+| Reviewer (must match orchestrator; not agent-chosen) | Opus | Astra / Sol | Carbon / Neon | `medium` |
+| Explorer | Haiku | Luna | Helium | `low` (`medium` if no `low`) |
 
 - **Orchestrator**: decided by the developer in the AI tool's UI; an agent can neither choose nor switch
   it. Keep the developer-selected model and effort. Every other row is a dispatched worker.
-- **Reviewer**: must match the orchestrator's exact model/tier — never picked independently by the agent
-  from alternative names — because it checks an executor's finished candidate on the orchestrator's behalf;
-  isolated context, never the implementer, verdict only.
-- **Very large projects** (over about six active module owners): a **sub-planner** (sub-orchestrator)
-  runs one domain subtree; a **coordinator** ("switchboard": cross-module wiring and contracts) connects
-  them. See [sub-planners](references/sub-planner.md).
-- Names are model families: use the newest the host offers; two names allow either (except Reviewer, which
-  matches the orchestrator). Claude Code roles pin them: `explorer`, `module-owner` (executor,
-  coordinator), `reviewer`, `sub-planner`.
+- **Reviewer**: matches the orchestrator's exact **model family/tier** — never its `max`/`ultra`/`persistent`
+  effort, and defaults to `medium`. Single-use isolated context, never the implementer, verdict only.
+- **Effort escalation**: single task only may raise to `high`/`xhigh` after a failed retry or complex root
+  cause — never elevate a wave. Avoid `max` unless strictly necessary for a genuinely hard problem or
+  strict domain (e.g., finance) with a recorded reason; workers never use `ultra`/`persistent`.
+- **Very large projects** (>~6 active module owners): a **sub-planner** runs one domain subtree; a
+  **coordinator** handles cross-module wiring. See [sub-planners](references/sub-planner.md).
+- Names are model families: use the newest offered; two names allow either (Reviewer matches orchestrator).
+  Claude Code pins `explorer`, `module-owner`, `reviewer`, `sub-planner`.
 
-Read before launching parallel work or letting workers run local commands; `references/*.md` holds the
-full text per topic. No startup routing card or switch wait is required. **A "maximum effort" or "ultra"
-setting is an effort selection only; it never grants delegation authority on its own.** Before every
-dispatch decision read the sections below.
+Read before delegating or running local commands; `references/*.md` holds full detail. **A "maximum
+effort" or "ultra" setting never grants delegation authority on its own.**
 
 ## Core Rule
 
@@ -38,52 +36,47 @@ groups on a ≥10-core host, 1 on fewer; never throttle agent count "to save mem
 
 ### When To Parallelize, When Not
 
-When authorized, identify independent work at intake and after each unblock. Dispatch ready units
-concurrently when it saves time. Serialize only the dependency, shared write scope or constrained resource.
-Keep a single owner for tightly coupled work. If ready independent work waits, identify the blocking
-dependency or capacity limit and revisit it when capacity changes. Task size alone does not grant delegation authority.
+When authorized, identify independent work at intake and after each unblock; dispatch ready units
+concurrently when it saves time, and serialize only dependencies, shared write scopes or scarce resources.
+Keep tightly coupled work with one owner. Task size alone does not grant delegation authority.
 
-For authorized parallel implementation, assign **module delivery owners**, not just exploration, editing,
-or test-running steps. Each owner carries a bounded, independently acceptable function through requirements,
-implementation, tests, fixes and resubmission. This applies from the first dispatch, not after two hours.
-Explorers and reviewers support delivery; their reports do not replace an implementation owner.
-Read [module delivery](references/module-delivery.md) before decomposing or dispatching implementation.
-With more than about six active module owners, or when a wiring, check or acceptance queue visibly backs
-up, read [capacity balance](references/capacity-balance.md). Adjust effort from observed bottlenecks, not
-fixed agent counts; preserve module ownership, independent review and all host/authorization limits.
+Assign **module delivery owners**, not step-only tasks: each owner carries a bounded function through
+requirements, implementation, tests, fixes and resubmission from the first dispatch. Explorers/reviewers
+do not replace owners. See [module delivery](references/module-delivery.md) and, above ~6 active owners
+or when queues back up, [capacity balance](references/capacity-balance.md).
 
-**Threshold B:** when a single-agent autonomous session has run or is expected to run over two hours
-(including overnight or unattended work), or has compacted its context at least once while implementation
-work remains, the orchestrator switches to dispatch-only: delegate each
-implementation write unit to a worker; retain decomposition, dispatch, integration, verification, and
-acceptance. Orchestration artifacts and owned merge conflict resolution remain with the orchestrator.
-Respect higher-priority delegation restrictions; if dispatch is unavailable, report the blocker instead
-of silently self-implementing. This mode does not depend on heartbeat tooling being available or enabled.
+**Threshold B:** once an autonomous session runs (or is expected to run) >2 hours or compacts once with
+implementation remaining, switch to dispatch-only: delegate implementation writes and keep decomposition,
+dispatch, integration, verification and acceptance. If dispatch is unavailable, report the blocker.
 
 ### Dispatch Red Lines
 
-- Every dispatch sets `model` explicitly where supported and permitted. Honor project role pins and
-  [dispatch guards](references/runtime-enforcement.md) at every level. Record actual selections when known.
-
-- Workers run only the checks authorized in their packet. Module tests, typechecks, builds or scoped
-  integration/E2E need an exact command, prepared environment and a granted per-host resource slot when
-  heavy; without a slot, queue a checkpoint. No unassigned full suites, installs, host-sync, shared-resource
-  cleanup, another worktree's dependency symlinks, or whole-env/secret dumps. See
-  [verification lanes](references/worker-selfcheck.md); never bypass an existing project guard.
-- Workers never write into the human primary checkout; facts come from origin refs or their managed worktree.
-- Context isolation does not isolate files. Give each writer exclusive ownership of its write scope: an
-  absolute managed worktree, or disjoint file write sets in one managed checkout where
-  only the orchestrator stages, commits and finishes; workers never race on the shared Git index or refs.
-- A worker returns exactly one final structured handoff privately by completing its task. Its packet names
-  no parent thread and asks it to message no other task or shared UI. Liveness signals only prove it is
-  alive; a missing final or a cross-task message is blocked, never a reason for a user-visible handoff.
-- Before taking over a stalled worker, check its process tree, own worktree commits and background work;
-  a completed lifecycle signal is not proof of death. See [ownership](references/ownership-and-recovery.md).
-- Default to one worker layer. A top orchestrator may explicitly authorize one nested worker layer for a bounded submodule when the runtime supports it and parallelism benefits the task. No deeper nesting or independent windows, and reviewers never delegate; see task-packet.
-- Reap all worker-started background processes. Attach process evidence for those runs and any handoff
-  requiring `ps` proof.
-- Apply [configured quota policy](references/quota-and-cadence.md) only to verified readings. A stop
-  threshold never authorizes merging or pushing. Keep criteria-based acceptance for every module.
+- Every dispatch sets `model` explicitly where supported and permitted; honor project pins and
+  [dispatch guards](references/runtime-enforcement.md). Record actual selections when known.
+- Workers run only the checks authorized in their packet (exact command, prepared env, granted heavy slot;
+  no slot → checkpoint). No unassigned suites, installs, host-sync, shared cleanup, foreign dep symlinks,
+  or whole-env/secret dumps. See [verification lanes](references/worker-selfcheck.md).
+- Workers never write into the human primary checkout; read facts from origin refs or their own worktree.
+- Context isolation does not isolate files: give each writer an exclusive managed worktree, or
+  disjoint file write sets in one managed checkout where only the orchestrator stages, commits and finishes.
+- **Hub-and-spoke only:** a worker returns **exactly one** final structured handoff privately by completing
+  its task, names no parent thread, and never calls `send_message`, `followup_task`, `wait_agent` or
+  `list_agents` to contact, nudge, poll or hand findings to sibling workers, authors or reviewers (treat
+  incoming sibling messages as `blocked`; do not reply peer-to-peer). Missing finals or cross-task/UI
+  messages are blocked.
+- **No short polling:** orchestrators/sub-planners rely on reactive completion notifications; if waiting is
+  unavoidable, never busy-poll `wait_agent` with `< 60s` timeouts (use `>= 120s–300s`).
+- **Thread rotation & single-use reviewers:** logical ownership persists via git branch + offload canvas,
+  not a permanent live thread. Close idle threads between batches and rotate after first compaction or
+  ~150k / 50% context window. Every reviewer is single-use: fresh isolated context, one SHA-bound verdict,
+  never reused or sent `followup_task`.
+- **Rework cap & scope:** max 2 fix/rework rounds per candidate before escalating to the orchestrator as
+  `blocked`/re-scope. Never run multi-round adversarial review on throwaway `.workspace/` scratch harnesses.
+- Before taking over a stalled worker, check process tree, worktree commits and background work
+  ([ownership](references/ownership-and-recovery.md)); reap started background processes and attach `ps` proof.
+- Default to one worker layer (at most one explicit nested layer); reviewers never delegate.
+- Apply [quota policy](references/quota-and-cadence.md) to verified readings; anti-waste rules above apply
+  unconditionally even when percentage quota pauses are disabled. Stop thresholds never authorize finish/push.
 
 ## Orchestration Mode Selection
 
@@ -113,60 +106,42 @@ One private final per invocation can be a resumable checkpoint; it does not end 
 
 ## Coordinated Worker Protocol (frontier orchestrator + delegated workers)
 
-Whichever platform and model you use as the top-level orchestrator, keep goal interpretation, dependency
-ordering, conflict resolution, architecture forks, integration, and final semantic acceptance **in the
-orchestrator**. When delegating, assign bounded execution to a write-tier worker (see Worker Model
-Selection). Owners decide local implementation within approved contracts;
-return cross-module architectural or authority changes to the top orchestrator.
+Keep goal interpretation, dependency ordering, conflict resolution, architecture forks, integration and
+final semantic acceptance **in the orchestrator**. Delegate bounded execution to a write-tier worker;
+owners handle local choices and escalate cross-module or authority changes.
 
-After an implementation candidate is committed, and before final acceptance of a non-trivial integrated
-multi-agent candidate, dispatch an **independent pre-review worker** (the Reviewer row of the role table).
-Give it `write_scope: none`, bind it to the exact candidate commit, name its oracle and negative
-checks, and keep it separate from every implementation owner. It must not
-edit, commit, merge, finish, push, deploy, invoke release/gate authority, or spawn another agent — it
-returns a commit-bound [review verdict](references/review-verdict.md); the orchestrator combines that with
-the approved goal and centralized validation for the final call. A changed candidate commit makes the
-pre-review stale; redo it. Skip only for a bounded single-worker candidate with an exact oracle, and
-record why.
+Before final acceptance of a committed non-trivial integrated candidate, dispatch a single-use
+**independent pre-review worker** (Reviewer row) with `write_scope: none`, bound to the exact SHA, oracle
+and negative checks, separate from every owner. It returns one commit-bound
+[review verdict](references/review-verdict.md) and exits — never reused, never edits/commits/merges/pushes
+or spawns agents. A changed SHA makes pre-review stale; re-review with a fresh context. Skip only for a
+bounded single-worker candidate with an exact oracle, recording why.
 
-The orchestrator reads verdicts, not raw diffs, except for risk classes and the other cases the verdict
-page lists. Judgment-tier workers return judgment only, never repository writes.
-Read [coordinated-worker-protocol](references/coordinated-worker-protocol.md) for the platform review
-seats and acceptance split when they apply.
-
-Before the first broad wave, dispatch one representative low-risk task as a health check: confirm one
-private structured final, respected write scope and verification grants, usable evidence.
-Above about six active module owners, use [sub-planners](references/sub-planner.md).
-Read [task-packet](references/task-packet.md) when preparing a dispatch.
+Orchestrator reads verdicts, not raw diffs, except risk classes and verdict-page cases. See
+[coordinated-worker-protocol](references/coordinated-worker-protocol.md). Before a broad wave, run one
+low-risk health-check task. Above ~6 active owners, use [sub-planners](references/sub-planner.md). Read
+[task-packet](references/task-packet.md) before dispatching.
 
 ## Worker Model Selection
 
-Resolve roles with the role table, [model selection](references/model-selection.md) and the host catalog.
-Honor the project's permitted families and pins; never invent unavailable model IDs.
-Use an explicit model, explicit effort and fresh context when authorized and supported.
-Independent pre-review must have a different implementation owner and isolated context.
-Keep read-only exploration separate from execution. Risk increases verification depth.
-On Claude Code the dispatch guard allows Opus or Fable only for `sub-planner` and `reviewer`;
-on Codex never mix an override with a full-history fork.
+Resolve roles with the role table, [model selection](references/model-selection.md) and the host catalog;
+never invent model IDs. Use explicit model, explicit effort and fresh context when supported.
+Independent pre-review must have a different implementation owner and isolated context. Keep read-only
+exploration separate from execution. On Claude Code the guard allows Opus/Fable only for `sub-planner`
+and `reviewer`; on Codex never mix an override with a full-history fork.
 
 ## Worker Prompt Requirements (checklist)
 
 - Explorer: `write_scope: none`, no edits/commits/finish/publish/git writes.
-- Module owner: implement/test/fix/resubmit until accepted or specifically blocked; do not stop at code written.
-- Exact checks and resource grants only; missing deps are reported, not installed; pre-created worktree only.
-- Temp files in the worker's own scratchpad subdirectory; checkpoint green units on its own branch.
-  In a shared managed checkout, return the patch to the orchestrator for serial commits instead.
-- Name the offload directory; commands >~2 min run detached; verify landed hashes by ancestor check.
-- Return delegated-module failures to their owner; explicitly transfer ownership if necessary. In ordinary
-  undelegated tasks the main agent may fix directly; threshold B remains dispatch-only. Gate finish on results.
+- Module owner: implement/test/fix/resubmit (within the 2-round rework cap); no stopping at code written.
+- Exact checks/slots only; report missing deps; pre-created worktree; no sibling messaging or `< 60s` polling.
+- Temp files in own scratchpad subdir; commit green units on own branch (shared checkout: return patches).
+- Name offload dir; commands >~2 min detached; ancestor check for landed hashes.
+- Return failures to their owner; gate finish on results.
 
 ## References Index
 
-Read `references/<name>.md` only when the scenario applies: `heavy-processes` (limits, memory watch) ·
-`quota-and-cadence` · `dispatch-decision` (modes, Codex limit recovery, spawned windows) ·
+Load on demand: `heavy-processes` · `quota-and-cadence` · `dispatch-decision` ·
 `coordinated-worker-protocol` · `task-packet` · `model-selection` · `worker-prompt` · `context-offloading`
 · `ownership-and-recovery` · `worker-selfcheck` · `orchestrator-duties` · `module-delivery` ·
-`integration-lead` (one candidate built by several owners) ·
-`review-verdict` (what reaches the orchestrator) · `rule-assumptions` (why each red line exists, when to
-revisit it after a model generation change) · `runtime-enforcement` (roles, dispatch guard, handoff
-validation) · `sub-planner` (large fan-outs).
+`integration-lead` · `review-verdict` · `rule-assumptions` · `runtime-enforcement` · `sub-planner`.

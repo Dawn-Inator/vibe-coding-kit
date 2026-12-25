@@ -75,8 +75,15 @@ test('dispatch-only model choice remains in the existing orchestration authority
   assert.match(guardrails, /Every dispatch sets `model` explicitly/);
   assert.match(guardrails, /explicit model, explicit effort/);
   assert.match(guardrails, /never mix an override with a full-history fork/);
-  assert.match(guardrails, /^\| Executor \| Sonnet \| Terra \|/m);
-  assert.match(guardrails, /^\| Explorer \| Haiku \| Luna \|/m);
+  assert.match(guardrails, /^\| Sub-planner \(very large projects\) \| Opus \| Sol \| Neon \| `medium` \|$/m);
+  assert.match(guardrails, /^\| Executor \| Sonnet \| Terra \|.*\| `medium` \|$/m);
+  assert.match(guardrails, /^\| Coordinator \(very large projects\) \| Sonnet \| Terra \|.*\| `medium` \|$/m);
+  assert.match(guardrails, /^\| Reviewer \(must match orchestrator; not agent-chosen\) \| Opus \| Astra \/ Sol \|.*\| `medium` \|$/m);
+  assert.match(guardrails, /^\| Explorer \| Haiku \| Luna \|.*\| `low`/m);
+  assert.match(guardrails, /never its `max`\/`ultra`\/`persistent`[\s\S]*defaults to `medium`/);
+  assert.match(guardrails, /high`\/`xhigh`[\s\S]*never elevate a wave/);
+  assert.match(guardrails, /Avoid `max` unless strictly necessary/);
+  assert.match(guardrails, /workers never use `ultra`\/`persistent`/);
   assert.match(guardrails, /an agent can neither choose nor switch/);
   assert.match(guardrails, /must have a different implementation owner and isolated context/);
 });

@@ -47,11 +47,25 @@ supervision is worth an unsupervised window, and that call belongs to the orches
   or pre-created managed worktrees. Do **not** put a parent thread/session identifier or a "send message
   to thread" instruction in a worker's task packet.
 - A worker returns **exactly one** final structured handoff privately to its orchestrator by completing
-  its assigned task. It must never send a message to any other task or a shared UI/thread. Lifecycle
-  signals (activity/liveness pings, wait-for-completion primitives) only establish that the worker is
-  alive; the worker's private final is the only accepted result channel. A missing final delivery, any
-  intermediate cross-task update, or any visible task message should be treated as blocked — never fall
-  back to a user-visible handoff to route around it.
+  its assigned task. **Strict hub-and-spoke communication:** dispatched workers (Executors, Coordinators,
+  Reviewers, Explorers) must never call `send_message`, `followup_task`, `wait_agent`, or `list_agents` to
+  contact, nudge, poll, or hand findings directly to sibling workers, authors, or reviewers, nor message a
+  shared UI/thread. All handoffs, verdicts, and rework assignments flow strictly through the orchestrator
+  (or authorized sub-planner). If a worker receives an unauthorized sibling message, do not reply
+  peer-to-peer; treat it as `blocked` and report it to the orchestrator. Lifecycle signals only establish
+  that the worker is alive; the worker's private final is the only accepted result channel. A missing final
+  delivery, any intermediate cross-task update, or any visible task message should be treated as blocked —
+  never fall back to a user-visible handoff to route around it.
+- **No short-timeout `wait_agent` polling loops:** orchestrators and sub-planners rely on reactive
+  completion notifications where available. When a wait primitive is required, never busy-poll with short
+  timeouts (`< 60s`, e.g., 10s–30s loops) — use coarse timeouts (`>= 120s–300s`) so large contexts do not
+  re-run inference on repeated timeouts.
+- **Thread lifecycle and context rotation:** logical module ownership persists across rounds, **not** a
+  permanent live thread. Close or retire idle worker threads between phases/batches instead of keeping
+  dozens of threads warm for hours. Rotate a worker to a fresh thread (reading its committed branch and
+  offload canvas) after it compacts once or reaches ~150k tokens / ~50% of a large context window (for
+  example, Terra's 500k window). Reviewers are strictly single-use: never send `followup_task` to reuse a
+  reviewer thread across rounds or modules.
 - Give each agent a disjoint responsibility area; collect its private final handoff, then synthesize and
   centrally verify from the orchestrator. When work exceeds current concurrency, dispatch in waves and wait
   only for lifecycle completion before assigning the next wave — never treat a lifecycle/liveness signal
@@ -61,6 +75,12 @@ supervision is worth an unsupervised window, and that call belongs to the orches
 
 - Use the platform's private-result agent dispatch primitive. On `collaboration.spawn_agent`, cwd is
   shared, so the file assignment above is required: spawning alone does not isolate the filesystem.
+- Always pass `model`, `reasoning_effort`, and `fork_turns: "none"` together for worker dispatches,
+  including fresh single-use reviewers and rotated module-owner threads; never pass `max` as a wave
+  default or `ultra`/`persistent` to any worker.
+- Enforce hub-and-spoke in Codex packets: forbid workers from calling `send_message`, `followup_task`,
+  `wait_agent`, or `list_agents` against siblings, and avoid `< 60s` `wait_agent` polling loops from
+  orchestrators or sub-planners.
 
 <!-- BEGIN: agent-only -->
 #### Optional example: recovering from a Codex harness concurrency limit

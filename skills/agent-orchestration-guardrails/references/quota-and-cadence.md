@@ -64,4 +64,19 @@ findings.
   Without them, a reviewer surfaces a pile of generic hardening suggestions the project has already decided
   against, diluting the small number of findings that actually matter.
 
+## Unattended / `persistent`-mode discipline
+
+These structural anti-waste guardrails apply **unconditionally**, even when a project disables percentage
+quota monitoring or threshold pauses:
+
+- **Land small green batches incrementally**: in `persistent` or overnight unattended runs, close each
+  batch into committed repository changes (or an explicit `blocked` record) before opening the next batch.
+  Do not run for hours accumulating uncommitted `.workspace/` scratch artifacts across dozens of open
+  threads.
+- **Close idle threads between batches**: retire finished batch threads and rotate active worker threads
+  after first compaction or ~150k / 50% context window so stale context is not re-sent on every call.
+- **Circuit-break spinning loops**: when multiple workers or reviews repeat rework rounds, short timeouts,
+  or harness churn without advancing repository deliverables, stop the loop, record the blocker, and move
+  to unblocked work or exit cleanly.
+
 See your project's tutorial for a worked example of the token/finding-yield tradeoff this scoping is based on.

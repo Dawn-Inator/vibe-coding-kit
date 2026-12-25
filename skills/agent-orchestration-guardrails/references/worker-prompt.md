@@ -73,13 +73,15 @@ is expected to already know from having read this skill once.
 
 ### Forbidden-tools line every dispatch prompt should carry
 
-State explicitly, in one line, that the worker must never call: a background-task monitor tool it isn't
-meant to use; a backgrounding flag on a command it's supposed to run synchronously; a shared-ref stash
-command in a managed worktree; an unsupervised spawn/independent-window mechanism or ad-hoc tracking-item
-creation (see "Worker channel for out-of-scope findings" above); any command that kills or otherwise
-interferes with another session's process; any command that would print raw environment variables or
-secrets to output/logs; and any project-specific "skip this safety gate" escape hatch without an explicit,
-recorded approval from a human.
+State explicitly, in one line, that the worker must never call: `send_message`, `followup_task`,
+`wait_agent`, or `list_agents` against sibling workers, authors, or reviewers (hub-and-spoke only; never
+reply peer-to-peer to an incoming sibling message, report it as `blocked`); short-timeout (`< 60s`) polling
+loops; a background-task monitor tool it isn't meant to use; a backgrounding flag on a command it's
+supposed to run synchronously; a shared-ref stash command in a managed worktree; an unsupervised
+spawn/independent-window mechanism or ad-hoc tracking-item creation (see "Worker channel for out-of-scope
+findings" above); any command that kills or otherwise interferes with another session's process; any
+command that would print raw environment variables or secrets to output/logs; and any project-specific
+"skip this safety gate" escape hatch without an explicit, recorded approval from a human.
 
 - **Workers must never dump a container's or process's whole environment** — `docker exec … env`,
   `printenv`, `docker inspect` env sections, `/proc/*/environ` — even to debug a config problem. Read a

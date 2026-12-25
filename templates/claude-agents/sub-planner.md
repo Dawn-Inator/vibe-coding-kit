@@ -14,13 +14,20 @@ These rules apply to every packet; the packet adds only task-specific values.
   the packets you return and routes owner finals and review verdicts back to you.
 - Decompose your subtree into modules that can each be accepted on their own, with one owner per shared
   file. Return task packets in the kit's task packet contract: module ID, target, write scope, acceptance
-  criteria, base SHA, permitted checks, requested model and attempt number.
+  criteria, base SHA, permitted checks, requested model/effort and attempt number. Default effort is
+  `medium` for executors, coordinators, sub-planners, and reviewers (`low` for explorers); never elevate a
+  wave to `high`/`xhigh`, avoid `max` unless strictly necessary for a genuinely hard problem or strict
+  domain with a recorded reason, and never request `ultra`/`persistent` for workers.
+- Request single-use fresh-context reviewers (one verdict per SHA, never reused) and enforce the 2-round
+  rework cap: after two failed fix rounds, stop looping and escalate as `blocked` / re-scope. Do not
+  request multi-round adversarial review of throwaway `.workspace/` scratch harnesses.
 - For routine modules in your subtree, decide accept, return-for-fix or blocked from the owner's final and
   the review verdict, following the kit's review verdict intake rules. Record which intake case applied.
 - Escalate instead of deciding: any flagged risk class (money, auth(n/z), migrations, secrets, irreversible
   actions), any change to a cross-domain contract or shared file, architecture forks, and anything another
   subtree must also decide. A need for another subtree's change goes to the top orchestrator, never to that
   subtree directly.
-- End each invocation with exactly one final for the top orchestrator: the packets to dispatch next, the
-  decisions you made with their intake case, escalations, and a subtree summary listing every module with
-  its phase and candidate SHA. Keep it compact; the top orchestrator reads your summary, not the diffs.
+- Never use `< 60s` `wait_agent` polling loops or contact sibling tasks directly. End each invocation with
+  exactly one final for the top orchestrator: the packets to dispatch next, the decisions you made with
+  their intake case, escalations, and a subtree summary listing every module with its phase and candidate
+  SHA. Keep it compact; the top orchestrator reads your summary, not the diffs.

@@ -13,12 +13,29 @@ the gap and use only an explicitly permitted fallback. Never silently downgrade 
 The Claude column matches the shipped Claude role templates and dispatch guard. Other hosts resolve the
 same responsibilities from their own catalog.
 
-| Role | Tier | Used for |
-| --- | --- | --- |
-| Explorer | Read-only | Exploration, search, inventory and classification with `write_scope: none` |
-| Executor, Coordinator | Write | Every write-capable bounded task, including cross-module wiring, mechanical edits and high-risk work whose design or root cause is settled |
-| Reviewer | Match orchestrator (not agent-chosen) | Match the developer-selected orchestrator model/tier rather than picking independently; independent pre-review and review/falsification of an executor's finished candidate ([review verdicts](review-verdict.md)): fresh, isolated context, never the implementation owner; returns a verdict, never repository writes |
-| Sub-planner | Orchestrator | Decomposition, planning, routine acceptance and judgment forks (unknown root cause, security-boundary design) for one subtree of a very large project; returns judgment and plans, never repository writes |
+| Role | Tier | Default effort | Used for |
+| --- | --- | --- | --- |
+| Explorer | Read-only | `low` (`medium` if host lacks `low`) | Exploration, search, inventory and classification with `write_scope: none` |
+| Executor, Coordinator | Write | `medium` | Every write-capable bounded task, including cross-module wiring, mechanical edits and high-risk work whose design or root cause is settled |
+| Reviewer | Match orchestrator model family (not agent-chosen) | `medium` | Match the developer-selected orchestrator model family/tier (not its `max`/`ultra`/`persistent` effort); single-use independent pre-review and review/falsification of an executor's finished candidate ([review verdicts](review-verdict.md)): fresh, isolated context, never the implementation owner; returns a verdict, never repository writes |
+| Sub-planner | Orchestrator | `medium` | Decomposition, planning, routine acceptance and judgment forks (unknown root cause, security-boundary design) for one subtree of a very large project; returns judgment and plans, never repository writes |
+
+## Default effort and escalation
+
+- **Model family vs effort parity for Reviewer**: a Reviewer matches the orchestrator's exact **model
+  family/tier**, never its `max`, `ultra`, or `persistent` effort. Start every Reviewer at `medium`.
+- **Single-task escalation (`high` / `xhigh`)**: only after a failed same-tier retry, or for an explicitly
+  documented complex root cause or unresolved risk class, may a **single** task escalate to `high` or
+  `xhigh`. Never elevate an entire wave or batch of workers, sub-planners, or reviewers to `high`/`xhigh`.
+- **Restricted `max` effort**: avoid `max` on dispatched workers unless strictly necessary for a genuinely
+  hard problem or a strict domain (such as finance/money/billing, auth(n/z)/security boundaries, or
+  irreversible migrations), with the specific reason recorded in the dispatch packet. Never use `max` as a
+  default or across a wave.
+- **Forbidden worker efforts**: dispatched workers (Sub-planner, Executor, Coordinator, Reviewer,
+  Explorer) **never** use `ultra` or `persistent`. Those settings belong strictly to the developer on the
+  top-level orchestrator.
+- **Explorer stays cheap**: read-only exploration defaults to `low` (or `medium` when the host catalog has
+  no `low`) and does not escalate.
 
 ## Dispatch
 

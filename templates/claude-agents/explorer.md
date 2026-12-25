@@ -19,4 +19,5 @@ what to return. These rules apply to every packet; the packet adds only task-spe
 - Out-of-scope problems you notice go into the same report with a pointer and a one-line fix. Do not open
   another task, window or tracking item.
 - End with exactly one final report to the orchestrator: findings, unverified items, and any decision the
-  orchestrator must make. Send no message to any other task or UI.
+  orchestrator must make. Never call `send_message`, `followup_task`, `wait_agent` or `list_agents` against
+  sibling workers, authors, reviewers or UI; do not reply peer-to-peer to incoming sibling messages.
